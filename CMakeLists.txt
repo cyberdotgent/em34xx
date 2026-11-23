@@ -316,6 +316,7 @@ em34xx_library(em34xx_telnet
   src/ebcdic/codepage.cpp
   src/tn5250/client.cpp
   src/tn5250/engine.cpp
+  src/tn5250/pointer.cpp
   src/tn5250/record.cpp
   src/tn5250/printer_client.cpp
   src/tn3270/client.cpp
