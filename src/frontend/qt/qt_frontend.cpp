@@ -204,7 +204,7 @@ struct CurrentProfile {
     bool accepted_once = false;   // a certificate was accepted for this connection only
     // Per session: it runs on a certificate that is not valid (expired, not
     // yet valid, revoked), let through by the user for that connection.
-    bool overridden[Profile::kSessions] = {};
+    bool overridden[Profile::kMaxSessions] = {};
 };
 
 const char kUntitled[] = "Untitled Profile";
@@ -434,7 +434,7 @@ std::string printable(const std::string& text) {
 std::string foreign_profile_question(const std::string& path, const Profile& p) {
     std::string text = "This profile is not in your profiles folder:\n\n" + printable(path) +
                        "\n\nOpening it connects to:\n\n";
-    for (size_t i = 0; i < Profile::kSessions; ++i) {
+    for (size_t i = 0; i < p.sessions.size(); ++i) {
         const ProfileSession& ps = p.sessions[i];
         if (!ps.used()) continue;
         text += format("Session %u: %s:%u - ", unsigned(i + 1), printable(ps.host).c_str(), unsigned(ps.port));
@@ -530,6 +530,7 @@ private:
     void update_status();
     void update_ui_state();
     std::string profile_display_name() const;
+    unsigned session_count() const;
     SessionIndicator session_indicator(unsigned session, const std::vector<TwinaxSessionStatus>& all) const;
     std::string tls_state_text(const TwinaxSessionStatus* s) const;
 
@@ -582,9 +583,10 @@ private:
     std::set<QKeySequence> shortcuts_;
 
     QLabel* profile_label_ = nullptr;
-    QLabel* orb_[Profile::kSessions] = {};
-    QLabel* lock_[Profile::kSessions] = {};
-    SessionIndicator indicators_[Profile::kSessions];
+    QWidget* session_icons_[Profile::kMaxSessions] = {};   // a session's orb and lock
+    QLabel* orb_[Profile::kMaxSessions] = {};
+    QLabel* lock_[Profile::kMaxSessions] = {};
+    SessionIndicator indicators_[Profile::kMaxSessions];
     bool shown_connected_ = true;
     bool first_status_ = true;
 
@@ -835,22 +837,36 @@ void MainWindow::build_toolbar() {
 }
 
 // Status bar: the profile on the left; on the right, per session an orb
-// (its state) and a lock (TLS), each with the session's tooltip.
+// (its state) and a lock (TLS), each with the session's tooltip. There are
+// as many as the terminal has sessions (session_count()); update_status()
+// shows that many.
 void MainWindow::build_status_bar() {
     profile_label_ = plain_label(this);
     statusBar()->addWidget(profile_label_, 1);
     auto* icons = new QWidget(this);
     auto* row = new QHBoxLayout(icons);
     row->setContentsMargins(0, 0, 4, 0);
-    row->setSpacing(2);
-    for (unsigned i = 0; i < Profile::kSessions; ++i) {
-        if (i > 0) row->addSpacing(8);
-        orb_[i] = new QLabel(icons);
-        lock_[i] = new QLabel(icons);
-        row->addWidget(orb_[i]);
-        row->addWidget(lock_[i]);
+    row->setSpacing(8);
+    for (unsigned i = 0; i < Profile::kMaxSessions; ++i) {
+        session_icons_[i] = new QWidget(icons);
+        auto* pair = new QHBoxLayout(session_icons_[i]);
+        pair->setContentsMargins(0, 0, 0, 0);
+        pair->setSpacing(2);
+        orb_[i] = new QLabel(session_icons_[i]);
+        lock_[i] = new QLabel(session_icons_[i]);
+        pair->addWidget(orb_[i]);
+        pair->addWidget(lock_[i]);
+        row->addWidget(session_icons_[i]);
     }
     statusBar()->addPermanentWidget(icons);
+}
+
+// How many sessions the status bar shows: the profile's slots (the
+// terminal's sessions, or more while a session past them is used), else
+// the running terminal's.
+unsigned MainWindow::session_count() const {
+    const size_t n = cur_.active ? cur_.p.session_slots() : app_.model().info().sessions.size();
+    return unsigned(std::min<size_t>(std::max<size_t>(n, 1), Profile::kMaxSessions));
 }
 
 // The picture area becomes the presented frame times the zoom (logical
@@ -946,7 +962,7 @@ void MainWindow::update_title() {
 std::string MainWindow::tls_state_text(const TwinaxSessionStatus* s) const {
     if (cur_.p.tls_mode == ProfileTlsMode::AcceptAll) return "TLS, certificate not verified";
     if (!s || !s->connected) return "TLS";
-    if (s->address < Profile::kSessions && cur_.overridden[s->address])
+    if (s->address < Profile::kMaxSessions && cur_.overridden[s->address])
         return "TLS, certificate NOT VALID (accepted for this connection)";
     switch (cur_.p.tls_mode) {
     case ProfileTlsMode::System: return cur_.accepted_once ? "TLS, certificate accepted once" : "TLS, verified";
@@ -960,14 +976,21 @@ std::string MainWindow::tls_state_text(const TwinaxSessionStatus* s) const {
 SessionIndicator MainWindow::session_indicator(unsigned i, const std::vector<TwinaxSessionStatus>& all) const {
     SessionIndicator ind;
     const std::string label = format("Session %u", i + 1);
-    if (!cur_.active || !cur_.p.sessions[i].used()) {
+    if (!cur_.active || !cur_.p.session(i).used()) {
         ind.tip = label + ": not configured";
         return ind;
     }
-    const ProfileSession& ps = cur_.p.sessions[i];
+    const ProfileSession& ps = cur_.p.session(i);
     const TwinaxSessionStatus* s = nullptr;
-    for (const TwinaxSessionStatus& x : all)
-        if (!x.printer && x.address == i) s = &x;
+    for (const TwinaxSessionStatus& x : all) {
+        if (x.address != i) continue;
+        if (x.printer) {
+            // The terminal has its printer port here.
+            ind.tip = label + ": the terminal's printer port, " + x.state + "\nprinter sessions are not supported yet";
+            return ind;
+        }
+        s = &x;
+    }
     const bool tls = s ? s->tls : ps.tls;
     // Encrypted but with any certificate accepted: not the plain closed lock.
     ind.lock = !tls ? "lock-open" : cur_.p.tls_mode == ProfileTlsMode::AcceptAll ? "lock-closed-dim" : "lock-closed";
@@ -1001,7 +1024,9 @@ void MainWindow::update_status() {
     profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("no profile"));
     // The glyphs follow the text height (16 px at the usual font size).
     const int size = std::clamp(profile_label_->fontMetrics().height(), 16, 32);
-    for (unsigned i = 0; i < Profile::kSessions; ++i) {
+    const unsigned shown = session_count();
+    for (unsigned i = 0; i < Profile::kMaxSessions; ++i) session_icons_[i]->setVisible(i < shown);
+    for (unsigned i = 0; i < shown; ++i) {
         const SessionIndicator ind = session_indicator(i, sessions);
         if (!first_status_ && ind == indicators_[i]) continue;
         orb_[i]->setPixmap(glyph(ind.orb).pixmap(QSize(size, size), devicePixelRatioF()));
@@ -1337,11 +1362,11 @@ void MainWindow::handle_trust_requests() {
         } else if (trust_invalid_) {
             // A certificate that is not valid: nothing to record, and every
             // connection attempt asks again.
-            if (p->req.station < Profile::kSessions)
+            if (p->req.station < Profile::kMaxSessions)
                 cur_.overridden[p->req.station] = d == tn5250::TlsTrustDecision::AcceptOnce;
         } else {
             // A later connection of this session that needed no override.
-            if (p->req.station < Profile::kSessions && d != tn5250::TlsTrustDecision::Reject)
+            if (p->req.station < Profile::kMaxSessions && d != tn5250::TlsTrustDecision::Reject)
                 cur_.overridden[p->req.station] = false;
             if (d == tn5250::TlsTrustDecision::AcceptPermanently && cur_.active) {
                 profile_trust_certificate(cur_.p, p->req.station, p->req.peer.sha256);

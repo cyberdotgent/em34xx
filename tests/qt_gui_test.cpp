@@ -22,6 +22,7 @@
 #include <QDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QTabBar>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
@@ -32,10 +33,13 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QStatusBar>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeWidget>
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -46,6 +50,12 @@
 #include <string>
 #include <vector>
 
+#include <mutex>
+#include <thread>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -127,6 +137,146 @@ bool trigger(const std::string& menu, const std::string& item) {
     return false;
 }
 
+// A toolbar command of the main window by its text.
+bool toolbar(const std::string& text) {
+    QMainWindow* w = main_window();
+    QToolBar* bar = w ? w->findChild<QToolBar*>() : nullptr;
+    if (!bar) return false;
+    for (QAction* a : bar->actions())
+        if (plain(a->text()) == QString::fromStdString(text)) {
+            QMetaObject::invokeMethod(a, [a] { a->trigger(); }, Qt::QueuedConnection);
+            return true;
+        }
+    fail("no toolbar command " + text);
+    return false;
+}
+
+// The status bar's session indicators: the tooltips of the visible orbs.
+std::vector<std::string> session_tips() {
+    std::vector<std::string> out;
+    QMainWindow* w = main_window();
+    if (!w) return out;
+    for (QLabel* l : w->statusBar()->findChildren<QLabel*>()) {
+        // The tip is rich text (plain_tip): back to its plain lines.
+        QTextDocument doc;
+        doc.setHtml(l->toolTip());
+        const QString tip = doc.toPlainText();
+        if (l->isVisibleTo(w) && tip.startsWith(QStringLiteral("Session"))) out.push_back(tip.toStdString());
+    }
+    return out;   // an orb and a lock per session, the same tip
+}
+
+// A key on the terminal screen, pressed or released, by its XKB keycode as
+// a desktop keyboard reports it (the screen reads nativeScanCode()).
+void key_event(bool down, quint32 xkb, Qt::Key key, const QString& text = QString()) {
+    QMainWindow* w = main_window();
+    QWidget* screen = w ? w->centralWidget() : nullptr;
+    if (!screen) return;
+    QKeyEvent e(down ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::NoModifier, xkb, 0, 0, text);
+    QApplication::sendEvent(screen, &e);
+}
+
+// A TN3270 host on 127.0.0.1 for the tn3270 scenario: it negotiates
+// TERMINAL-TYPE, BINARY and EOR [RFC 1576], writes a screen with one
+// unprotected field, and records what each connection sends. close()
+// ends the current connection; the next one is accepted as the first was.
+class FakeTn3270Host {
+public:
+    static constexpr uint8_t IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240,
+                             EOR = 239, TTYPE = 24, BINARY = 0, OPT_EOR = 25;
+
+    bool start() {
+        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd_ < 0) return false;
+        int one = 1;
+        ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = 0;
+        if (::bind(fd_, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(fd_, 4) != 0) return false;
+        socklen_t len = sizeof a;
+        ::getsockname(fd_, reinterpret_cast<sockaddr*>(&a), &len);
+        port_ = ntohs(a.sin_port);
+        thread_ = std::thread([this] { run(); });
+        return true;
+    }
+    ~FakeTn3270Host() { stop(); }
+    void stop() {
+        if (!thread_.joinable()) return;
+        stop_ = true;
+        ::shutdown(fd_, SHUT_RDWR);
+        close();
+        if (thread_.joinable()) thread_.join();
+        ::close(fd_);
+    }
+    int port() const { return port_; }
+    // Connections accepted so far, and whether connection `n` (from 1)
+    // has sent `bytes`.
+    int connections() {
+        std::lock_guard<std::mutex> g(mu_);
+        return int(received_.size());
+    }
+    bool received(int n, const std::vector<uint8_t>& bytes) {
+        std::lock_guard<std::mutex> g(mu_);
+        if (n < 1 || size_t(n) > received_.size()) return false;
+        const std::vector<uint8_t>& r = received_[size_t(n - 1)];
+        return std::search(r.begin(), r.end(), bytes.begin(), bytes.end()) != r.end();
+    }
+    void close() {
+        std::lock_guard<std::mutex> g(mu_);
+        if (conn_ >= 0) ::shutdown(conn_, SHUT_RDWR);
+    }
+
+private:
+    void send(int c, const std::vector<uint8_t>& b) { (void)::send(c, b.data(), b.size(), MSG_NOSIGNAL); }
+    void run() {
+        while (!stop_) {
+            const int c = ::accept(fd_, nullptr, nullptr);
+            if (c < 0) return;
+            {
+                std::lock_guard<std::mutex> g(mu_);
+                conn_ = c;
+                received_.emplace_back();
+            }
+            send(c, {IAC, DO, TTYPE, IAC, SB, TTYPE, 1, IAC, SE, IAC, DO, BINARY, IAC, WILL, BINARY, IAC, DO,
+                     OPT_EOR, IAC, WILL, OPT_EOR});
+            bool wrote = false;
+            uint8_t buf[512];
+            for (;;) {
+                const ssize_t n = ::recv(c, buf, sizeof buf, 0);
+                if (n <= 0) break;
+                bool named = false;
+                {
+                    std::lock_guard<std::mutex> g(mu_);
+                    std::vector<uint8_t>& r = received_.back();
+                    r.insert(r.end(), buf, buf + n);
+                    const std::vector<uint8_t> is{IAC, SB, TTYPE, 0};
+                    named = std::search(r.begin(), r.end(), is.begin(), is.end()) != r.end();
+                }
+                if (named && !wrote) {
+                    // Erase/Write, WCC (restore the keyboard), a title at 0,
+                    // then an unprotected field with the cursor in it.
+                    // "TN3270" in EBCDIC.
+                    send(c, {0xF5, 0x02, 0x1D, 0x60, 0xE3, 0xD5, 0xF3, 0xF2, 0xF7, 0xF0, 0x1D, 0x40, 0x13, IAC, EOR});
+                    wrote = true;
+                }
+            }
+            std::lock_guard<std::mutex> g(mu_);
+            ::close(c);
+            conn_ = -1;
+        }
+    }
+
+    int fd_ = -1;
+    int port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread thread_;
+    std::mutex mu_;
+    int conn_ = -1;
+    std::vector<std::vector<uint8_t>> received_;
+};
+
 // A message box's button, queued like click().
 void press(QMessageBox* b, QMessageBox::StandardButton which) {
     QAbstractButton* button = b->button(which);
@@ -200,6 +350,23 @@ std::function<bool()> wait_ms(int ms) {
         if (*t0 == std::chrono::steady_clock::time_point()) *t0 = now;
         return now - *t0 >= std::chrono::milliseconds(ms);
     };
+}
+
+// Steps that press a key, hold it long enough for the terminal to scan it,
+// and let it go.
+std::vector<Step> key_steps(const std::string& what, quint32 xkb, Qt::Key key, const QString& text = QString()) {
+    return {{"press " + what,
+             [=] {
+                 key_event(true, xkb, key, text);
+                 return true;
+             }},
+            {"hold " + what, wait_ms(300)},
+            {"release " + what,
+             [=] {
+                 key_event(false, xkb, key, text);
+                 return true;
+             }},
+            {"after " + what, wait_ms(300)}};
 }
 
 void copy_roms(const std::string& from, const fs::path& to, const std::vector<std::string>& files) {
@@ -297,9 +464,12 @@ int main(int argc, char** argv) {
              [] {
                  QWidget* d = window_titled("New Profile: Local test");
                  if (!d) return false;
-                 // Host, port, device of session 1 (the line edits in order).
+                 // Host, port, device of the session tab shown (session 1).
                  const QList<QLineEdit*> e = d->findChildren<QLineEdit*>();
-                 if (e.size() < 6) {
+                 auto* tabs = d->findChild<QTabBar*>();
+                 // The 3477: a display and a display or printer.
+                 if (!tabs || tabs->count() != 2) fail("the 3477's profile editor does not have two session tabs");
+                 if (e.size() < 3) {
                      fail("the profile editor has too few fields");
                      return true;
                  }
@@ -361,7 +531,14 @@ int main(int argc, char** argv) {
                  QWidget* d = window_titled("Connection Settings: Local test");
                  if (!d) return false;
                  const QList<QLineEdit*> e = d->findChildren<QLineEdit*>();
-                 e[3]->setText(QStringLiteral("127.0.0.2"));   // session 2 host
+                 auto* tabs = d->findChild<QTabBar*>();
+                 if (!tabs || tabs->count() < 2) {
+                     fail("no session 2 tab");
+                     return true;
+                 }
+                 tabs->setCurrentIndex(1);
+                 e[0]->setText(QStringLiteral("127.0.0.2"));   // session 2 host
+                 tabs->setCurrentIndex(0);                       // stored on leaving the tab
                  shot(d, "connection-settings");
                  return click(d, "OK");
              }},
@@ -620,6 +797,120 @@ int main(int argc, char** argv) {
                  return trigger("File", "Exit");
              }},
         };
+    } else if (scenario == "tn3270") {
+        // The 3483 (3270, coax) on a local TN3270 host: one session orb,
+        // typing into a field and Enter, Attn and SysRq from the toolbar, a
+        // reconnect after the host closes the session, and the profile
+        // editor's terminal list and session tabs.
+        if (!fs::exists(fs::path(roms) / "06g5525.bin")) {
+            std::fprintf(stderr, "SKIP: no 3483 ROM image (06g5525.bin)\n");
+            return 77;
+        }
+        copy_roms(roms, user / "roms", {"06g5525.bin"});
+        static FakeTn3270Host host;
+        if (!host.start()) {
+            std::fprintf(stderr, "SKIP: cannot listen on 127.0.0.1\n");
+            return 77;
+        }
+        fs::create_directories(user / "profiles");
+        std::ofstream(user / "profiles" / "Mainframe.em34xx")
+            << "format = 3\nmodel = \"3483-V\"\n[[session]]\nhost = \"127.0.0.1\"\nport = " << host.port()
+            << "\ntls = false\n";
+        auto connected = [] {
+            const std::vector<std::string> tips = session_tips();
+            return !tips.empty() && tips[0].find("\nconnected\n") != std::string::npos;
+        };
+        steps = {
+            {"choose Mainframe",
+             [] {
+                 QWidget* d = window_titled("Connect to Profile");
+                 auto* list = d ? d->findChild<QListWidget*>() : nullptr;
+                 if (!list || list->count() == 0) return false;
+                 for (int i = 0; i < list->count(); ++i)
+                     if (list->item(i)->text() == QStringLiteral("Mainframe")) list->setCurrentRow(i);
+                 return click(d, "Connect");
+             }},
+            {"one session, connected, plain telnet",
+             [connected] {
+                 if (!connected()) return false;
+                 const std::vector<std::string> tips = session_tips();
+                 if (tips.size() != 2) fail("the 3483 shows " + std::to_string(tips.size() / 2) + " session indicators");
+                 if (tips[0].find("TLS off (plain telnet)") == std::string::npos) fail("session 1 tip: " + tips[0]);
+                 return true;
+             },
+             90000},
+            {"the host's screen is written", [] { return host.connections() == 1 && host.received(1, {0xFF, 0xFA, 24, 0}); }},
+            // A first boot with an empty battery-backed RAM: POST stops at its
+            // setup check (test 10) until Reset (docs/bringup-3483.md).
+            {"POST reaches its setup check", wait_ms(15000), 30000},
+            {"Reset continues",
+             [] {
+                 shot(main_window(), "tn3270-post");
+                 return toolbar("Reset");
+             }},
+            {"the controller writes the host's screen", wait_ms(20000), 40000},
+            {"the screen before typing",
+             [] {
+                 shot(main_window(), "tn3270-screen");
+                 return true;
+             }},
+            {"the host has the field and the Enter AID",
+             [] {
+                 if (!host.received(1, {0x7D})) return false;
+                 if (!host.received(1, {0x81}) && !host.received(1, {0xC1})) fail("the typed letter did not arrive");
+                 return true;
+             }},
+            {"Attn from the toolbar", [] { return toolbar("Attn"); }},
+            {"the host has Attn (IAC IP)", [] { return host.received(1, {0xFF, 244}); }},
+            {"SysRq from the toolbar", [] { return toolbar("SysRq"); }},
+            {"the host has SysRq (IAC AO)", [] { return host.received(1, {0xFF, 245}); }},
+            {"the host closes the session",
+             [] {
+                 host.close();
+                 return true;
+             }},
+            {"reconnected",
+             [connected] { return host.connections() >= 2 && host.received(2, {0xFF, 0xFA, 24, 0}) && connected(); },
+             60000},
+            {"connection settings", [] { return trigger("Edit", "Connection Settings..."); }},
+            {"one session tab; 3270 first, monochrome first, protocols named",
+             [] {
+                 QWidget* d = window_titled("Connection Settings: Mainframe");
+                 if (!d) return false;
+                 auto* tabs = d->findChild<QTabBar*>();
+                 if (!tabs || tabs->count() != 1) fail("the 3483 does not have exactly one session tab");
+                 auto* types = d->findChildren<QComboBox*>().value(0);
+                 if (!types || !types->currentText().startsWith(QStringLiteral("IBM 3483-V (3270, colour")))
+                     fail("terminal type: " + (types ? types->currentText().toStdString() : std::string("none")));
+                 int last_rank = -1;
+                 for (int i = 0; types && i < types->count(); ++i) {
+                     const QString t = types->itemText(i);
+                     const bool is3270 = t.contains(QStringLiteral("(3270, "));
+                     if (!is3270 && !t.contains(QStringLiteral("(5250, "))) fail("no protocol: " + t.toStdString());
+                     const int rank = (is3270 ? 0 : 2) + (t.contains(QStringLiteral(", colour")) ? 1 : 0);
+                     if (rank < last_rank) fail("out of order: " + t.toStdString());
+                     last_rank = rank;
+                 }
+                 shot(d, "tn3270-connection-settings");
+                 return click(d, "Cancel");
+             }},
+            {"exit",
+             [] {
+                 if (QApplication::activeModalWidget()) return false;
+                 return trigger("File", "Exit");
+             }},
+        };
+        // a (evdev KEY_A + 8), then Right Ctrl (evdev 97 + 8): Enter under
+        // pcomm3270, where Return is New Line (docs/keyboard.md).
+        {
+            auto at = std::find_if(steps.begin(), steps.end(),
+                                   [](const Step& st) { return st.what == "the host has the field and the Enter AID"; });
+            std::vector<Step> keys = key_steps("a", 38, Qt::Key_A, QStringLiteral("a"));
+            const std::vector<Step> enter = key_steps("Right Ctrl", 105, Qt::Key_Control);
+            keys.insert(keys.end(), enter.begin(), enter.end());
+            steps.insert(at, keys.begin(), keys.end());
+        }
+        after = [] { host.stop(); };
     } else if (scenario == "placement") {
         // A saved window exactly as wide as the screen's available area
         // (the offscreen screen: 800 x 800) is restored at its left edge.

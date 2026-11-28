@@ -37,10 +37,12 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QTabBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -378,7 +380,7 @@ struct FetchJob {
 // The session whose certificate Fetch reads: the first that uses TLS
 // (session 1 when none does yet).
 size_t tls_fetch_session(const Profile& p) {
-    for (size_t i = 0; i < Profile::kSessions; ++i)
+    for (size_t i = 0; i < p.sessions.size(); ++i)
         if (p.sessions[i].used() && p.sessions[i].tls) return i;
     return 0;
 }
@@ -400,7 +402,7 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
     hash_edit->setMinimumWidth(hash_edit->fontMetrics().horizontalAdvance(QLatin1Char('0')) * 97);
     auto* fetch = new QPushButton(QStringLiteral("&Fetch"), group);
     const size_t fs = tls_fetch_session(p);
-    const ProfileSession& src = p.sessions[fs];
+    const ProfileSession& src = p.session(fs);
     auto* fetch_host = plain_label(qs(src.used() ? format("from %s:%u (session %zu)", src.host.c_str(),
                                                         unsigned(src.port), fs + 1)
                                                  : std::string("enter the session 1 host first")),
@@ -565,22 +567,25 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     std::vector<TerminalChoice> choices;
     int model_sel = 0;   // the selection to fall back to
     bool filling = false;
-    // Every variant of every model that can be emulated; one whose model
-    // lacks its ROM images is grey and says so.
+    std::function<void()> follow_model;   // the session tabs follow the terminal (set below)
+    // Every variant of every model that can be emulated, 3270 before 5250
+    // and monochrome before colour (runnable_variants()), each naming its
+    // protocol; one whose model lacks its ROM images is grey and says so.
     auto fill_models = [&](const std::string& select) {
         filling = true;
         model->clear();
         choices.clear();
         int sel = 0;
         const QColor grey = self->palette().color(QPalette::Disabled, QPalette::Text);
-        for (const Model* m : runnable_models()) {
-            for (const ModelVariant& v : m->info().variants) {
-                const bool ready = model_roms_ready(*m, dirs.roms(), &v);
-                model->addItem(qs("IBM " + v.id + " (" + v.description + (ready ? ")" : ", ROM images needed)")));
-                if (!ready) model->setItemData(model->count() - 1, grey, Qt::ForegroundRole);
-                if (v.id == select) sel = int(choices.size());
-                choices.push_back(TerminalChoice{m, &v, ready});
-            }
+        for (const TerminalVariant& t : runnable_variants()) {
+            const Model* m = t.model;
+            const ModelVariant& v = *t.variant;
+            const bool ready = model_roms_ready(*m, dirs.roms(), &v);
+            model->addItem(
+                qs("IBM " + v.id + " (" + variant_label(m->info(), v) + (ready ? ")" : ", ROM images needed)")));
+            if (!ready) model->setItemData(model->count() - 1, grey, Qt::ForegroundRole);
+            if (v.id == select) sel = int(choices.size());
+            choices.push_back(TerminalChoice{m, &v, ready});
         }
         model->setCurrentIndex(sel);
         model_sel = sel;
@@ -624,6 +629,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
                 model_sel = sel;
                 fill_tubes(keep);
                 p.phosphor = selected_tube();
+                if (follow_model) follow_model();
                 return;
             }
             // A model without its ROM images: say which files, offer to
@@ -633,43 +639,48 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             fill_models(ok ? choice.variant->id : back);   // an import can ready several models
             fill_tubes(keep);
             p.phosphor = selected_tube();
+            if (follow_model) follow_model();
         });
     });
     QObject::connect(tube, qOverload<int>(&QComboBox::currentIndexChanged), self,
                      [&](int) { p.phosphor = selected_tube(); });
 
+    // The sessions: a tab per session of the terminal (and one per used
+    // session past them, so that it can be cleared) over one set of fields.
     auto* sessions = new QGroupBox(QStringLiteral("Sessions"), self);
-    auto* sg = new QGridLayout(sessions);
-    sg->addWidget(plain_label(QStringLiteral("Host"), sessions), 0, 1);
-    sg->addWidget(plain_label(QStringLiteral("Port"), sessions), 0, 2);
-    sg->addWidget(plain_label(QStringLiteral("Device name (optional)"), sessions), 0, 3);
-    QLineEdit* host[2];
-    QLineEdit* port[2];
-    QLineEdit* dev[2];
-    QCheckBox* use_tls[2];
-    for (int i = 0; i < 2; ++i) {
-        const ProfileSession& ps = p.sessions[size_t(i)];
-        sg->addWidget(plain_label(qs(format("Session &%d:", i + 1)), sessions), i + 1, 0);
-        host[i] = new QLineEdit(qs(ps.host), sessions);
-        host[i]->setMinimumWidth(220);
-        port[i] = new QLineEdit(qs(ps.used() || i == 0 ? std::to_string(ps.port) : std::string()), sessions);
-        port[i]->setMaxLength(5);
-        port[i]->setMaximumWidth(port[i]->fontMetrics().horizontalAdvance(QStringLiteral("000000")) + 16);
-        dev[i] = new QLineEdit(qs(ps.device_name), sessions);
-        dev[i]->setMaxLength(10);
-        use_tls[i] = new QCheckBox(QStringLiteral("Use TLS"), sessions);
-        use_tls[i]->setChecked(ps.tls);
-        static_cast<QLabel*>(sg->itemAtPosition(i + 1, 0)->widget())->setBuddy(host[i]);
-        sg->addWidget(host[i], i + 1, 1);
-        sg->addWidget(port[i], i + 1, 2);
-        sg->addWidget(dev[i], i + 1, 3);
-        sg->addWidget(use_tls[i], i + 1, 4);
-    }
-    auto* note = plain_label(QStringLiteral("Session 2 is optional: a second display station, on the same system or "
-                                           "another."),
-                            sessions);
-    note->setWordWrap(true);
-    sg->addWidget(note, 3, 0, 1, 5);
+    auto* sv = new QVBoxLayout(sessions);
+    auto* tabs = new QTabBar(sessions);
+    tabs->setExpanding(false);
+    tabs->setDrawBase(true);
+    sv->addWidget(tabs);
+    auto* page = new QWidget(sessions);
+    auto* sg = new QGridLayout(page);
+    sg->setContentsMargins(0, 0, 0, 0);
+    auto* host = new QLineEdit(page);
+    host->setMinimumWidth(220);
+    auto* port = new QLineEdit(page);
+    port->setMaxLength(5);
+    port->setMaximumWidth(port->fontMetrics().horizontalAdvance(QStringLiteral("000000")) + 16);
+    auto* dev = new QLineEdit(page);
+    dev->setMaxLength(10);
+    auto* use_tls = new QCheckBox(QStringLiteral("Use &TLS"), page);
+    auto* host_label = plain_label(QStringLiteral("&Host:"), page);
+    auto* port_label = plain_label(QStringLiteral("&Port:"), page);
+    auto* dev_label = plain_label(QStringLiteral("&Device name (optional):"), page);
+    host_label->setBuddy(host);
+    port_label->setBuddy(port);
+    dev_label->setBuddy(dev);
+    sg->addWidget(host_label, 0, 0);
+    sg->addWidget(host, 0, 1);
+    sg->addWidget(port_label, 0, 2);
+    sg->addWidget(port, 0, 3);
+    sg->addWidget(dev_label, 1, 0);
+    sg->addWidget(dev, 1, 1);
+    sg->addWidget(use_tls, 1, 2, 1, 2);
+    auto* kind_note = plain_label(page);
+    kind_note->setWordWrap(true);
+    sg->addWidget(kind_note, 2, 0, 1, 4);
+    sv->addWidget(page);
     layout->addWidget(sessions);
 
     auto* tls_row = new QHBoxLayout;
@@ -680,6 +691,57 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     tls_row->addWidget(tls_button);
     layout->addLayout(tls_row);
 
+    size_t session = 0;     // the session the fields show (its tab)
+    bool showing = false;   // filling the fields or the tabs, not the user
+    // Session `session` into the fields.
+    auto show_session = [&] {
+        showing = true;
+        const ProfileSession& ps = p.session(session);
+        host->setText(qs(ps.host));
+        port->setText(qs(ps.used() || session == 0 ? std::to_string(ps.port) : std::string()));
+        dev->setText(qs(ps.device_name));
+        use_tls->setChecked(ps.tls);
+        std::string note;
+        switch (p.session_kind(session)) {
+        case SessionKind::Display: note = "A display session."; break;
+        case SessionKind::Printer: note = "The terminal's printer port: printer sessions are not supported yet."; break;
+        case SessionKind::DisplayOrPrinter:
+            note = "A display session, or the printer port when the terminal's setup makes it one.";
+            break;
+        }
+        if (session > 0) note += " Optional: leave the host empty when not used.";
+        kind_note->setText(qs(note));
+        showing = false;
+    };
+    // The fields into session `session`; false (with a message unless
+    // quiet) when the port is invalid.
+    auto store_session = [&](bool quiet) {
+        ProfileSession ss = p.session(session);
+        ss.host = trim(us(host->text()));
+        ss.device_name = trim(us(dev->text()));
+        ss.tls = use_tls->isChecked();
+        const std::string pt = trim(us(port->text()));
+        uint64_t v = 0;
+        if (pt.empty()) v = ss.tls ? 992 : 23;
+        else if (!parse_uint(pt, v) || v == 0 || v > 65535) {
+            if (!quiet) error_box(self, format("Session %zu: the port must be a number from 1 to 65535.", session + 1));
+            return false;
+        }
+        ss.port = uint16_t(v);
+        if (ss.used() || session < p.sessions.size()) p.session(session) = ss;
+        return true;
+    };
+    // The tabs follow the terminal's sessions.
+    auto fill_sessions = [&] {
+        showing = true;
+        while (tabs->count() > 0) tabs->removeTab(tabs->count() - 1);
+        const size_t n = p.session_slots();
+        for (size_t i = 0; i < n; ++i) tabs->addTab(qs(format("Session %zu", i + 1)));
+        if (session >= n) session = 0;
+        tabs->setCurrentIndex(int(session));
+        showing = false;
+        show_session();
+    };
     // The fields into p; false (with a message) when a port is invalid.
     auto read = [&](bool quiet) {
         const int m = model->currentIndex();
@@ -689,40 +751,46 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             p.phosphor = selected_tube();
         }
         p.crt = crt->isChecked();
-        for (size_t i = 0; i < 2; ++i) {
-            ProfileSession& ss = p.sessions[i];
-            ss.host = trim(us(host[i]->text()));
-            ss.device_name = trim(us(dev[i]->text()));
-            ss.tls = use_tls[i]->isChecked();
-            const std::string pt = trim(us(port[i]->text()));
-            uint64_t v = 0;
-            if (pt.empty()) v = ss.tls ? 992 : 23;
-            else if (!parse_uint(pt, v) || v == 0 || v > 65535) {
-                if (!quiet) error_box(self, format("Session %zu: the port must be a number from 1 to 65535.", i + 1));
-                return false;
-            }
-            ss.port = uint16_t(v);
-        }
-        return true;
+        return store_session(quiet);
     };
     auto update_tls = [&] {
+        store_session(true);
         std::string which;
-        for (size_t i = 0; i < 2; ++i)
-            if (use_tls[i]->isChecked())
-                which += which.empty() ? format("session %zu", i + 1) : format(" and %zu", i + 1);
+        for (size_t i = 0; i < p.sessions.size(); ++i)
+            if (p.sessions[i].used() && p.sessions[i].tls)
+                which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
         tls_button->setEnabled(!which.empty());
         tls_summary_label->setText(qs(which.empty() ? std::string("No session uses TLS: plain telnet.")
                                                     : "TLS for " + which + ": " + tls_summary(p, s) + "."));
     };
+    follow_model = [&] {
+        read(true);
+        fill_sessions();
+        update_tls();
+    };
+    fill_sessions();
     update_tls();
-    for (int i = 0; i < 2; ++i) {
-        QObject::connect(use_tls[i], &QCheckBox::toggled, self, [&, i](bool on) {
-            // The session's conventional port changes along with TLS.
-            const std::string pt = trim(us(port[i]->text()));
-            if (pt == (on ? "23" : "992")) port[i]->setText(on ? QStringLiteral("992") : QStringLiteral("23"));
-            update_tls();
-        });
-    }
+    QObject::connect(tabs, &QTabBar::currentChanged, self, [&](int sel) {
+        if (showing || sel < 0 || size_t(sel) == session) return;
+        // Keep the tab while its port is not a number.
+        if (!store_session(false)) {
+            showing = true;
+            tabs->setCurrentIndex(int(session));
+            showing = false;
+            return;
+        }
+        session = size_t(sel);
+        show_session();
+        update_tls();
+    });
+    QObject::connect(use_tls, &QCheckBox::toggled, self, [&](bool on) {
+        if (showing) return;
+        // The session's conventional port changes along with TLS.
+        const std::string pt = trim(us(port->text()));
+        if (pt == (on ? "23" : "992")) port->setText(on ? QStringLiteral("992") : QStringLiteral("23"));
+        update_tls();
+    });
+    QObject::connect(host, &QLineEdit::textEdited, self, [&] { update_tls(); });
     QObject::connect(tls_button, &QPushButton::clicked, self, [&] {
         guarded(self, [&] {
             read(true);
@@ -746,7 +814,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         self->accept();
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, self, &QDialog::reject);
-    host[0]->setFocus();
+    host->setFocus();
     if (dlg->exec() != QDialog::Accepted) return false;
     p_in = p;
     return true;
@@ -1259,8 +1327,7 @@ void about_dialog(QWidget* owner, const UserDirs& dirs) {
     const char* tls = tn5250::tls_backend_name();
     const std::string url = EM34XX_HOMEPAGE_URL;
     QString html =
-        QStringLiteral("<b>em34xx-qt version %1</b><br>Hardware emulator for IBM 34xx twinax terminals, connected to "
-                       "IBM i over TN5250.<br>Free software under the GNU GPL, version 3 or later; no warranty.<br><br>"
+        QStringLiteral("<b>em34xx-qt version %1</b><br>IBM 34xx Display Station Emulator<br>Free software under the GNU GPL, version 3 or later; no warranty.<br><br>"
                        "User folder: %2<br>TLS: %3<br>Qt %4 (%5)<br><br>")
             .arg(QStringLiteral(EM34XX_VERSION_STRING), qs(dirs.root()).toHtmlEscaped(),
                  qs(tls ? tls : "none").toHtmlEscaped(), qs(qVersion()), QGuiApplication::platformName());

@@ -128,8 +128,11 @@ key belongs to the terminal.
   the state, Reboot; Settings, Keymap; Attn, SysRq, Reset and Setup as text
   buttons). The buttons take no keyboard focus.
 - **Title**: `<profile>[*] - IBM 3477 - em34xx`.
-- **Status bar**: `Profile: <name>[*]` on the left; per session an orb and
-  a lock on the right with em34xxw's colours, states and tooltips.
+- **Status bar**: `Profile: <name>[*]` on the left; on the right an orb and
+  a lock per session of the terminal (`ModelInfo::sessions`: one on the
+  3483 and 3472, two on the 3477, three on the 3486/3487; more while a
+  session past them is used), with em34xxw's colours, states and tooltips.
+  A session the terminal uses as its printer port is grey.
 - **Zoom** sizes the picture area to the presented frame times the zoom in
   logical pixels (the desktop's scale factor applies, as DPI/96 does on
   Windows), shrunk to the screen when it does not fit.
@@ -144,8 +147,12 @@ key belongs to the terminal.
 
 The dialogs are em34xxw's, laid out with Qt layouts, modal and centred on
 their owner by Qt: ROM Images (with Show Folder), Settings (with Open User
-Folder; OK and Cancel), Connect to Profile, the profile editor (a model
-without its ROM images is grey and says so), TLS Settings (Fetch on a
+Folder; OK and Cancel), Connect to Profile, the profile editor (the
+terminal types in em34xxw's order, 3270 before 5250 and monochrome before
+colour within each, each naming its protocol, "IBM 3483-V (3270,
+colour)"; a model without its ROM images is grey and says so; one tab per
+session of the selected terminal over one set of fields, and the tabs
+follow the terminal type), TLS Settings (Fetch on a
 worker thread; the dialog may close first), the name prompt, Untrusted
 Certificate (Stop is the default), Certificate Not Valid (Cancel is the
 default; Connect Anyway only after "I understand the risk..."), Keymap and
@@ -233,8 +240,8 @@ Qt's `offscreen` platform in a temporary user folder (and temporary
 `XDG_DATA_HOME` and `XDG_CONFIG_HOME`), and plays a script from a timer
 that also runs inside modal dialogs: each step waits for a window or
 dialog, checks it, and clicks or fills it as a user would. `ctest -L qt`
-runs the scenarios; they need the 3477 ROM images in `roms/`, like the ROM
-smoke tests, so CI (which has no ROM images) builds the test but does not
+runs the scenarios; they need the 3477 ROM images in `roms/` (`tn3270` also
+the 3483's `06g5525.bin`, and skips without it), like the ROM smoke tests, so CI (which has no ROM images) builds the test but does not
 run it. Debug builds compile the front end with `_GLIBCXX_ASSERTIONS`, as
 distributions' package builds do, so a violated standard-library
 precondition aborts the test instead of passing unseen. `em34xx_qt_gui_test SCENARIO roms/ SHOT_DIR` also saves a
@@ -248,11 +255,15 @@ screenshot of each screen.
 | `trust` | two local `openssl s_server`s: a self-signed certificate brings Untrusted Certificate (the orb orange meanwhile), Trust Permanently pins it in the saved profile; an expired one brings Certificate Not Valid with Connect Anyway disabled, and Cancel holds the session (no second prompt). Skipped without the `openssl` command |
 | `placement` | a saved window exactly as wide as the screen's available area is restored at its size, at the screen's edge (an inverted `std::clamp` range aborted every start under `_GLIBCXX_ASSERTIONS`) |
 | `burn-in` | hyper burn-in for some seconds, Replace CRT (asked), Burn-in Off saved; `tube.burn` written |
+| `tn3270` | the 3483 against a TN3270 host in the test (TERMINAL-TYPE, BINARY, EOR; an Erase/Write with one unprotected field): one session orb, green, "TLS off (plain telnet)"; the first boot's POST stops at its setup check and the toolbar's Reset continues; "a" and Right Ctrl (Enter under `pcomm3270`) send the field and the Enter AID; Attn and SysRq from the toolbar send `IAC IP` and `IAC AO`; the host closes the session and the terminal reconnects; Connection Settings shows one session tab and the terminal types with their protocols, 3270 and monochrome first |
 
 Facts and their standing:
 
 - observed (2026-11-25 and 26, Fedora 45, Qt 6.11.2, `offscreen` platform):
-  all six scenarios above pass, and their screenshots were looked at.
+  the first six scenarios above pass, and their screenshots were looked at.
+- observed (2026-11-28, same system): all seven pass, `tn3270` among
+  them, and its screenshots were looked at (the host's screen on the 3483,
+  the editor with one session tab).
 - observed (2026-11-26, same system): with `QT_QPA_PLATFORM=bogus`, with
   `xcb` and `DISPLAY=:97`, with `wayland` and no socket, and with no display
   variables and an empty `XDG_RUNTIME_DIR`, the program writes Qt's reason
