@@ -66,18 +66,29 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     if (c.new_byte2) {
         c.level = !c.level;
         c.new_byte2 = false;
-        c.ready = true;
+        c.held = true;
+        c.carried = false;
+        c.acked = false;
     }
     const bool busy = c.busy || pending(ch) != 0;
-    // The second byte goes out only until a poll with ACK (bit 5) has taken
-    // it; after that the station answers 00 at the same level until the
-    // firmware posts the next byte [hypothesis]. The firmware clears the byte
-    // itself, but only some 100 ms later [observed], and the 2661's code takes
-    // every non-zero byte it is handed as a keystroke: polled faster than
-    // that, it took one key dozens of times [observed]. The loop-back test
-    // reads the register as it is.
-    const bool show = c.ready || wrap_;
-    if ((cmd & 0x20) && !busy) c.ready = false;
+    // A byte the firmware posts (control bit 4) goes out until the
+    // controller acknowledges a response that carried it: ACK (bit 5) in a
+    // poll confirms the previous response, so a response the controller
+    // threw away (line parity error, exception) is not acknowledged and
+    // the byte goes out again. After that the station answers 00 at the
+    // same level until the next post [hypothesis]. The firmware clears the
+    // byte itself, but only some 100 ms later [observed], and the 2661's
+    // code takes every non-zero byte it is handed as a keystroke: polled
+    // faster than that, it took one key dozens of times [observed]. A
+    // response answered busy does not count as carrying it. A byte never
+    // posted (a printer station's status, presumably) and the loop-back
+    // test read the register as it is.
+    if ((cmd & 0x20) && c.carried) {
+        c.held = false;
+        c.acked = true;
+    }
+    c.carried = false;
+    const bool show = wrap_ || !c.acked;
     const uint8_t status = uint8_t((busy ? 0x80 : 0) | (c.lpe ? 0x40 : 0) | (c.toggle ? 0x20 : 0) |
                                    (reg_[6] & 0x1E) | (c.level ? 0x01 : 0));
     c.toggle = !c.toggle;
@@ -93,6 +104,7 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
         // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the
         // third channel: its poll program loads 2002A [observed]).
         resp.push_back(TwinaxFrame{show ? reg_[ch == 2 ? 0x0A : 7 + ch] : uint8_t(0), 7});
+        if (c.held && !busy && !wrap_) c.carried = true;
     } else {
         resp.push_back(TwinaxFrame{status, 7});
     }

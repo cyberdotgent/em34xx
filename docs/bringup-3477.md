@@ -708,14 +708,20 @@ Set Mode, documented); otherwise two frames: status with the station
 address, then byte 2 (register 7 for channel 0, 8 for channel 1) with
 address 7.
 
-Byte 2 goes out only until a poll with ACK (bit 5) that the station answered
-not busy has taken it; after that the response carries 00 at the same level
-until the firmware posts the next byte (control bit 4) [hypothesis]. The
-firmware clears the byte itself, but only some 100 ms after the acknowledging
-poll [observed, 3487 firmware], and IBM's 2661 controller code takes every
+Byte 2, once the firmware posts it (control bit 4), goes out until the
+controller acknowledges a response that carried it: ACK (bit 5) in a poll
+confirms the station's previous poll response, so the poll that first
+carries a byte cannot take it [hypothesis]. A response the controller threw
+away (line parity error, exception) gets no ACK, and the byte goes out again.
+A response answered busy does not count as carrying it. Once acknowledged,
+the response carries 00 at the same level until the next post. The firmware
+clears the byte itself, but only some 100 ms after the acknowledging poll
+[observed, 3487 firmware], and IBM's 2661 controller code takes every
 non-zero byte 2 it is handed as a keystroke: polling faster than that, it
-took one key dozens of times [observed]. Loop-back reads the register as it
-is.
+took one key dozens of times [observed]. A byte the firmware changes
+without posting it reads as the register holds it, as before this rule; a
+printer station's status byte is presumably one [hypothesis; printer
+sessions are not exercised]. Loop-back reads the register as it is.
 
 Busy after a transfer: received data (a queued command or an Activate Write)
 leaves the station busy until the firmware writes control bit 7. Data sent

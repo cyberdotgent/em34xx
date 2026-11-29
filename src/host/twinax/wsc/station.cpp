@@ -82,6 +82,7 @@ void Station::set_plugged(bool on, uint64_t now) {
     waiting_ = false;
     misses_ = 0;
     reset_lpe_ = false;
+    ack_ = true;
     level_ = -1;
     printer_status_ = -1;
     print_data_.clear();
@@ -108,7 +109,7 @@ void Station::next_message(uint64_t now, TwinaxMessage& out) {
     ++counters_.messages;
     if (ops_.empty() && state_ == StationState::Online) plan_online_work(now);
     if (ops_.empty()) {
-        out = make_poll(address(), reset_lpe_);
+        out = make_poll(address(), reset_lpe_, ack_);
         expect_ = Expect::PollStatus;
         ++counters_.polls;
         return;
@@ -124,7 +125,7 @@ void Station::next_message(uint64_t now, TwinaxMessage& out) {
             waiting_ = true;
             wait_started_ = now;
         }
-        out = make_poll(address(), reset_lpe_);
+        out = make_poll(address(), reset_lpe_, ack_);
         expect_ = Expect::PollStatus;
         ++counters_.polls;
         break;
@@ -142,7 +143,7 @@ void Station::next_message(uint64_t now, TwinaxMessage& out) {
         break;
     }
     case OpKind::Call:   // never left at the front (op_done runs them)
-        out = make_poll(address(), reset_lpe_);
+        out = make_poll(address(), reset_lpe_, ack_);
         expect_ = Expect::PollStatus;
         break;
     }
@@ -167,6 +168,7 @@ void Station::on_response(const TwinaxMessage& msg, uint64_t now) {
     const Expect expect = expect_;
     expect_ = Expect::Nothing;
     if (expect == Expect::ReadData) {
+        ack_ = true;
         std::vector<uint8_t> data;
         for (const TwinaxFrame& f : msg) data.push_back(f.data);
         if (!ops_.empty() && ops_.front().kind == OpKind::ActivateRead) {
@@ -234,6 +236,7 @@ void Station::lose(uint64_t now, const char* why) {
     waiting_ = false;
     misses_ = 0;
     reset_lpe_ = false;
+    ack_ = true;
     mirror_ = DeviceMirror();
     ready_at_ = now + timing_.absent_probe_ns;
 }
@@ -246,13 +249,18 @@ bool Station::handle_status(uint8_t st, bool two_frames, uint8_t byte2, uint64_t
     if (st & status::LineParityError) {
         ++counters_.parity_errors;
         reset_lpe_ = true;
+        ack_ = false;   // the response is thrown away: not acknowledged
         recover(st, now);
         return false;
     }
     reset_lpe_ = false;
+    ack_ = false;   // until the status is one the controller acts on
     const uint8_t exc = status::exception(st);
     if (exc == status::ExcPowerOn) {
-        if (state_ == StationState::PowerOn && (st & status::Busy)) return true;   // Set Mode still pending
+        if (state_ == StationState::PowerOn && (st & status::Busy)) {
+            ack_ = true;
+            return true;   // Set Mode still pending
+        }
         if (state_ == StationState::PowerOn) {
             // Set Mode did not take: send it again a little later.
             begin_discovery(st, two_frames, now);
@@ -289,6 +297,7 @@ bool Station::handle_status(uint8_t st, bool two_frames, uint8_t byte2, uint64_t
         recover(st, now);
         return false;
     }
+    ack_ = true;
     if (two_frames) handle_byte2(uint8_t(st & status::Level), byte2);
     return true;
 }

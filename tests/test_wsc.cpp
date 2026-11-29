@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -165,6 +166,8 @@ TEST_CASE("queue loads and message framing") {
     CHECK(make_message({cmd::ReadDeviceId}, 2).front().address == 2);   // single frame: station address
     CHECK(make_poll(1, false).front().data == 0x30);
     CHECK(make_poll(1, true).front().data == 0x70);
+    CHECK(make_poll(1, false, false).front().data == 0x10);
+    CHECK(make_poll(1, true, false).front().data == 0x50);
     // WCD with a second byte sets "byte 2 follows".
     CHECK(QueueLoad().write_control(0x00, 0x0A).bytes() == std::vector<uint8_t>{0x05, 0x40, 0x0A});
 }
@@ -729,10 +732,29 @@ TEST_CASE("exception and line parity recovery repaint the screen") {
     d.put(4, 4, "DATA");
     REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
 
+    // The polls the controller sent from a point on, by command byte.
+    const auto polls_since = [&](size_t from) {
+        std::vector<uint8_t> out;
+        for (size_t i = from; i < b.sent.size(); ++i)
+            if (b.sent[i].size() == 1 && (b.sent[i][0].data & 0x9F) == 0x10) out.push_back(b.sent[i][0].data);
+        return out;
+    };
+    // A poll acknowledges a response that arrived clean.
+    CHECK(polls_since(0).back() == 0x30);
+
+    size_t mark = b.sent.size();
     f.latch_exception(0x0A);   // overrun reported in the next poll
     REQUIRE(b.run_until([&] { return b.host->station(0)->counters().exceptions == 1; }));
     REQUIRE(b.run_until([&] { return f.exception() == 0 && screen_matches(f, d.screen); }));
+    REQUIRE(b.run_until([&] { return polls_since(mark).size() >= 3; }));
+    // The response with the exception was thrown away: the next poll does
+    // not acknowledge it, later ones do again.
+    std::vector<uint8_t> p = polls_since(mark);
+    CHECK(p[0] == 0x30);   // the poll that drew the exception
+    CHECK(p[1] == 0x10);
+    CHECK(p.back() == 0x30);
 
+    mark = b.sent.size();
     f.inject_parity_error();   // the next queue load is lost on the wire
     d.put(8, 0, "AFTER LPE");
     REQUIRE(b.run_until([&] { return b.host->station(0)->counters().parity_errors >= 1; }));
@@ -741,6 +763,11 @@ TEST_CASE("exception and line parity recovery repaint the screen") {
     }));
     CHECK(f.cell(8, 0) == ebcdic('A'));
     CHECK(d.lost_count == 0);
+    // After the parity error: reset LPE without ACK, never with it.
+    p = polls_since(mark);
+    CHECK(std::count(p.begin(), p.end(), uint8_t(0x50)) >= 1);
+    CHECK(std::count(p.begin(), p.end(), uint8_t(0x70)) == 0);
+    CHECK(p.back() == 0x30);
 }
 
 TEST_CASE("a station reset while online is rediscovered") {

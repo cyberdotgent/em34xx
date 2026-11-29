@@ -117,7 +117,8 @@ private:
 // station address, later ones too, and the last one address 7 (EOM). A
 // single-frame message carries the station address [doc PAI p.30-40].
 TwinaxMessage make_message(const std::vector<uint8_t>& bytes, uint8_t station);
-TwinaxMessage make_poll(uint8_t station, bool reset_lpe);
+// A poll; with ack it acknowledges the station's last response (cmd::PollAck).
+TwinaxMessage make_poll(uint8_t station, bool reset_lpe, bool ack = true);
 
 // Every queue load the controller sends fits the device's command queue:
 // 16 bytes, or 64 on a 3477 after WCD byte 2 bit 02h.

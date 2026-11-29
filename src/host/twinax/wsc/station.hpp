@@ -138,6 +138,7 @@ private:
     uint64_t wait_started_ = 0;      // WaitReady start
     bool waiting_ = false;
     bool reset_lpe_ = false;         // next poll resets the line parity error
+    bool ack_ = true;                // next poll acknowledges the last response: off after one thrown away
     unsigned misses_ = 0;            // consecutive no-responses
     int level_ = -1;                 // last response level (-1 = none yet)
     int printer_status_ = -1;
