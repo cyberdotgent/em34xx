@@ -1689,7 +1689,7 @@ std::string log_spec() {
 
 const char kUsage[] = "Usage: em34xx-qt [PROFILE.em34xx]\n"
                       "\n"
-                      "The IBM 34xx twinax terminal emulator, connected to IBM i over TN5250.\n"
+                      "IBM 34xx Display Station Emulator.\n"
                       "PROFILE  a connection profile to open and connect at start\n"
                       "\n"
                       "  --help       this text\n"

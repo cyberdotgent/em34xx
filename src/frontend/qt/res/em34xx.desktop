@@ -2,7 +2,7 @@
 Type=Application
 Name=em34xx
 GenericName=IBM 5250 Terminal Emulator
-Comment=Emulates IBM 34xx 5250 terminals and connects to an IBM i host over TN5250
+Comment=IBM 34xx Display Station Emulator: 5250 and 3270 terminals over TN5250 and TN3270
 Exec=em34xx-qt %f
 Icon=em34xx
 Terminal=false
