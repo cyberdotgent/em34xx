@@ -273,12 +273,17 @@ Facts and their standing:
   Fusion and, on Wayland, the frame is drawn by Qt's Adwaita decoration
   plugin. SIGINT and SIGTERM end the program with exit code 0 and the
   NVRAM written.
-- not tested: this version on a real display (Wayland or X11) by hand,
-  among it typing into a session, the toolbar at other scale factors,
-  window placement on X11, Show Log File and Open User Folder with a real
-  desktop, and the file association in a real file manager; the end of the
-  desktop session (`commitDataRequest`); a session against a real IBM i
-  host (the tests use local servers); FreeBSD.
+- observed (2026-11-29, Fedora 45, GNOME, `wayland` platform, Qt 6.11.2):
+  the hand test on a real desktop is done. The project owner used this
+  version with the 3483 (`06g5525.bin`) against a TK4- (MVS 3.8j under
+  Hercules) TN3270 host at 127.0.0.1:3270. The session negotiated
+  TERMINAL-TYPE, BINARY and EOR, and the host's screen arrived.
+- not tested: the 3472 in em34xx-qt. Only the first, incomplete reads of
+  its ROM chips (64 KiB each, without the code and the reset vector) were
+  at hand, and the model needs the complete 128 KiB images
+  (roms/ROMS.md). Also not tested: the end of the desktop session
+  (`commitDataRequest`); a session against a real IBM i host in this
+  version (the tests use local servers); FreeBSD.
 - hypothesis, not yet tested: the key table against every real keyboard;
   a non-evdev X server (keycodes would differ).
 - open: the compositor keeps its own shortcuts (Super, Alt+Tab, Alt+F4...).
