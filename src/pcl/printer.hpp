@@ -4,6 +4,7 @@
 
 #include "fallback_font.hpp"
 #include "font.hpp"
+#include "hpgl2.hpp"
 #include "page.hpp"
 #include "parser.hpp"
 #include "symbol_set.hpp"
@@ -23,7 +24,7 @@ namespace pcl {
 // write() returns once its bytes are interpreted, and finished pages go to
 // the page handler from inside write(), flush() or reset(). No threads, no
 // clock; any one thread may drive it.
-class Printer : private Parser::Sink {
+class Printer : private Parser::Sink, private HpGl2::Host {
 public:
     using PageHandler = std::function<void(Page&&)>;
     using DiagnosticHandler = std::function<void(const std::string&)>;
@@ -125,6 +126,13 @@ private:
         int compression = 0;
         int raster_width = 0;      // pixels, 0 = to the right of the logical page
         int raster_height = 0;     // rows, 0 = unlimited
+        // Picture frame (ESC * c # X/Y/T/K/L), logical-page dots; 0 or -1: default
+        double frame_width = 0;
+        double frame_height = 0;
+        double anchor_x = -1;
+        double anchor_y = -1;
+        double plot_width = 0;
+        double plot_height = 0;
         // Font management
         int font_id = 0;           // ESC * c # D
         int char_code = 0;         // ESC * c # E
@@ -208,6 +216,7 @@ private:
 
     FontRequest resolve(const FontSpec& spec) const;
     LoadedFont& font();  // the font that prints now
+    LoadedFont& load(const FontRequest& request);
     const Glyph* glyph(LoadedFont& font, char32_t cp);
     double hmi();
     bool proportional();  // the font that prints now
@@ -224,6 +233,17 @@ private:
 
     // PCL coordinate system dot -> sheet pixel, false when off the sheet.
     bool to_sheet(int x, int y, int& px, int& py) const;
+    bool logical_to_sheet(int x, int y, int& px, int& py) const;  // logical-page dot
+
+    // HP-GL/2 (hpgl2.hpp) and the picture frame
+    HpGl2::Frame picture_frame() const;
+    void frame_changed();  // a picture frame command, page size or orientation
+    void plot(int x, int y, const HpGl2::Paint& paint) override;
+    FontRequest label_resolve(const FontRequest& request) const;
+    HpGl2::Face label_face(const FontRequest& request) override;
+    const Glyph* label_glyph(const FontRequest& request, char32_t cp) override;
+    char32_t label_char(int symbol_set, uint8_t code) override { return to_unicode(symbol_set, code); }
+    void hpgl_diagnostic(const std::string& message) override { diagnostic(message); }
     void set_pixel(int px, int py, bool black);
 
     // graphics.cpp: the PCL 5 print model, area fills and raster graphics.
@@ -255,6 +275,7 @@ private:
     FallbackFontProvider fallback_;
     std::map<std::string, LoadedFont> fonts_;  // by resolved request
     Parser parser_{*this};
+    HpGl2 hpgl_{*this};
     Parser* parser_in_use_ = &parser_;  // a macro's own parser while it runs
     PageHandler page_handler_;
     DiagnosticHandler diagnostic_handler_;

@@ -320,12 +320,99 @@ void Printer::graphics_command(const Command& c) {
         else
             unsupported(c);
         break;
+    // Picture frame (PCL 5 TRM pp. 18-10 to 18-15): size in decipoints,
+    // anchor at the cursor, plot size in inches; 0 is the default.
+    case 'c' << 8 | 'X':
+        env_.frame_width = std::max(v, 0.0) * kDotsPerDecipoint;
+        frame_changed();
+        break;
+    case 'c' << 8 | 'Y':
+        env_.frame_height = std::max(v, 0.0) * kDotsPerDecipoint;
+        frame_changed();
+        break;
+    case 'c' << 8 | 'T':
+        if (n == 0) {
+            const Position at = to_logical({x_, y_});  // the print direction does not move it
+            env_.anchor_x = at.x;
+            env_.anchor_y = at.y;
+            frame_changed();
+        }
+        break;
+    case 'c' << 8 | 'K':
+        env_.plot_width = std::max(v, 0.0) * 300;
+        hpgl_.set_frame(picture_frame(), false);
+        break;
+    case 'c' << 8 | 'L':
+        env_.plot_height = std::max(v, 0.0) * 300;
+        hpgl_.set_frame(picture_frame(), false);
+        break;
     default:
         // ESC * r C, ESC * c # W / # Q and ESC * p # R are not on the
         // LaserJet III (PCL 5 Comparison Guide, Table 1-1): ignored.
         unsupported(c);
         break;
     }
+}
+
+}  // namespace pcl
+
+namespace pcl {
+
+// The picture frame: by default as wide as the logical page and as high as
+// the default text length, its top left at the left edge and the default
+// top margin (PCL 5 TRM pp. 18-10 to 18-12).
+HpGl2::Frame Printer::picture_frame() const {
+    HpGl2::Frame f;
+    f.width = env_.frame_width > 0 ? env_.frame_width : logical_width();
+    f.height = env_.frame_height > 0 ? env_.frame_height : std::floor((logical_length() - 300) / 50) * 50;
+    f.x = env_.anchor_x >= 0 ? env_.anchor_x : 0;
+    f.y = env_.anchor_y >= 0 ? env_.anchor_y : 150;
+    f.plot_width = env_.plot_width;
+    f.plot_height = env_.plot_height;
+    return f;
+}
+
+void Printer::frame_changed() { hpgl_.set_frame(picture_frame()); }
+
+// HP-GL/2 paints logical-page dots: the white pen white, the black pen
+// through its fill pattern, white pattern dots only when TR is off. The
+// PCL source and pattern transparency modes do not apply (hypothesis).
+void Printer::plot(int x, int y, const HpGl2::Paint& paint) {
+    int px = 0, py = 0;
+    if (!logical_to_sheet(x, y, px, py))
+        return;
+    if (!paint.black)
+        set_pixel(px, py, false);
+    else if (pattern_black(Pattern{paint.pattern, paint.id}, x, y))
+        set_pixel(px, py, true);
+    else if (!paint.transparent)
+        set_pixel(px, py, false);
+}
+
+// A label font: the Stick font as asked (drawn by the fallback font), any
+// other through the PCL selection of the internal fonts.
+FontRequest Printer::label_resolve(const FontRequest& r) const {
+    if (r.typeface == kStick)
+        return r;
+    FontSpec spec;
+    spec.symbol_set = r.symbol_set;
+    spec.proportional = r.proportional;
+    spec.pitch = r.pitch > 0 ? r.pitch : 10;
+    spec.height = r.height;
+    spec.style = r.italic ? 1 : 0;
+    spec.weight = r.weight;
+    spec.typeface = r.typeface;
+    return resolve(spec);
+}
+
+HpGl2::Face Printer::label_face(const FontRequest& request) {
+    const FontRequest r = label_resolve(request);
+    const LoadedFont& f = load(r);
+    return {r.height * r.dpi / 72, f.hmi, f.proportional};
+}
+
+const Glyph* Printer::label_glyph(const FontRequest& request, char32_t cp) {
+    return glyph(load(label_resolve(request)), cp);
 }
 
 }  // namespace pcl

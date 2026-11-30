@@ -460,11 +460,102 @@ its own parser. Up to three macros run nested.
 
 Hypothesis: `ESC E` and the UEL inside a macro are ignored.
 
-## HP-GL/2 and job control
+## HP-GL/2 (`hpgl2.cpp`)
 
-- `ESC % # B` enters HP-GL/2: not implemented. The plot is skipped with a
-  diagnostic until `ESC % # A` (back to PCL) or `ESC E`; other escape
-  sequences inside it are ignored.
+`HpGl2` interprets the vector language inside the PCL picture frame. It
+draws through the printer (`HpGl2::Host`): dots on the logical page,
+label glyphs from the printer's fonts. Sources: TRM chapters 17 to 23;
+what the LaserJet III lacks: CG Table 1-1, pp. 1-20 and 1-24.
+
+### Entering and leaving, the picture frame
+
+| Command | Function |
+| --- | --- |
+| `ESC % 0 B` / `ESC % 1 B` | enter HP-GL/2, the pen where it was / at the PCL cursor (-1, 2, 3 are not on the LaserJet III: ignored) |
+| `ESC % 0 A` / `ESC % 1 A` | back to PCL, the cursor where it was / at the pen (kept on the logical page) |
+| `ESC * c # X` / `# Y` | picture frame width / height in decipoints; 0 the default |
+| `ESC * c 0 T` | picture frame anchor (top left) at the PCL cursor |
+| `ESC * c # K` / `# L` | HP-GL/2 plot width / height in inches: the plot is scaled into the frame |
+
+Documented (TRM ch. 18, pp. 18-10 to 18-20, ch. 17 pp. 17-21 to 17-33):
+the default frame is the logical page wide and the default text length
+high, anchored at the left edge and the default top margin; a frame
+command defaults P1 and P2, the window and the polygon buffer and moves the
+pen to P1; the plot size only rescales; `ESC E` executes an IN, and page
+size and orientation default the frame. Plotter units are 1/1016 inch,
+the origin at the frame's lower left, +y up; the print direction does not
+affect HP-GL/2. Leaving and entering HP-GL/2 changes no PCL variable but
+the cursor. Bytes outside escape sequences are HP-GL/2; `ESC % # A`, `ESC
+E` and the UEL leave it, other PCL escape sequences are ignored there
+(hypothesis). After `ESC E` no pen is selected, so nothing draws before an
+SP (TRM p. 17-26; CG Table 4-2 "Selected Pen: No pen").
+
+The CG's factory default table gives the anchor at "top margin plus 75 %
+of VMI" and the default label font as 12 point 10 cpi Stick (CG Table 4-1
+p. 4-4, Table 4-2 p. 4-5); the TRM says the default top margin
+(p. 18-12) and 11.5 point 9 cpi (Table 19-3, p. 23-9). The code follows
+the TRM; which the LaserJet III does is a hypothesis to check.
+
+### Instructions
+
+Syntax (TRM pp. 17-8 to 17-14): two-letter mnemonics in either case,
+parameters separated by commas, blanks or signs, ended by `;` or the next
+mnemonic; LB text ends at the label terminator, PE at `;`, CO's text is in
+quotes.
+
+| Group | Implemented |
+| --- | --- |
+| Configuration (ch. 19) | IN, DF, IP, IR, IW, RO, SC (types 0, 1, 2), CO; PG and RP ignored as on the printer |
+| Vectors (ch. 20) | PU, PD, PA, PR (coordinate lists), PE (base 64 and 32, fractional bits, pen select, absolute flag), AA, AR, AT, CI |
+| Polygons (ch. 21) | PM 0/1/2 with subpolygons (and CI inside), EP, FP (even-odd), EA, ER, RA, RR, EW, WG |
+| Line and fill (ch. 22) | LT -8..8 (fixed and adaptive, relative or metric pattern length, LT0 dots, LT99), UL, LA (butt, square, triangular, round ends; mitered, mitered/beveled, triangular, round, beveled, no joins; miter limit), PW, WU, SP 0 (white) and 1 (black), FT 1, 2, 3, 4, 10, 21, TR |
+| Characters (ch. 23) | LB, DT, SD, AD, SS, SA, SI, SR, DI, DR, CP, LO 1-9 and 11-19, ES, SL; SO/SI, CR, LF, BS inside labels |
+
+Documented and implemented as written: the defaults of DF and IN (Table
+19-3, p. 19-24); IP/IR with P2 tracking P1; SC's anisotropic, isotropic
+(left/bottom) and point-factor forms mapped onto P1 and P2; RO turning and
+shifting the coordinate system with the pen kept in place; arcs
+counterclockwise for positive sweeps in chords of 5 degrees by default; LT
+pattern percentages (Fig. 22-13, p. 22-34); lines of 0.35 mm or less with
+butt ends and no joins (p. 22-22); pen widths in millimetres scaled with
+the picture frame, or relative to the P1-P2 diagonal; LB control codes
+(p. 23-8) and the carriage return point; LO positions; PE encoding
+(pp. 20-41 to 20-51). The LaserJet III has no Bezier curves (BR, BZ),
+no non-zero winding fill, no LO 21 (CG p. 1-24).
+
+Rendering: shapes are scan-converted at dot centres, so lines are
+exactly as wide as the pen at 300 dpi. Ends and joins are drawn as their
+own shapes over the line segments. FT 10 and 21 use the PCL shading and
+cross-hatch patterns (above), tiled like PCL fills; FT 3 and 4 draw lines
+in the current pen, clipped to the area, their spacing taken
+perpendicular to the lines (hypothesis). Drawing is clipped to the picture
+frame, the IW window and the logical page.
+
+Labels: the Stick font (typeface 48) is drawn by the fallback stroke font,
+a stand-in for the LaserJet's own; other typefaces go through PCL font
+selection to the internal fonts and the host provider. Glyphs are
+transformed to the label direction, size and slant. Sizes (hypotheses
+where the TRM gives no formula): SD/AD point size and pitch; SI and SR
+give the cap height (taken as 0.7 of the point size) and the nominal
+character width (a cell of 1.5 widths); SR in percent of P1-P2; all scaled
+with the picture frame. Line feed 1.2 point sizes, 1.33 for Stick
+(p. 23-16).
+
+Print model (hypothesis): the black pen paints through the fill pattern,
+white pattern dots only with TR0; the white pen paints white; the PCL
+source and pattern transparency modes do not apply.
+
+Not implemented, accepted or refused with a diagnostic: SM (symbol mode),
+RF and FT 11 (raster fills; solid instead), FT 22 (PCL user patterns are
+not on the LaserJet III), SV, DV (vertical text paths), FI/FN (labels in
+downloaded fonts), CF edging, TD, AC (fills tile as PCL patterns), the
+LOST mode for out-of-range coordinates, the line type residue across
+separate strokes, the miter clipped at the limit (a bevel is drawn
+instead). The CG lists HP-GL/2 in macros as a LaserJet 4 addition (Table
+2-3, p. 2-6, "Macros: Modified"); the library runs it in macros anyway.
+
+## Job control
+
 - `ESC % -12345 X` (Universal Exit Language, UEL) and PJL: see below.
 - `ESC z` (self test) and other unknown sequences are skipped with a
   diagnostic.
@@ -500,8 +591,8 @@ The library does what PJL printers do instead (a deliberate deviation):
 
 ## Not implemented
 
-HP-GL/2 (beyond skipping it), Intellifont soft fonts, floating underline as distinct
-from fixed, the LaserJet III's own shading and cross-hatch bitmaps, the
+HP-GL/2 symbol mode, raster fills and vertical text, Intellifont soft
+fonts, floating underline as distinct from fixed, the LaserJet III's own shading and cross-hatch bitmaps, the
 printable-area limit (marks are clipped to the logical page, not to the
 printer's unprintable border), PJL beyond ENTER LANGUAGE, and paper
 handling beyond recording copies.

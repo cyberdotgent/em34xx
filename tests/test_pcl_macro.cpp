@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Macros (ESC & f), overlays and the HP-GL/2 stub.
+// Macros (ESC & f) and overlays.
 #include "pcl/printer.hpp"
 
 #include <doctest/doctest.h>
@@ -90,17 +90,4 @@ TEST_CASE("pcl macro: ESC E deletes temporary macros only, and is ignored inside
     h.send("\x1b" "E");
     h.send("\x1b&f1y2X\x1b&f2y2X");
     CHECK(h.x() == 30);
-}
-
-TEST_CASE("pcl macro: HP-GL/2 is skipped up to ESC % # A") {
-    Harness h;
-    h.send("\x1b%0BIN;SP1;PD100,100;LB\x1b&a5C;\x1b%0A");
-    CHECK(h.x() == 0);
-    CHECK_FALSE(h.printer.page_pending());
-    CHECK(h.diagnostics.size() == 1);
-    h.send("A");
-    CHECK(h.x() == 30);
-    h.send("\x1b%1BPD;\x1b" "EA");  // ESC E leaves HP-GL/2 too
-    CHECK(h.x() == 30);
-    CHECK(h.pages.size() == 1);
 }

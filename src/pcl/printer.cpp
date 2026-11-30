@@ -52,7 +52,10 @@ constexpr int key(char parameterised, char group, char letter) {
 
 }  // namespace
 
-Printer::Printer(FontProvider* fonts) : provider_(fonts) { reset_environment(); }
+Printer::Printer(FontProvider* fonts) : provider_(fonts) {
+    reset_environment();
+    hpgl_.reset(picture_frame());
+}
 
 void Printer::write(const uint8_t* data, size_t size) {
     for (size_t i = 0; i < size; ++i)
@@ -78,12 +81,15 @@ void Printer::reset() {
 // delete temporary soft fonts and macros.
 void Printer::printer_reset() {
     raster_.active = false;
+    if (language_ == Language::HpGl2)
+        hpgl_.finish();  // draw what is pending
     parser_in_use_->set_mode(Parser::Mode::Pcl);
     language_ = Language::Pcl;
     if (page_pending())
         eject();
     reset_environment();
     delete_temporary();
+    hpgl_.reset(picture_frame());  // ESC E executes an IN (PCL 5 TRM p. 18-18)
 }
 
 void Printer::delete_temporary() {
@@ -94,6 +100,8 @@ void Printer::delete_temporary() {
 }
 
 void Printer::flush() {
+    if (language_ == Language::HpGl2)
+        hpgl_.finish();
     if (page_pending())
         eject();
 }
@@ -211,6 +219,8 @@ void Printer::text(uint8_t byte) {
         pjl_byte(byte);
         return;
     case Language::HpGl2:
+        hpgl_.write(byte);
+        return;
     case Language::Skip:
         return;
     }
@@ -311,8 +321,9 @@ FontRequest Printer::resolve(const FontSpec& spec) const {
     return r;
 }
 
-Printer::LoadedFont& Printer::font() {
-    const FontRequest r = resolve(env_.fonts[env_.shift]);
+Printer::LoadedFont& Printer::font() { return load(resolve(env_.fonts[env_.shift])); }
+
+Printer::LoadedFont& Printer::load(const FontRequest& r) {
     char key[96];
     std::snprintf(key, sizeof key, "%u/%d/%g/%g/%d/%d", r.typeface, r.symbol_set, r.pitch, r.height,
                   r.italic ? 1 : 0, r.weight);
@@ -320,7 +331,7 @@ Printer::LoadedFont& Printer::font() {
     if (it != fonts_.end())
         return it->second;
     LoadedFont& f = fonts_[key];
-    if (provider_)
+    if (provider_ && r.typeface != kStick)
         f.face = provider_->open(r);
     if (!f.face)
         f.face = fallback_.open(r);
@@ -644,6 +655,12 @@ bool Printer::to_sheet(int x, int y, int& px, int& py) const {
     case 3: std::swap(x, y); x = w - 1 - x; break;
     default: break;
     }
+    return logical_to_sheet(x, y, px, py);
+}
+
+bool Printer::logical_to_sheet(int x, int y, int& px, int& py) const {
+    if (x < 0 || y < 0 || x >= logical_width() || y >= logical_length())
+        return false;
     const Paper& p = paper(env_.paper);
     switch (env_.orientation) {
     case 0:
@@ -703,13 +720,29 @@ void Printer::command(const Command& c) {
         return;
     if (language_ == Language::Pjl)
         leave_pjl();  // an escape sequence is PCL data
-    if (c.parameterised == '%') {  // ESC % # B, ESC % # A
-        if (c.letter == 'B') {
-            diagnostic("HP-GL/2 is not implemented: the plot is skipped");
+    if (c.parameterised == '%') {  // ESC % # B, ESC % # A (PCL 5 TRM pp. 18-16, 18-17)
+        const bool odd = std::abs(n) % 2 == 1;
+        if (c.letter == 'B' && n != 0 && n != 1) {
+            unsupported(c);  // -1, 2 and 3 are not on the LaserJet III (CG p. 1-20)
+        } else if (c.letter == 'B' && language_ != Language::HpGl2) {
+            if (raster_.active)
+                end_raster();
+            if (odd) {  // the pen at the PCL cursor
+                const Position at = to_logical({x_, y_});
+                hpgl_.set_pen({at.x, at.y});
+            }
             language_ = Language::HpGl2;
-        } else if (c.letter == 'A') {
+        } else if (c.letter == 'A' && language_ == Language::HpGl2) {
+            hpgl_.finish();
+            if (odd) {  // the cursor at the pen, kept on the logical page
+                const HpGl2::Point pen = hpgl_.pen();
+                const Position at = to_frame({std::clamp(pen.x, 0.0, logical_width()),
+                                              std::clamp(pen.y, 0.0, logical_length())});
+                x_ = at.x;
+                y_ = at.y;
+            }
             language_ = Language::Pcl;
-        } else {
+        } else if (c.letter != 'A' && c.letter != 'B') {
             unsupported(c);
         }
         return;
@@ -759,6 +792,7 @@ void Printer::command(const Command& c) {
         env_.paper = n;
         env_.overlay = -1;  // PCL 5 TRM p. 5-2
         default_layout();
+        frame_changed();
         break;
     }
     case key('&', 'l', 'O'):
@@ -773,6 +807,7 @@ void Printer::command(const Command& c) {
         env_.hmi_from_font = true;
         env_.overlay = -1;
         default_layout();
+        frame_changed();
         break;
     case key('&', 'a', 'P'):
         if (n == 0 || n == 90 || n == 180 || n == 270)

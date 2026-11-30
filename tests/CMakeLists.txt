@@ -158,6 +158,7 @@ add_executable(em34xx_pcl_tests
   test_pcl_pjl.cpp
   test_pcl_direction.cpp
   test_pcl_soft_font.cpp
+  test_pcl_hpgl2.cpp
 )
 target_link_libraries(em34xx_pcl_tests PRIVATE em34xx_pcl em34xx_warnings doctest::doctest)
 add_test(NAME pcl COMMAND em34xx_pcl_tests)
