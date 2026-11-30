@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The PCL 5 print model, rectangular area fills, user-defined patterns and
-// raster graphics.
+// The PCL 5 print model, rectangular area fills and raster graphics.
 #include "printer.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <iterator>
 
 namespace pcl {
 
@@ -22,7 +20,7 @@ constexpr uint8_t kBayer[8][8] = {
     {15, 47, 7, 39, 13, 45, 5, 37}, {63, 31, 55, 23, 61, 29, 53, 21},
 };
 
-// PCL 5 TRM: shading ids fall into eight levels (1-2, 3-10, 11-20, 21-35,
+// PCL 5 TRM p. 13-9: shading ids fall into eight levels (1-2, 3-10, 11-20, 21-35,
 // 36-55, 56-80, 81-99, 100 percent). Returned in 64ths.
 int shading_level(int percent) {
     static const int upper[] = {2, 10, 20, 35, 55, 80, 99, 100};
@@ -65,18 +63,17 @@ bool Printer::valid(Pattern p) const {
         return p.id >= 0 && p.id <= 100;
     case 3:
         return p.id >= 1 && p.id <= 6;
-    case 4:
-        return patterns_.count(p.id) != 0;
-    default:
+    default:  // 4, user-defined patterns, came with the LaserJet IIIP
         return false;
     }
 }
 
-// Patterns tile from the pattern reference point in logical coordinates,
-// so they turn with the orientation (ESC * p 0 R, the default).
+// Patterns tile from the default pattern reference point, the origin of the
+// PCL coordinate system at the top margin (PCL 5 TRM p. 13-25), so they turn
+// with the orientation and the print direction. The LaserJet III cannot
+// move it (ESC * p # R came with the IIIP).
 bool Printer::pattern_black(Pattern p, int x, int y) const {
-    x -= env_.pattern_x;
-    y -= env_.pattern_y;
+    y -= static_cast<int>(std::lround(env_.top_margin));
     switch (p.type) {
     case 1:
         return false;
@@ -84,22 +81,12 @@ bool Printer::pattern_black(Pattern p, int x, int y) const {
         return p.id > 0 && kBayer[mod(y, 8)][mod(x, 8)] < shading_level(p.id);
     case 3:
         return hatch(p.id, x, y);
-    case 4: {
-        auto it = patterns_.find(p.id);
-        if (it == patterns_.end())
-            return true;
-        const UserPattern& u = it->second;
-        const int px = mod(x, u.width);
-        const int py = mod(y, u.height);
-        const int stride = (u.width + 7) / 8;
-        return (u.bits[static_cast<size_t>(py) * stride + px / 8] >> (7 - px % 8)) & 1;
-    }
     default:
         return true;
     }
 }
 
-// PCL 5 TRM print model: a black source pixel takes the pattern's colour,
+// PCL 5 TRM print model (pp. 13-3, 13-7, 13-8): a black source pixel takes the pattern's colour,
 // where a white pattern pixel is left alone when patterns are transparent;
 // a white source pixel paints white only when the source is opaque.
 void Printer::paint(int x, int y, bool source_black, Pattern pattern) {
@@ -123,27 +110,6 @@ void Printer::fill(int x0, int y0, int x1, int y1, Pattern pattern) {
             paint(x, y, true, pattern);
 }
 
-// User-defined pattern (ESC * c # W): an 8-byte header (format 0,
-// continuation, pixel encoding 1, reserved, height and width big-endian),
-// then the rows, each padded to a byte, 1 = black.
-void Printer::define_pattern(const Command& c) {
-    const uint8_t* d = c.data;
-    if (c.data_size < 8 || d[0] != 0 || d[2] != 1) {
-        unsupported(c);
-        return;
-    }
-    UserPattern u;
-    u.height = d[4] << 8 | d[5];
-    u.width = d[6] << 8 | d[7];
-    const size_t size = static_cast<size_t>((u.width + 7) / 8) * u.height;
-    if (u.width == 0 || u.height == 0 || c.data_size < 8 + size) {
-        unsupported(c);
-        return;
-    }
-    u.bits.assign(d + 8, d + 8 + size);
-    patterns_[env_.pattern_id] = std::move(u);
-}
-
 // Presentation mode 3 (the default) lays raster rows along the width of the
 // physical page: when the PCL coordinate system is turned a quarter, rows
 // run along +y and follow each other towards -x, and the default margin is
@@ -163,7 +129,16 @@ void Printer::start_raster(bool at_cursor) {
     raster_.seed.clear();
 }
 
-// Hypothesis: the cursor ends at the left raster margin, past the last row.
+// Raster data without a start command uses the preceding start's left
+// margin (PCL 5 TRM p. 15-37), at the cursor.
+void Printer::resume_raster() {
+    const int margin = raster_.margin;
+    start_raster(false);
+    raster_.margin = margin;
+}
+
+// After a row the cursor is at the left raster margin of the next row
+// (PCL 5 TRM p. 15-36); ending raster leaves it there.
 void Printer::end_raster() {
     raster_.active = false;
     if (raster_.turned)
@@ -185,7 +160,7 @@ void Printer::raster_advance(int dots) {
 
 void Printer::raster_row(const uint8_t* data, size_t size) {
     if (!raster_.active)
-        start_raster(false);  // implicit start (hypothesis: at the left of the logical page)
+        resume_raster();
     std::vector<uint8_t>& row = raster_.seed;
     switch (env_.compression) {
     case 1:  // run-length: (repeat count - 1, byte) pairs
@@ -258,9 +233,8 @@ void Printer::raster_row(const uint8_t* data, size_t size) {
 void Printer::graphics_command(const Command& c) {
     const int n = c.ivalue();
     const double v = c.value;
-    if (raster_.active && c.parameterised == '*' && c.group == 'r' && c.letter != 'A' && c.letter != 'B' &&
-        c.letter != 'C')
-        return;  // raster width, height and presentation are ignored while raster graphics run
+    if (raster_.active && c.parameterised == '*' && c.group == 'r' && c.letter != 'B')
+        return;  // start, width, height and presentation are locked out while raster runs
     switch (c.group << 8 | c.letter) {
     // Raster graphics
     case 't' << 8 | 'R':
@@ -276,11 +250,6 @@ void Printer::graphics_command(const Command& c) {
     case 'r' << 8 | 'B':
         if (raster_.active)
             end_raster();
-        break;
-    case 'r' << 8 | 'C':
-        if (raster_.active)
-            end_raster();
-        env_.compression = 0;
         break;
     case 'r' << 8 | 'S':
         env_.raster_width = std::max(n, 0);
@@ -301,9 +270,9 @@ void Printer::graphics_command(const Command& c) {
     case 'b' << 8 | 'W':
         raster_row(c.data, c.data_size);
         break;
-    case 'b' << 8 | 'Y':
+    case 'b' << 8 | 'Y':  // recognised only in raster graphics mode (TRM p. 15-19)
         if (!raster_.active)
-            start_raster(false);
+            break;
         raster_advance(std::max(n, 0) * (300 / env_.raster_resolution));
         std::fill(raster_.seed.begin(), raster_.seed.end(), 0);
         break;
@@ -315,18 +284,18 @@ void Printer::graphics_command(const Command& c) {
     case 'c' << 8 | 'B':
         env_.rect_height = std::max(v, 0.0);
         break;
-    case 'c' << 8 | 'H':
-        env_.rect_width = std::max(v, 0.0) * kDotsPerDecipoint;
+    case 'c' << 8 | 'H':  // decipoints round up to whole dots (TRM p. 14-3)
+        env_.rect_width = std::ceil(std::max(v, 0.0) * kDotsPerDecipoint - 1e-9);
         break;
     case 'c' << 8 | 'V':
-        env_.rect_height = std::max(v, 0.0) * kDotsPerDecipoint;
+        env_.rect_height = std::ceil(std::max(v, 0.0) * kDotsPerDecipoint - 1e-9);
         break;
     case 'c' << 8 | 'G':
         env_.pattern_id = n;
         break;
     case 'c' << 8 | 'P': {
         const Pattern p = n == 5 ? current_pattern() : Pattern{n, env_.pattern_id};
-        if (n < 0 || n > 5 || !valid(p)) {
+        if (n < 0 || n > 5 || !valid(p)) {  // 4, user-defined, is not on the LaserJet III
             unsupported(c);
             break;
         }
@@ -336,38 +305,25 @@ void Printer::graphics_command(const Command& c) {
              y0 + static_cast<int>(std::lround(env_.rect_height)), p);
         break;
     }
-    case 'c' << 8 | 'W':
-        define_pattern(c);
-        break;
-    case 'c' << 8 | 'Q':
-        if (n == 0)
-            patterns_.clear();
-        else if (n == 1)
-            for (auto it = patterns_.begin(); it != patterns_.end();)
-                it = it->second.temporary ? patterns_.erase(it) : std::next(it);
-        else if (n == 2)
-            patterns_.erase(env_.pattern_id);
-        else if ((n == 4 || n == 5) && patterns_.count(env_.pattern_id))
-            patterns_[env_.pattern_id].temporary = n == 4;
-        break;
-
     // Print model
     case 'v' << 8 | 'N':
-        env_.source_transparent = n == 0;
+        if (n == 0 || n == 1)
+            env_.source_transparent = n == 0;
         break;
     case 'v' << 8 | 'O':
-        env_.pattern_transparent = n == 0;
+        if (n == 0 || n == 1)
+            env_.pattern_transparent = n == 0;
         break;
     case 'v' << 8 | 'T':
-        if (n >= 0 && n <= 4)
+        if (n >= 0 && n <= 3)
             env_.current_pattern = n;
-        break;
-    case 'p' << 8 | 'R':  // pattern reference point: the cursor
-        env_.pattern_x = static_cast<int>(std::lround(x_));
-        env_.pattern_y = static_cast<int>(std::lround(y_));
+        else
+            unsupported(c);
         break;
     default:
-        unsupported(c);  // picture frame (ESC * c # X/Y/T/K/L) and others
+        // ESC * r C, ESC * c # W / # Q and ESC * p # R are not on the
+        // LaserJet III (PCL 5 Comparison Guide, Table 1-1): ignored.
+        unsupported(c);
         break;
     }
 }

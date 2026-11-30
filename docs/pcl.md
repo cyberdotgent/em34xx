@@ -12,29 +12,45 @@ it, and `em34xx_pcl_tests` links `em34xx_pcl` alone). Namespace `pcl`.
 
 Facts about the LaserJet III are labelled:
 
-- **documented**: from the *PCL 5 Printer Language Technical Reference
-  Manual* (HP, the "PCL 5 TRM") or the *LaserJet III Technical Reference*;
-- **hypothesis**: what the code does where the manuals do not settle it,
-  to be checked against a real printer.
+- **documented**, with the page, from:
+  - *PCL 5 Printer Language Technical Reference Manual*, HP part
+    5961-0509, first edition, October 1992 (the "TRM");
+  - *PCL 5 Comparison Guide*, HP (the "CG"), which says what the
+    LaserJet III supports: Table 1-1, "PCL 5 Feature Support Matrix",
+    pp. 1-6 to 1-24, column III ("ns" = not supported, and "commands
+    which are not supported ... are ignored", p. 1-4);
+  - *Printer Job Language Technical Reference Manual*, HP part
+    5021-0380, edition 10 (the "PJL TRM").
+- **hypothesis**: what the code does where these do not settle it, to be
+  checked against a real printer.
 
-No other PCL implementation was consulted.
+The TRM of 1992 also covers later printers (the LaserJet 4, 600 dpi,
+TrueType); where it and the CG disagree on what the LaserJet III does,
+the CG's column wins. A separate *LaserJet III Technical Reference* was
+not found; earlier versions of this document cited it from memory, and
+those facts are now checked against the CG or relabelled. No other PCL
+implementation was consulted.
 
 ## Parser (`parser.hpp`)
 
 `Parser` splits the byte stream into text bytes and commands, one byte at a
 time, so escape sequences may be split across writes in any way.
 
-- Two-character sequences: `ESC` followed by 48..126 (`ESC E`). Documented.
+- Two-character sequences: `ESC` followed by 48..126 (`ESC E`).
+  Documented (TRM "Syntax of Escape Sequences", p. 1-5).
 - Parameterised sequences: `ESC`, a parameterised character (33..47), an
   optional group character (96..126), then value fields, each ended by a
   parameter character: lower case continues the sequence (combined
-  commands, `ESC & l 66 p 2 A`), upper case ends it. Values have an
-  optional sign (kept, it means relative positioning) and decimals. An
-  empty value is 0. Documented.
+  commands, `ESC & l 66 p 2 A`), upper case (64..94) ends it. Values have
+  an optional sign (kept, it means relative positioning) and decimals. An
+  empty value is 0. Documented (TRM pp. 1-6 to 1-9).
+- Values are clamped to +-32767.9999. The TRM allows -32767..65535
+  (p. 1-7) but every LaserJet III range in the CG stops at 32767
+  (hypothesis that larger values do not matter).
 - Data commands take the next *value* bytes as payload: every `W`
-  terminator (raster rows, downloads, patterns) and `ESC & p # X`
-  (transparent print data), also as a lower-case `w` in the middle of a
-  combined sequence. Documented.
+  terminator (raster rows, downloads) and `ESC & p # X` (transparent
+  print data), also as a lower-case `w` in the middle of a combined
+  sequence. Documented (TRM p. 1-7).
 - A byte that fits nowhere in a sequence abandons it with a diagnostic and
   is processed again as ordinary input (so an `ESC` there starts a new
   sequence). Hypothesis.
@@ -52,16 +68,18 @@ pcl::Printer printer;
 printer.set_page_handler([](pcl::Page&& page) { /* show, save, queue */ });
 printer.set_diagnostic_handler([](const std::string& m) { /* log */ });
 printer.write(data, size);   // bytes from the port, any chunking
-printer.flush();             // form-feed timeout: eject a marked page
+printer.flush();             // end of a host job: eject a marked page
 printer.reset();             // nInit / power-on
 ```
 
 - `write()` interprets synchronously; pages are handed out from inside
   `write()`, `flush()` or `reset()`. `busy()` is always false: the port can
   hold BUSY for the length of a `write()` call and never longer.
-- `flush()`: the LaserJet III ejects a partial page after a time without
-  data; the caller owns the clock. `page_pending()` tells whether a page
-  has marks (worth starting that clock for).
+- `flush()` ejects a marked page. The LaserJet III itself "does not have
+  a job timeout" (PJL TRM p. A-34): a partial page waits for more data,
+  so a front end calls `flush()` when it knows the host job has ended (a
+  spooler's end of job, a timeout of its own). `page_pending()` tells
+  whether a page has marks.
 - `reset()`: drops a partial escape sequence and acts as `ESC E` (a marked
   page is ejected, the environment returns to its defaults). That nInit
   works like `ESC E` is a hypothesis; power-on simply loses the partial
@@ -82,7 +100,7 @@ logical page of the current orientation, turned by the print direction;
 | `ESC & l # O` | orientation | 0 portrait, 1 landscape, 2 reverse portrait, 3 reverse landscape |
 | `ESC & a # P` | print direction | 0, 90, 180, 270 degrees counterclockwise; others ignored |
 | `ESC & l # E` / `# F` | top margin / text length, in lines | |
-| `ESC & l # C` / `# D` | VMI in 1/48 inch / lines per inch | lpi 1, 2, 3, 4, 6, 8, 12, 16, 24, 48 |
+| `ESC & l # C` / `# D` | VMI in 1/48 inch / lines per inch | lpi 0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 48 |
 | `ESC & k # H` | HMI in 1/120 inch | |
 | `ESC & a # L` / `# M` / `ESC 9` | left / right margin in columns, clear | |
 | `ESC & a # R` / `# C` | cursor in rows / columns | signed values are relative |
@@ -93,30 +111,58 @@ logical page of the current orientation, turned by the print direction;
 | `ESC & k # G` | line termination | |
 | `ESC & s # C` | end-of-line wrap | 0 on, 1 off (default) |
 | `ESC =` | half line feed | |
-| `ESC & l # X` | copies | recorded in `Page::copies` |
-| `ESC & l # H` | paper source | ejects a marked page |
-| `ESC & l # U` / `# Z` | left / top offset registration, decipoints | |
-| `ESC & l # S`, `ESC & a # G`, `ESC & l # G`, `ESC & l # T` | duplex, binding side, output bin, job separation | accepted, ignored: the LaserJet III is simplex |
+| `ESC & l # X` | copies | 1..99, recorded in `Page::copies` |
+| `ESC & l # H` | paper source 0..3 | ejects a marked page |
+| `ESC & l # U` / `# Z` | left / top offset registration, decipoints | along the physical page |
+| `ESC & a # G` | duplex page side | a conditional eject on the simplex LaserJet III |
+| `ESC & l # S`, `ESC & l # G`, `ESC & l # T` | duplex, output bin, job separation | accepted, ignored: not on the LaserJet III |
 
-Documented (PCL 5 TRM):
+Documented:
 
-- Logical page offsets from the physical edges: 75 dots left and right
-  (60 in landscape) on the US sizes, 71 (59) on the ISO sizes; the logical
-  page is the full physical length.
-- Defaults: Letter, portrait, 6 lpi, 10 cpi, top margin 1/2 inch, text
-  length to 1/2 inch above the bottom (60 lines on Letter), the cursor on
-  the first line, 3/4 of the VMI below the top margin.
+- Page sizes, logical pages and offsets (TRM "Printable Area", Fig. 2-4
+  and 2-5, pp. 2-9, 2-10; the same in the CG, Fig. 1-1 and 1-2,
+  pp. 1-27, 1-28): the logical page is 75 dots in from the left and
+  right edges (60 in landscape) on Letter, Legal, Executive, COM-10 and
+  Monarch, 71 (59) on A4, C5 and DL, and as long as the sheet. The sizes
+  in dots are in `printer.cpp`. The LaserJet III takes codes 1, 2, 3,
+  26, 80, 81, 90 and 91 (CG p. 1-8).
+- Defaults (CG Table 4-1, "Factory Default Environment", pp. 4-2 to
+  4-4): Letter, portrait, print direction 0, VMI 8/48 inch (6 lpi), HMI
+  from Courier 10 pitch, top margin 1/2 inch (150 dots), text length 60
+  lines (TRM p. 5-20: logical page length less 1 inch, in lines), margins
+  at the logical page bounds, perforation skip on, line termination 0.
+- The cursor starts on the first line, 3/4 of the VMI below the top
+  margin (TRM pp. 5-18, 5-19).
 - Horizontal positions count from the left of the logical page, vertical
-  ones from the top margin.
-- A line feed that passes the bottom margin (top margin + text length)
-  ejects the page when perforation skip is on, otherwise when it passes the
-  bottom of the logical page. A form feed always ejects, a blank sheet
-  included; `ESC E` and page size, orientation and paper source commands
-  eject only a marked page.
+  ones from the top margin (TRM pp. 6-2, 6-5, 6-10 to 6-12).
+- A line feed or half line feed past the bottom of the text area goes to
+  the top of the next page when perforation skip is on (TRM p. 5-21).
+- `ESC E` prints a partial page (TRM p. 4-3); page size, orientation and
+  paper source print the current page (TRM pp. 5-2, 5-5, 5-6).
+- Orientation resets the margins, text length, HMI and VMI and disables
+  the overlay (TRM p. 5-6); page size resets margins and text length and
+  disables the overlay (TRM p. 5-2); changing perforation skip resets the
+  top margin and text length (TRM p. 5-21).
 - Line termination: 1 = CR is CR LF; 2 = LF and FF are CR LF and CR FF;
-  3 = both. Tab stops every 8 columns from the left margin.
+  3 = both (TRM p. 6-15).
+- Tab stops are every 8 columns from the left margin; a tab past the
+  right margin stops there; with HMI 0 it does nothing (TRM p. 6-9).
+- Backspace: nothing at the left margin; from beyond the right margin, to
+  just left of it; it moves back by the HMI, or in a proportional font by
+  the width of the last character printed (TRM p. 6-9).
+- The Space control code moves by the HMI, also in a proportional font
+  (TRM p. 6-8).
+- The position stack holds 20 positions; more pushes are ignored (TRM
+  p. 6-16).
+- End-of-line wrap is off by default (TRM p. 24-13).
 - Display functions: control codes and escape sequences are printed, not
-  executed; CR is printed and then performs CR LF.
+  executed; CR is printed and then performs CR LF (TRM p. 24-14).
+- Registration moves the logical page along the physical width and length
+  whatever the orientation (TRM p. 4-10); copies are 1..99, values below
+  1 ignored (TRM p. 4-5).
+- Paper source 4..6, duplex, output bin and job separation are not on the
+  LaserJet III (CG pp. 1-6 to 1-10); `ESC & a # G` on a simplex printer
+  "causes a conditional page eject" (CG p. 1-8).
 
 Print direction (PCL 5 TRM, "Print Direction Command", p. 5-11,
 documented): the PCL coordinate system turns counterclockwise on the
@@ -132,12 +178,16 @@ sets the direction back to 0 (hypothesis: the TRM says orientation sets
 Hypotheses:
 
 - `ESC & a # R` puts the cursor on the base line of the row: row 0 is the
-  first line, 3/4 VMI below the top margin.
+  first line, 3/4 VMI below the top margin. (The TRM says only that row 0
+  is at the top margin, p. 6-10.)
+- With perforation skip off, a line feed past the bottom of the logical
+  page ejects it.
+- A form feed ejects a blank sheet too; the other ejecting commands eject
+  only a marked page.
 - A repeated orientation command for the current orientation does
   nothing (no eject, no reset of the margins).
-- Backspace moves back by the HMI and stops at the left margin.
-- Tab past the right margin stops at the right margin.
-- Marks are clipped to the logical page.
+- Marks are clipped to the logical page (the LaserJet III's printable
+  area is 50 dots in from each edge, TRM p. 2-9; it is not modelled).
 
 ## Fonts and text
 
@@ -155,42 +205,57 @@ asking the provider:
 
 | Request | LaserJet III font | `FontRequest` |
 | --- | --- | --- |
-| fixed, pitch nearest 10 | Courier 12 point | typeface 3, pitch 10, height 12 |
-| fixed, pitch nearest 12 | Courier 10 point | typeface 3, pitch 12, height 10 |
-| fixed, pitch nearest 16.67 | Line Printer 8.5 point | typeface 0, pitch 16.67, height 8.5, upright, medium |
+| fixed, pitch up to 10 | Courier 12 point | typeface 3, pitch 10, height 12 |
+| fixed, pitch over 10 up to 12 | Courier 10 point | typeface 3, pitch 12, height 10 |
+| fixed, pitch over 12 | Line Printer 8.5 point | typeface 0, pitch 16.67, height 8.5, upright, medium |
 | proportional, typeface 4, 52 or 4148 | Univers, scalable | typeface 4148, height in 1/4 points |
 | proportional, any other typeface | CG Times, scalable | typeface 4101 |
 
-Documented (LaserJet III Technical Reference, PCL 5 TRM): the internal
-fonts are bitmapped Courier (10 and 12 pitch, medium, bold, italic) and Line
-Printer (16.66 pitch, 8.5 point, medium), and scalable CG Times and Univers
-(medium, bold, italic, bold italic); spacing and pitch outrank typeface in
-selection; the default font is Courier 10 pitch 12 point in Roman-8.
+Documented: the internal fonts are bitmapped Courier 10 pitch 12 point
+and 12 pitch 10 point (medium, bold, italic) and Line Printer 16.67 pitch
+8.5 point (medium) (CG Table 3-1, p. 3-2), and scalable CG Times (4101)
+and Univers (4148), medium, italic, bold and bold italic (CG Table 3-3,
+p. 3-4; typeface numbers CG Table A-1, p. A-9). Selection runs symbol
+set, spacing, pitch, height, style, stroke weight, typeface (TRM p. 8-2,
+pp. 8-27 to 8-29): a bitmap pitch that is not available takes the next
+greater pitch, else the closest lesser one; a stroke weight of 0 or more
+that is not available takes the next thicker, a negative one the next
+thinner; a style or typeface that is not available is ignored. The
+default font is Courier 10 pitch 12 point, upright, medium, in Roman-8
+(CG Table 4-1, p. 4-3).
 
-Hypotheses: the nearest pitch wins when no pitch matches exactly; any
-positive stroke weight selects bold; unknown proportional typefaces fall to
-CG Times.
+Hypotheses: typefaces 4 (Helvetica) and 52 (the Univers base value) go to
+Univers, any other proportional typeface to CG Times.
 
 ### Text
 
 - Fixed-pitch characters advance by the HMI; selecting a font (or SI/SO)
   sets the HMI from it (1/pitch, or the width of the space of a
   proportional face). Proportional characters advance by their own width;
-  the space advances by the HMI. Documented, except that the space of a
-  proportional font uses the HMI (hypothesis).
+  the Space control code advances by the HMI. Documented (TRM pp. 5-22,
+  6-8).
 - `SO` / `SI` print with the secondary / primary font.
 - `ESC & k # S` pitch mode (0 = 10, 4 = 12, 2 = 16.67) sets the primary
   pitch.
-- `ESC & d # D` / `ESC & d @`: underline on / off. Fixed underline,
-  3 dots thick 5 dots below the base line (documented); floating underline
-  (`3D`) is drawn the same way (simplification). Spaces are underlined.
+- `ESC & d 0 D` / `ESC & d 3 D` / `ESC & d @`: fixed underline, floating
+  underline, off. The fixed underline is 3 dots thick 5 dots below the
+  base line, and every positive horizontal move is underlined, text and
+  cursor motion alike (TRM "Underline Command", p. 8-35, documented). The
+  floating underline is drawn as the fixed one (simplification).
 - `ESC & p # X`: transparent print data, every byte a character.
 - Symbol sets: Roman-8 (`8U`, default), PC-8 (`10U`), PC-850 (`12U`),
-  ISO 8859-1 Latin 1 (`0N`), ASCII (`0U`). Others print as Roman-8 with a
-  diagnostic. Codes 0..31 are characters only in PC-8 and PC-850, and only
-  in transparent data. A code the symbol set has no character for prints
-  nothing and does not move the cursor (hypothesis); a character the face
-  lacks leaves a blank of its width.
+  ISO 8859-1 Latin 1 (`0N`), ASCII (`0U`) (codes: CG Table A-1). The
+  LaserJet III has many more (CG Tables 3-2 and 3-5); those print as
+  Roman-8 with a diagnostic.
+- Codes 0, 7..15 and 27 are not printable outside transparent data and
+  display functions (TRM p. 8-34); other codes below 32 print in the sets
+  that have characters there (PC-8, PC-850) and do nothing in the others
+  (hypothesis).
+- A code the symbol set has no character for prints a Space: documented
+  for transparent data (TRM p. 8-34) and for undefined characters of soft
+  fonts (TRM p. 11-53), assumed for ordinary text. In display functions
+  a control code prints the face's glyph for that code point
+  (hypothesis). A character the face lacks leaves a blank of its width.
 - Soft fonts (`ESC ( s # W`, `ESC ) s # W`, `ESC * c # D/E/F`, `ESC ( # X`)
   are not supported: the payloads are skipped with a diagnostic.
 
@@ -242,54 +307,65 @@ tests use it.
 | `ESC * b # Y` | skip rows (the seed row becomes zero) |
 | `ESC * r B` / `ESC * r C` | end; `C` also sets compression back to 0 |
 
-Documented (PCL 5 TRM): each row moves the cursor down one raster row; the
-seed row for mode 3 is the previous row, whatever mode produced it; a
-zero-length row in mode 3 repeats the seed; raster is clipped to the
-logical page and the raster width; 1 bits print, 0 bits are white
-(painted only with an opaque source). Modes 5 and 9 came after the
-LaserJet III and are refused.
+Documented: each row moves the cursor to the left raster margin of the
+next row (TRM p. 15-36); the seed row for mode 3 is the previous row,
+whatever mode produced it, and a zero-length row repeats it (TRM
+p. 15-29); `ESC * b # Y` zeroes the seed row and works only in raster
+graphics mode (TRM pp. 15-19, 15-29); raster is clipped to the logical
+page and the raster width; 1 bits print, 0 bits are white (painted only
+with an opaque source) (TRM p. 15-36). Text and PCL commands other than
+transfer, compression and Y offset end raster graphics; start, width,
+height, presentation and resolution are locked out while it runs (TRM
+pp. 15-17, 15-18). Data without a start command uses the previous
+start's left margin (TRM p. 15-37). The LaserJet III has 75, 100, 150
+and 300 dpi and compression modes 0..3; mode 5 came with the IIIP, and
+`ESC * r C` with the IIISi and IIIP (CG p. 1-16; TRM p. 15-38: "not
+supported by the HP LaserJet III"): both are ignored.
 
-Presentation mode (PCL 5 TRM, "Raster Graphics Presentation Mode
-Command", pp. 15-9, 15-10, documented): mode 3, the default, prints rows
-along the width of the physical page. When the PCL coordinate system is a
-quarter turn off portrait (landscape, or a print direction of 90 or 270),
-a row runs along +y and the next row follows towards -x, and `ESC * r 0 A`
-starts 50 dots in from the top of the logical page. Mode 0 prints in the
-coordinate system as it is. How mode 3 combines with a print direction is
-not spelled out; the code treats the turned coordinate system like
-landscape (hypothesis).
+Presentation mode (TRM, "Raster Graphics Presentation Mode Command",
+pp. 15-9, 15-10, default 3 also in CG Table 4-1, documented): mode 3
+prints rows along the width of the physical page. When the PCL
+coordinate system is a quarter turn off portrait (landscape, or a print
+direction of 90 or 270), a row runs along +y and the next row follows
+towards -x, and `ESC * r 0 A` starts 50 dots in from the top of the
+logical page. Mode 0 prints in the coordinate system as it is. How mode
+3 combines with a print direction is not spelled out; the code treats
+the turned coordinate system like landscape (hypothesis).
 
-Hypotheses: data without `ESC * r # A` starts raster at the left graphics
-margin; any non-raster command or text ends it (as `ESC * r B`); the
-cursor ends at the left raster margin.
+Hypotheses: other resolutions round up to the next one; ending raster
+graphics leaves the cursor at the left raster margin; a raster height
+does not move the cursor past the raster area at the end.
 
 ### Area fill and the print model
 
 | Command | Function |
 | --- | --- |
 | `ESC * c # A` / `# B` | rectangle width / height in dots |
-| `ESC * c # H` / `# V` | rectangle width / height in decipoints |
-| `ESC * c # G` | pattern id: shading percent, cross-hatch 1..6, user pattern |
-| `ESC * c # P` | fill at the cursor: 0 black, 1 erase, 2 shading, 3 cross-hatch, 4 user pattern, 5 current pattern |
-| `ESC * c # W` | define user pattern `# G` (format 0: 8-byte header, rows padded to bytes) |
-| `ESC * c # Q` | pattern control: 0 delete all, 1 temporary, 2 current id, 4/5 make temporary/permanent |
+| `ESC * c # H` / `# V` | rectangle width / height in decipoints, rounded up to dots |
+| `ESC * c # G` | pattern id: shading percent, cross-hatch 1..6 |
+| `ESC * c # P` | fill at the cursor: 0 black, 1 erase, 2 shading, 3 cross-hatch, 5 current pattern |
 | `ESC * v # N` / `# O` | source / pattern transparency (0 transparent, 1 opaque) |
-| `ESC * v # T` | current pattern for text, raster and underline (0..4 as above) |
-| `ESC * p # R` | pattern reference point at the cursor |
+| `ESC * v # T` | current pattern for text, raster and underline (0..3 as above) |
 
-Documented (PCL 5 TRM print model): a black source pixel takes the
-pattern's colour; a white pattern pixel leaves the page alone when the
-pattern is transparent, paints white when opaque; a white source pixel
-paints white only when the source is opaque. A fill uses an all-black
-source; erase paints white. The cursor does not move. Shading ids group
-into eight levels. `ESC E` deletes temporary patterns.
+Documented: a black source pixel takes the pattern's colour; a white
+pattern pixel leaves the page alone when the pattern is transparent,
+paints white when opaque; a white source pixel paints white only when the
+source is opaque (TRM pp. 13-3, 13-7, 13-8). A rectangle is an all-black
+source, and erase always paints white (TRM p. 14-14); the cursor does not
+move (TRM p. 14-12). Shading ids group into eight levels, 1-2, 3-10,
+11-20, 21-35, 36-55, 56-80, 81-99, 100 (TRM p. 13-9); cross-hatch 1
+horizontal, 2 vertical, 3 and 4 diagonal, 5 square, 6 diagonal cross (TRM
+Fig. 13-5, p. 13-12). Patterns tile from the default reference point,
+the origin of the PCL coordinate system at the top margin (TRM p. 13-25),
+and turn with the print direction (CG Table 4-1). User-defined patterns
+(`ESC * c # W`, `ESC * c 4 P`, `ESC * v 4 T`, `ESC * c # Q`) and the
+pattern reference point command `ESC * p # R` came with the LaserJet IIIP
+(CG p. 1-14, Table 2-2 p. 2-3): ignored with a diagnostic.
 
 Not reproduced: the LaserJet III's own shading and cross-hatch bitmaps.
 Shading is an 8 x 8 ordered dither at the level's grey; cross-hatch lines
-are 2 dots thick every 16 dots. Patterns tile from the reference point in
-logical coordinates, turning with the orientation. A text glyph's white
-bitmap pixels count as white source (hypothesis). Picture frame commands
-(`ESC * c # X/Y/T/K/L`) are ignored with a diagnostic.
+are 2 dots thick every 16 dots. A text glyph's white bitmap pixels count
+as white source (hypothesis).
 
 ## Macros (`ESC & f`)
 
@@ -298,21 +374,26 @@ definition, 1 stop, 2 execute, 3 call, 4 enable as overlay, 5 disable the
 overlay, 6 delete all, 7 delete temporary, 8 delete this id, 9 make
 temporary, 10 make permanent.
 
-Documented (PCL 5 TRM): a definition stores the bytes between the start and
-the stop command without executing them; execute leaves the macro's
-changes to the environment in place, call restores the environment after
-it; an overlay runs at the end of every page before it is printed; macros
-are temporary until made permanent, and `ESC E` deletes the temporary ones.
+Documented: a definition stores the bytes between the start and the stop
+command without executing them; execute leaves the macro's changes to the
+environment in place, call restores the environment after it; the cursor
+is neither saved nor restored (TRM pp. 12-5, 12-6). An overlay runs at
+the end of every page before it is printed, in the overlay environment:
+the current page size, orientation, registration, copies and position
+stack, everything else at its default (TRM pp. 12-5, 12-6); it stays on
+until disabled or deleted, a reset, or a page size or orientation change
+(TRM p. 24-9). Macros are temporary until made permanent, and `ESC E`
+deletes the temporary ones (TRM pp. 12-7, 4-3). Two levels of nesting are
+allowed, and "other than call and execute, no macro control operations
+may occur within a macro" (TRM p. 12-9); neither may `ESC E` or the UEL
+(TRM p. 12-9: "not allowed").
 
 Implementation: the stop command is recognised by parsing while
 recording, so payloads that contain its bytes do not end a definition; the
 recording ends where the stop sequence's `ESC` began. A running macro has
-its own parser. Up to three macros run nested (a macro may call two more
-levels). The overlay runs as a call and keeps the cursor.
+its own parser. Up to three macros run nested.
 
-Hypotheses: `ESC E` inside a macro is ignored; no definition starts inside
-a running macro; overlay enable is part of the environment (so `ESC E`
-disables it).
+Hypothesis: `ESC E` and the UEL inside a macro are ignored.
 
 ## HP-GL/2 and job control
 
@@ -355,10 +436,11 @@ The library does what PJL printers do instead (a deliberate deviation):
 ## Not implemented
 
 HP-GL/2 (beyond skipping it), soft fonts (font and character downloads,
-font ID selection and font management), floating underline as distinct from fixed,
-the LaserJet III's own shading and cross-hatch bitmaps, the printable-area
-limit (marks are clipped to the logical page, not to the printer's
-unprintable border), PJL beyond ENTER LANGUAGE, and paper handling beyond recording copies.
+font ID selection and font management), floating underline as distinct
+from fixed, the LaserJet III's own shading and cross-hatch bitmaps, the
+printable-area limit (marks are clipped to the logical page, not to the
+printer's unprintable border), PJL beyond ENTER LANGUAGE, and paper
+handling beyond recording copies.
 
 ## Wiring it to a parallel port
 
@@ -367,8 +449,10 @@ unprintable border), PJL beyond ENTER LANGUAGE, and paper handling beyond record
   call itself; `busy()` is always false.
 - nInit asserted: `reset()`. Powering the printer off and on: destroy and
   construct a new `Printer`.
-- Form-feed timeout: while `page_pending()`, start a timer on each byte;
-  when it expires without data, call `flush()`.
+- End of a job: the LaserJet III has no job timeout, so a partial page
+  would wait forever. A front end may start a timer on each byte while
+  `page_pending()` and call `flush()` when it expires (a convenience, not
+  LaserJet III behaviour).
 - Pages arrive on the page handler from inside `write()`, `flush()` and
   `reset()`, on the caller's thread. A front end can save them with
   `write_bmp()`.

@@ -183,6 +183,40 @@ TEST_CASE("pcl page: copies, registration and ESC E") {
     CHECK(h.pages[1].copies == 1);
 }
 
+TEST_CASE("pcl page: what the manuals say page commands reset") {
+    Harness h;
+    h.send("\x1b&l8D\x1b&l1O");  // orientation: VMI back to 6 lpi
+    h.send("\x1b&a0R");
+    CHECK(h.y() == kFirstLine);
+    h.send("\x1b&l10E\x1b&l0L");  // perforation skip: top margin back to 1/2 inch
+    h.send("\x1b&a0R");
+    CHECK(h.y() == kFirstLine);
+    h.send("A\x1b&a2G");  // duplex page side on a simplex printer: a conditional eject
+    CHECK(h.pages.size() == 1);
+    h.send("\x1b&a2G");
+    CHECK(h.pages.size() == 1);
+    h.send("A\x1b&l0X\x1b&l9H");  // copies below 1 and paper source 9 are ignored
+    CHECK(h.pages.size() == 1);
+}
+
+TEST_CASE("pcl page: registration moves the page along the sheet in landscape too") {
+    Harness h;
+    h.send("\x1b&l1O\x1b&l72U\x1b*p0x0Y\x1b*c10a10b0P\f");  // 72 decipoints = 30 dots
+    const pcl::Page& page = h.pages.back();
+    int left = page.width;
+    for (int y = 0; y < page.height; ++y)
+        for (int x = 0; x < page.width; ++x)
+            if (page.at(x, y) == 0)
+                left = std::min(left, x);
+    CHECK(left == 150 + 30);  // the landscape top margin runs along the sheet's left edge
+}
+
+TEST_CASE("pcl page: backspace from beyond the right margin") {
+    Harness h;
+    h.send("\x1b&a10M\x1b&a20C\b");  // right margin at 330
+    CHECK(h.x() == 330 - 30);
+}
+
 TEST_CASE("pcl page: escape sequences split across writes") {
     Harness a;
     Harness b;

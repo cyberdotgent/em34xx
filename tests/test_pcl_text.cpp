@@ -117,7 +117,7 @@ TEST_CASE("pcl text: font selection resolves to the LaserJet III fonts") {
     CHECK(fonts.requests[0].host_families.front() == "Courier New");
     CHECK(h.x() == 30);  // fixed pitch: HMI, not the face's advance
 
-    h.send("\x1b(s12HA");
+    h.send("\x1b(s11HA");  // no 11 pitch bitmap: the next greater pitch, 12
     CHECK(fonts.requests.back().height == 10);
     CHECK(h.x() == 55);
 
@@ -149,12 +149,15 @@ TEST_CASE("pcl text: symbol sets map codes to Unicode") {
     Harness h(&fonts);
     h.send("\x1b(8U\xC5\x1b(10U\x82\x1b(0N\xE9\x1b(12U\x9B\x1b(0U\xE9");
     CHECK(fonts.seen == std::vector<char32_t>{0xE9, 0xE9, 0xE9, 0xF8});
-    CHECK(h.x() == 4 * 30);  // the ASCII set has no 0xE9: no character, no movement
+    CHECK(h.x() == 5 * 30);  // the ASCII set has no 0xE9: a Space
 
-    h.send("\x1b(8U\x85");  // Roman-8 control range
+    h.send("\x1b(8U\x85");  // Roman-8 control range: a Space
     CHECK(fonts.seen.size() == 4);
+    CHECK(h.x() == 6 * 30);
+    h.send("\x01");  // a control code without a character: nothing
+    CHECK(h.x() == 6 * 30);
     h.send("?");  // not in the face: a blank of the character's width
-    CHECK(h.x() == 5 * 30);
+    CHECK(h.x() == 7 * 30);
 }
 
 TEST_CASE("pcl text: secondary font through SO and SI") {
@@ -162,10 +165,10 @@ TEST_CASE("pcl text: secondary font through SO and SI") {
     Harness h(&fonts);
     h.send("\x1b)s16.67H" "A\x0e" "A\x0f" "A");
     CHECK(h.x() == doctest::Approx(30 + 18 + 30));
-    h.send("\x1b)0U\x0e\xE9");
-    CHECK(h.x() == doctest::Approx(30 + 18 + 30));
+    h.send("\x1b)0U\x0e\xE9");  // no such character: a Space in the secondary font
+    CHECK(h.x() == doctest::Approx(30 + 18 + 30 + 18));
     h.send("\x1b)3@" "A");  // secondary back to the default font
-    CHECK(h.x() == doctest::Approx(30 + 18 + 30 + 30));
+    CHECK(h.x() == doctest::Approx(30 + 18 + 30 + 18 + 30));
 }
 
 TEST_CASE("pcl text: transparent print data and display functions") {
@@ -174,13 +177,13 @@ TEST_CASE("pcl text: transparent print data and display functions") {
     h.send("\x1b(10U\x1b&p3X\x03\r\x1b");  // PC-8 heart, PC-8 note, PC-8 left arrow
     CHECK(fonts.seen == std::vector<char32_t>{0x2665, 0x266A, 0x2190});
     CHECK(h.x() == 90);
-    h.send("\x1b(8U\x1b&p1X\r");  // Roman-8 has no character there
-    CHECK(h.x() == 90);
+    h.send("\x1b(8U\x1b&p1X\r");  // Roman-8 has no character there: a Space
+    CHECK(h.x() == 120);
 
     fonts.seen.clear();
     h.send("\x1bY\x1b&a5C\x1bZ");  // printed, not executed
     CHECK(fonts.seen == std::vector<char32_t>{0x1B, '&', 'a', '5', 'C', 'Z'});  // glyphs are cached
-    CHECK(h.x() == 90 + 7 * 30);
+    CHECK(h.x() == 120 + 7 * 30);
     h.send("\x1b&a5C");
     CHECK(h.x() == 150);
 }
@@ -194,6 +197,12 @@ TEST_CASE("pcl text: fixed underline") {
     CHECK(page.at(130, 195) == 0);  // under the space too
     CHECK(page.at(130, 196) == 255);
     CHECK(page.at(180, 194) == 255);  // C is not underlined
+
+    Harness m;  // cursor motion to the right is underlined too, to the left not
+    m.send("\x1b&dD\x1b&a3C\x1b&a1C\x1b&d@");
+    const pcl::Page& moved = m.eject();
+    CHECK(moved.at(75 + 80, 194) == 0);
+    CHECK(moved.at(75 + 95, 194) == 255);
 }
 
 TEST_CASE("pcl text: a provider without the face falls back to the built-in font") {

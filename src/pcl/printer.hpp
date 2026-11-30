@@ -52,8 +52,9 @@ public:
     // Centronics nInit / power-on: abandon any partial escape sequence, then
     // as ESC E: eject a page with marks on it, back to the defaults.
     void reset();
-    // Form-feed timeout: eject the page if it has marks on it. The caller
-    // owns the clock (the LaserJet III ejects after a timeout of no data).
+    // End of a host job: eject the page if it has marks on it. The
+    // LaserJet III has no job timeout (PJL TRM p. A-34); a front end that
+    // wants one owns the clock.
     void flush();
     // A page has marks and waits for more data, a form feed or flush().
     bool page_pending() const { return !sheet_.empty(); }
@@ -83,7 +84,7 @@ private:
     };
 
     // Area fill: 0 solid black, 1 white, 2 shading (id = percent), 3 cross-hatch
-    // (id 1..6), 4 user-defined (id), as in ESC * c # P and ESC * v # T.
+    // (id 1..6), as in ESC * c # P and ESC * v # T.
     struct Pattern {
         int type = 0;
         int id = 0;
@@ -109,13 +110,12 @@ private:
         FontSpec fonts[2];         // primary, secondary
         int shift = 0;             // 1 after SO: the secondary font prints
         bool underline = false;
+        double last_width = 0;     // of the last character printed, for BS in a proportional font
         // Print model
         bool source_transparent = true;
         bool pattern_transparent = true;
         int current_pattern = 0;   // ESC * v # T: the pattern type text and raster print in
         int pattern_id = 0;        // ESC * c # G
-        int pattern_x = 0;         // pattern reference point, logical dots
-        int pattern_y = 0;
         double rect_width = 0;     // dots
         double rect_height = 0;
         // Raster graphics
@@ -131,13 +131,6 @@ private:
 
     struct Macro {
         std::vector<uint8_t> bytes;
-        bool temporary = true;
-    };
-
-    struct UserPattern {
-        int width = 0;
-        int height = 0;
-        std::vector<uint8_t> bits;  // rows padded to bytes, 1 = black
         bool temporary = true;
     };
 
@@ -184,8 +177,8 @@ private:
     double hmi();
     void font_command(const Command& c);
 
-    void print_char(uint8_t code);
-    void advance(double distance);
+    void print_char(uint8_t code, bool any_code = false);
+    void move_right(double x);  // horizontal motion, underlined when underlining is on
     void carriage_return() { x_ = env_.left_margin; }
     void line_feed(double distance);
     void form_feed();
@@ -205,8 +198,8 @@ private:
     void paint(int x, int y, bool source_black, Pattern pattern);
     void fill(int x0, int y0, int x1, int y1, Pattern pattern);  // end exclusive
     void graphics_command(const Command& c);
-    void define_pattern(const Command& c);
     void start_raster(bool at_cursor);
+    void resume_raster();
     void end_raster();
     void raster_advance(int dots);
     void raster_row(const uint8_t* data, size_t size);
@@ -230,7 +223,6 @@ private:
     double y_ = 0;
     std::vector<Position> position_stack_;
     std::vector<uint8_t> sheet_;  // empty until the page is marked
-    std::map<int, UserPattern> patterns_;
     Raster raster_;
     std::map<int, Macro> macros_;
     bool defining_ = false;            // recording a macro: commands are stored, not run

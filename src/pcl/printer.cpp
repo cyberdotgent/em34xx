@@ -14,7 +14,8 @@ namespace {
 constexpr double kDotsPerDecipoint = 300.0 / 720.0;
 
 // Page sizes the LaserJet III feeds, in dots at 300 dpi, with the offsets of
-// the logical page from the physical edges (PCL 5 TRM, logical page tables).
+// the logical page from the physical edges (PCL 5 TRM, "Printable Area",
+// Fig. 2-4 and 2-5, pp. 2-9, 2-10; LaserJet III sizes: CG p. 1-8).
 struct Paper {
     int code;
     const char* name;
@@ -73,8 +74,8 @@ void Printer::reset() {
     printer_reset();
 }
 
-// ESC E (PCL 5 TRM): print a marked page, restore the defaults, delete
-// temporary patterns and macros.
+// ESC E (PCL 5 TRM p. 4-3): print a marked page, restore the defaults,
+// delete temporary macros.
 void Printer::printer_reset() {
     raster_.active = false;
     parser_in_use_->set_mode(Parser::Mode::Pcl);
@@ -86,8 +87,6 @@ void Printer::printer_reset() {
 }
 
 void Printer::delete_temporary() {
-    for (auto it = patterns_.begin(); it != patterns_.end();)
-        it = it->second.temporary ? patterns_.erase(it) : std::next(it);
     for (auto it = macros_.begin(); it != macros_.end();)
         it = it->second.temporary ? macros_.erase(it) : std::next(it);
 }
@@ -162,7 +161,7 @@ void Printer::reset_environment() {
 }
 
 // Margins and text length back to their defaults for the page size and
-// orientation, cursor to the first line (PCL 5 TRM: 1/2 inch top margin,
+// orientation, cursor to the first line (PCL 5 TRM pp. 5-18, 5-20: 1/2 inch top margin,
 // text length to 1/2 inch above the bottom).
 void Printer::default_layout() {
     env_.top_margin = 150;
@@ -240,9 +239,11 @@ void Printer::text(uint8_t byte) {
             carriage_return();
         form_feed();
         break;
-    case '\b':
-        if (x_ > env_.left_margin)
-            x_ = std::max(env_.left_margin, x_ - hmi());
+    case '\b':  // PCL 5 TRM p. 6-9
+        if (x_ > env_.right_margin)
+            x_ = env_.right_margin - (font().proportional ? env_.last_width : hmi());
+        else if (x_ > env_.left_margin)
+            x_ = std::max(env_.left_margin, x_ - (font().proportional ? env_.last_width : hmi()));
         break;
     case 0x0E:  // SO
     case 0x0F:  // SI
@@ -252,23 +253,33 @@ void Printer::text(uint8_t byte) {
     case '\t':
         if (hmi() > 0) {
             const double stop = 8 * hmi();
-            set_x(std::min(env_.right_margin,
-                           env_.left_margin + (std::floor((x_ - env_.left_margin) / stop) + 1) * stop));
+            move_right(std::min(env_.right_margin,
+                                env_.left_margin + (std::floor((x_ - env_.left_margin) / stop) + 1) * stop));
         }
         break;
+    case ' ':  // the Space control code moves by the HMI (PCL 5 TRM p. 6-8)
+        if (env_.wrap && x_ + hmi() > env_.right_margin) {
+            carriage_return();
+            line_feed(env_.vmi);
+        }
+        move_right(x_ + hmi());
+        break;
+    case 0:
+    case 7:
+    case 27:
+        break;  // not printable outside transparent data (PCL 5 TRM p. 8-34)
     default:
-        if (byte >= 32 && byte != 127)
-            print_char(byte);
+        print_char(byte);
         break;
     }
 }
 
-// The LaserJet III's internal fonts (LaserJet III Technical Reference):
+// The LaserJet III's internal fonts (PCL 5 Comparison Guide, Tables 3-1, 3-3):
 // bitmapped Courier 10 pitch 12 point and 12 pitch 10 point, Line Printer
 // 16.67 pitch 8.5 point, in medium and bold (Line Printer medium only),
 // and the scalable CG Times and Univers. Spacing and pitch outrank the
-// typeface in PCL font selection, so a fixed-pitch request lands on the
-// bitmap of the nearest pitch whatever its typeface.
+// typeface in PCL font selection, so a fixed-pitch request lands on a
+// bitmap whatever its typeface.
 FontRequest Printer::resolve(const FontSpec& spec) const {
     FontRequest r;
     r.symbol_set = spec.symbol_set;
@@ -276,10 +287,9 @@ FontRequest Printer::resolve(const FontSpec& spec) const {
     r.weight = spec.weight > 0 ? 3 : 0;
     r.proportional = spec.proportional;
     if (!spec.proportional) {
-        r.pitch = 10;
-        for (double pitch : {12.0, 50.0 / 3})
-            if (std::abs(spec.pitch - pitch) < std::abs(spec.pitch - r.pitch))
-                r.pitch = pitch;
+        // The next greater pitch the bitmaps have, else the greatest
+        // (PCL 5 TRM, "Summary of Font Selection by Characteristic", p. 8-28).
+        r.pitch = spec.pitch <= 10 ? 10 : spec.pitch <= 12 ? 12 : 50.0 / 3;
         if (r.pitch > 16) {
             r.typeface = kLinePrinter;
             r.height = 8.5;
@@ -372,16 +382,18 @@ void Printer::font_command(const Command& c) {
         env_.hmi_from_font = true;
 }
 
-void Printer::print_char(uint8_t code) {
+// A code without a character prints as a Space (PCL 5 TRM pp. 8-34, 11-53);
+// in ordinary text, unless `any_code` (transparent data), such a code below
+// 32 is a control code without a function.
+void Printer::print_char(uint8_t code, bool any_code) {
     const bool display = parser_in_use_->mode() == Parser::Mode::DisplayFunctions;
     char32_t cp = to_unicode(env_.fonts[env_.shift].symbol_set, code);
-    if (!cp) {
-        if (!display)
-            return;
-        cp = code;
-    }
+    if (!cp && code < 32 && display)
+        cp = code;  // hypothesis: control codes have their own glyphs in display functions
+    if (!cp && code < 32 && !any_code)
+        return;
     LoadedFont& f = font();
-    const Glyph* g = cp == ' ' ? nullptr : glyph(f, cp);
+    const Glyph* g = (cp && cp != ' ') ? glyph(f, cp) : nullptr;
     const double width = (f.proportional && g) ? g->advance : hmi();
     if (env_.wrap && x_ + width > env_.right_margin) {
         carriage_return();
@@ -396,31 +408,36 @@ void Printer::print_char(uint8_t code) {
                 paint(ox + col, oy + row, g->coverage[static_cast<size_t>(row) * g->width + col] >= 128,
                       pattern);
     }
-    advance(width);
+    env_.last_width = width;
+    move_right(x_ + width);
 }
 
-// Fixed underline (PCL 5 TRM): 3 dots thick, 5 dots below the base line.
-void Printer::advance(double distance) {
-    if (env_.underline) {
+// Underlining covers every positive horizontal move, text and cursor
+// motion alike; the fixed underline is 3 dots thick, 5 dots below the base
+// line (PCL 5 TRM, "Underline Command", p. 8-35).
+void Printer::move_right(double x) {
+    if (env_.underline && x > x_) {
         const int y = static_cast<int>(std::lround(y_));
-        fill(static_cast<int>(std::lround(x_)), y + 5, static_cast<int>(std::lround(x_ + distance)), y + 8,
+        fill(static_cast<int>(std::lround(x_)), y + 5, static_cast<int>(std::lround(x)), y + 8,
              current_pattern());
     }
-    x_ += distance;
+    x_ = x;
 }
 
-// ESC & f # X (PCL 5 TRM): 0 start definition, 1 stop (handled while
+// ESC & f # X (PCL 5 TRM p. 12-9): 0 start definition, 1 stop (handled while
 // recording), 2 execute, 3 call, 4 enable overlay, 5 disable it, 6 delete
 // all, 7 delete temporary, 8 delete this one, 9 make temporary, 10 permanent.
 void Printer::macro_command(int control) {
     const int id = env_.macro_id;
+    // "Other than call and execute, no macro control operations may occur
+    // within a macro" (PCL 5 TRM p. 12-9).
+    if (macro_depth_ > 0 && control != 2 && control != 3)
+        return;
     switch (control) {
     case 0:
-        if (macro_depth_ == 0) {  // no definitions inside a macro
-            defining_ = true;
-            definition_.clear();
-            sequence_start_ = 0;
-        }
+        defining_ = true;
+        definition_.clear();
+        sequence_start_ = 0;
         break;
     case 2:
     case 3:
@@ -453,7 +470,7 @@ void Printer::macro_command(int control) {
 }
 
 // Execute keeps what the macro changes in the environment; call (and the
-// overlay) restores it afterwards. Macros nest two levels deep (PCL 5 TRM).
+// overlay) restores it afterwards. Macros nest two levels deep (PCL 5 TRM p. 12-9).
 void Printer::run_macro(int id, bool call) {
     auto it = macros_.find(id);
     if (it == macros_.end() || macro_depth_ >= 3) {
@@ -539,13 +556,25 @@ void Printer::form_feed() {
     y_ = first_line();
 }
 
+// The overlay runs in the overlay environment: the current page size,
+// orientation, registration, copies and position stack, everything else at
+// its default; the environment is restored afterwards, the cursor is not
+// (PCL 5 TRM pp. 12-5, 12-6).
 void Printer::eject() {
     if (env_.overlay >= 0 && !overlay_running_) {
         overlay_running_ = true;
-        const Position at{x_, y_};
-        run_macro(env_.overlay, true);
-        x_ = at.x;
-        y_ = at.y;
+        const Environment saved = env_;
+        env_ = Environment{};
+        env_.paper = saved.paper;
+        env_.orientation = saved.orientation;
+        env_.offset_x = saved.offset_x;
+        env_.offset_y = saved.offset_y;
+        env_.copies = saved.copies;
+        default_layout();
+        const std::vector<Position> stack = position_stack_;
+        run_macro(saved.overlay, false);
+        env_ = saved;
+        position_stack_ = stack;
         overlay_running_ = false;
     }
     const Paper& p = paper(env_.paper);
@@ -578,8 +607,6 @@ bool Printer::to_sheet(int x, int y, int& px, int& py) const {
     default: break;
     }
     const Paper& p = paper(env_.paper);
-    x += static_cast<int>(env_.offset_x);
-    y += static_cast<int>(env_.offset_y);
     switch (env_.orientation) {
     case 0:
         px = p.portrait_offset + x;
@@ -598,6 +625,10 @@ bool Printer::to_sheet(int x, int y, int& px, int& py) const {
         py = p.landscape_offset + x;
         break;
     }
+    // Registration moves the logical page along the physical width and
+    // length whatever the orientation (PCL 5 TRM p. 4-10).
+    px += static_cast<int>(std::lround(env_.offset_x));
+    py += static_cast<int>(std::lround(env_.offset_y));
     return px >= 0 && py >= 0 && px < p.width && py < p.length;
 }
 
@@ -623,7 +654,7 @@ void Printer::command(const Command& c) {
         }
         return;
     }
-    if (c.parameterised == '%' && c.letter == 'X' && n == -12345) {
+    if (c.parameterised == '%' && c.letter == 'X' && n == -12345 && macro_depth_ == 0) {
         // Universal Exit Language: the end of a job, then PJL (docs/pcl.md).
         printer_reset();
         language_ = Language::Pjl;
@@ -687,6 +718,7 @@ void Printer::command(const Command& c) {
         if (page_pending())
             eject();
         env_.paper = n;
+        env_.overlay = -1;  // PCL 5 TRM p. 5-2
         default_layout();
         break;
     }
@@ -697,19 +729,28 @@ void Printer::command(const Command& c) {
             eject();
         env_.orientation = n;
         env_.direction = 0;  // hypothesis: the orientation sets the default direction of print
+        // HMI and VMI back to their defaults, overlay off (PCL 5 TRM p. 5-6).
+        env_.vmi = Environment{}.vmi;
+        env_.hmi_from_font = true;
+        env_.overlay = -1;
         default_layout();
         break;
     case key('&', 'a', 'P'):
         if (n == 0 || n == 90 || n == 180 || n == 270)
             set_direction(n / 90);
         break;
-    case key('&', 'l', 'H'):  // paper source: prints the current page
+    case key('&', 'l', 'H'):  // paper source: prints the current page (0..3 on the LaserJet III)
+    case key('&', 'a', 'G'):  // duplex page side: a conditional eject on a simplex printer
+        if (c.letter == 'H' && (n < 0 || n > 3))
+            break;
         if (page_pending())
             eject();
+        x_ = env_.left_margin;
         y_ = first_line();
         break;
     case key('&', 'l', 'X'):
-        env_.copies = std::clamp(n, 1, 99);
+        if (n >= 1)
+            env_.copies = std::min(n, 99);
         break;
     case key('&', 'l', 'U'):
         env_.offset_x = v * kDotsPerDecipoint;
@@ -717,8 +758,14 @@ void Printer::command(const Command& c) {
     case key('&', 'l', 'Z'):
         env_.offset_y = v * kDotsPerDecipoint;
         break;
-    case key('&', 'l', 'L'):
-        env_.perforation_skip = n != 0;
+    case key('&', 'l', 'L'):  // also resets the top margin and text length (PCL 5 TRM p. 5-21)
+        if (n == 0 || n == 1) {
+            env_.perforation_skip = n == 1;
+            const double x = x_, y = y_;
+            default_layout();
+            x_ = x;
+            y_ = y;
+        }
         break;
     case key('&', 'l', 'E'): {
         const double top = n * env_.vmi;
@@ -741,6 +788,9 @@ void Printer::command(const Command& c) {
         break;
     case key('&', 'l', 'D'):
         switch (n) {
+        case 0:
+            env_.vmi = 0;
+            break;
         case 1: case 2: case 3: case 4: case 6: case 8: case 12: case 16: case 24: case 48:
             env_.vmi = 300.0 / n;
             break;
@@ -761,9 +811,8 @@ void Printer::command(const Command& c) {
     case key('&', 's', 'C'):
         env_.wrap = n == 0;
         break;
-    // The LaserJet III is simplex: duplex, binding side and output bin are accepted and ignored.
+    // The LaserJet III is simplex: duplex, output bin and job separation are accepted and ignored.
     case key('&', 'l', 'S'):
-    case key('&', 'a', 'G'):
     case key('&', 'l', 'G'):
     case key('&', 'l', 'T'):
         break;
@@ -788,22 +837,19 @@ void Printer::command(const Command& c) {
 
     // Cursor: horizontal from the left of the logical page, vertical from the top margin
     case key('&', 'a', 'C'):
-        set_x(c.sign ? x_ + v * hmi() : v * hmi());
+        move_right(std::clamp(c.sign ? x_ + v * hmi() : v * hmi(), 0.0, frame_width()));
         break;
     case key('&', 'a', 'H'):
-        set_x(c.sign ? x_ + v * kDotsPerDecipoint : v * kDotsPerDecipoint);
+        move_right(std::clamp(c.sign ? x_ + v * kDotsPerDecipoint : v * kDotsPerDecipoint, 0.0, frame_width()));
         break;
     case key('*', 'p', 'X'):
-        set_x(c.sign ? x_ + v : v);
+        move_right(std::clamp(c.sign ? x_ + v : v, 0.0, frame_width()));
         break;
     case key('&', 'a', 'R'):
         set_y(c.sign ? y_ + v * env_.vmi : first_line() + v * env_.vmi);
         break;
     case key('&', 'a', 'V'):
         set_y(c.sign ? y_ + v * kDotsPerDecipoint : env_.top_margin + v * kDotsPerDecipoint);
-        break;
-    case key('*', 'p', 'R'):
-        graphics_command(c);
         break;
     case key('*', 'p', 'Y'):
         set_y(c.sign ? y_ + v : env_.top_margin + v);
@@ -832,14 +878,15 @@ void Printer::command(const Command& c) {
         }
         break;
     case key('&', 'd', 'D'):
-        env_.underline = true;
+        if (n == 0 || n == 3)
+            env_.underline = true;
         break;
     case key('&', 'd', '@'):
         env_.underline = false;
         break;
     case key('&', 'p', 'X'):  // transparent print data: characters, no control codes
         for (size_t i = 0; i < c.data_size; ++i)
-            print_char(c.data[i]);
+            print_char(c.data[i], true);
         break;
 
     default:

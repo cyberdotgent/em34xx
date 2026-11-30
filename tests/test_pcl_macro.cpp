@@ -69,14 +69,14 @@ TEST_CASE("pcl macro: call restores the environment, execute keeps it") {
     CHECK(h.x() == doctest::Approx(18 + 30 + 18 + 18));
 }
 
-TEST_CASE("pcl macro: overlay on every page, cursor kept") {
+TEST_CASE("pcl macro: overlay on every page, in the overlay environment") {
     Harness h;
     h.send("\x1b&f9y0X\x1b*p0x0Y\x1b*c100a10b0P\x1b&f1X\x1b&f4X");
     h.send("\x1b*p500x500YA\f\f");
     REQUIRE(h.pages.size() == 2);
     for (const pcl::Page& page : h.pages)
         CHECK(black(page, 75, 150, 175, 160) == 1000);
-    CHECK(h.x() == 530);
+    CHECK(h.x() == 0);  // the cursor is not restored after a macro
     h.send("\x1b&f5X\f");
     CHECK(black(h.pages.back(), 75, 150, 175, 160) == 0);
 }
