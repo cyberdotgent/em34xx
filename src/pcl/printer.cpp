@@ -2,6 +2,7 @@
 #include "printer.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
@@ -77,6 +78,7 @@ void Printer::reset() {
 void Printer::printer_reset() {
     raster_.active = false;
     parser_in_use_->set_mode(Parser::Mode::Pcl);
+    language_ = Language::Pcl;
     if (page_pending())
         eject();
     reset_environment();
@@ -153,6 +155,16 @@ void Printer::unsupported(const Command& c) {
 void Printer::text(uint8_t byte) {
     if (defining_)
         return;
+    switch (language_) {
+    case Language::Pcl:
+        break;
+    case Language::Pjl:
+        pjl_byte(byte);
+        return;
+    case Language::HpGl2:
+    case Language::Skip:
+        return;
+    }
     if (raster_.active)
         end_raster();
     if (parser_in_use_->mode() == Parser::Mode::DisplayFunctions) {
@@ -416,6 +428,57 @@ void Printer::run_macro(int id, bool call) {
         env_ = saved;
 }
 
+// PJL (PJL Technical Reference Manual, ch. 3 and 4): after a UEL, lines
+// that start with "@PJL" and end with LF are PJL commands. Anything else
+// ends PJL and is PCL. ENTER LANGUAGE = PCL selects PCL for the data after
+// its LF; another language is skipped up to the next UEL.
+void Printer::pjl_byte(uint8_t byte) {
+    static const char prefix[] = "@PJL";
+    if (pjl_line_.size() < 4 && byte != prefix[pjl_line_.size()]) {
+        leave_pjl();
+        text(byte);
+    } else if (byte == '\n') {
+        std::string line;
+        line.swap(pjl_line_);
+        pjl_command(line);
+    } else if (pjl_line_.size() < 1024) {
+        pjl_line_ += static_cast<char>(byte);
+    }
+}
+
+// Not PJL after all: what was read of the line is PCL text. An "@PJL"
+// line cut short by an escape sequence is dropped.
+void Printer::leave_pjl() {
+    std::string line;
+    line.swap(pjl_line_);
+    language_ = Language::Pcl;
+    if (line.size() >= 4)
+        diagnostic("PJL line without its LF dropped: " + line);
+    else
+        for (char b : line)
+            text(static_cast<uint8_t>(b));
+}
+
+void Printer::pjl_command(const std::string& line) {
+    std::string words;  // upper case, without blanks or the CR
+    for (size_t i = 4; i < line.size(); ++i)
+        if (line[i] != ' ' && line[i] != '\t' && line[i] != '\r')
+            words += static_cast<char>(std::toupper(static_cast<unsigned char>(line[i])));
+    if (words.empty())
+        return;
+    if (words.compare(0, 14, "ENTERLANGUAGE=") == 0) {
+        const std::string language = words.substr(14);
+        if (language == "PCL") {
+            language_ = Language::Pcl;
+            return;
+        }
+        diagnostic("PJL: language " + language + " not available, skipped to the next UEL");
+        language_ = Language::Skip;
+        return;
+    }
+    diagnostic("PJL ignored: " + line);
+}
+
 void Printer::line_feed(double distance) {
     y_ += distance;
     const double limit = env_.perforation_skip ? env_.top_margin + env_.text_length : logical_length();
@@ -504,20 +567,29 @@ void Printer::command(const Command& c) {
         }
         return;
     }
-    if (c.parameterised == '%') {  // ESC % # B, ESC % # A, ESC % -12345 X
+    if (c.parameterised == '%' && c.letter == 'X' && n == -12345) {
+        // Universal Exit Language: the end of a job, then PJL (docs/pcl.md).
+        printer_reset();
+        language_ = Language::Pjl;
+        pjl_line_.clear();
+        return;
+    }
+    if (language_ == Language::Skip)
+        return;
+    if (language_ == Language::Pjl)
+        leave_pjl();  // an escape sequence is PCL data
+    if (c.parameterised == '%') {  // ESC % # B, ESC % # A
         if (c.letter == 'B') {
             diagnostic("HP-GL/2 is not implemented: the plot is skipped");
-            parser_in_use_->set_mode(Parser::Mode::HpGl2);
+            language_ = Language::HpGl2;
         } else if (c.letter == 'A') {
-            parser_in_use_->set_mode(Parser::Mode::Pcl);
-        } else if (c.letter == 'X') {
-            printer_reset();  // Universal Exit Language: hypothesis, as later LaserJets
+            language_ = Language::Pcl;
         } else {
             unsupported(c);
         }
         return;
     }
-    if (parser_in_use_->mode() == Parser::Mode::HpGl2 && !(c.parameterised == 0 && c.letter == 'E'))
+    if (language_ == Language::HpGl2 && !(c.parameterised == 0 && c.letter == 'E'))
         return;
     const bool raster = c.parameterised == '*' && (c.group == 'b' || c.group == 'r' || c.group == 't');
     if (raster_.active && !raster)

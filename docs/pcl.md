@@ -40,8 +40,10 @@ time, so escape sequences may be split across writes in any way.
   sequence). Hypothesis.
 - `ESC ESC` drops the first `ESC`. Hypothesis.
 - Display functions (`ESC Y`): every byte is printable text until `ESC Z`
-  (which is printed too). HP-GL/2 mode (`ESC % # B`): bytes outside escape
-  sequences are dropped.
+  (which is printed too).
+- Bytes outside escape sequences go to the printer as text; the printer
+  decides by its current language (PCL, HP-GL/2, PJL, or another language
+  being skipped) what they are.
 
 ## Printer (`printer.hpp`)
 
@@ -294,12 +296,38 @@ disables it).
 - `ESC % # B` enters HP-GL/2: not implemented. The plot is skipped with a
   diagnostic until `ESC % # A` (back to PCL) or `ESC E`; other escape
   sequences inside it are ignored.
-- `ESC % -12345 X` (Universal Exit Language) resets as `ESC E`. The
-  LaserJet III predates PJL; treating UEL as a reset, as later LaserJets
-  do, is a choice for hosts that send it. PJL lines after it are not
-  recognised and print as text.
+- `ESC % -12345 X` (Universal Exit Language, UEL) and PJL: see below.
 - `ESC z` (self test) and other unknown sequences are skipped with a
   diagnostic.
+
+## Universal Exit Language and PJL
+
+The LaserJet III does not understand PJL or the UEL: the *PCL 5 Comparison
+Guide* (Table 1-1, "PCL 5 Feature Support Matrix", p. 1-6) marks
+"Universal Exit/Start of PJL (UEL) `ESC %-12345X`" not supported on the
+LaserJet III and IIID; the *PJL Technical Reference Manual* lists the
+LaserJet IIISi, not the III, among the printers that recognise PJL, and
+says a non-PJL printer prints PJL commands as ASCII text (ch. 1,
+"Compatibility With Non-PJL Printers", pp. 1-4 and 1-5; Edition 10,
+5021-0380). Hosts and spoolers send PJL to every LaserJet all the same.
+The library does what PJL printers do instead (a deliberate deviation):
+
+- UEL makes the language "finish processing the current job" (PJL TRM
+  p. 4-2): here as `ESC E` (a marked page is printed, the environment is
+  reset; hypothesis), then the printer reads PJL.
+- After a UEL, a line that starts with `@PJL` (upper case) and ends with
+  LF (an optional CR before it is ignored) is a PJL command. The first
+  byte that cannot start such a line ends PJL and is PCL, as on a PJL
+  printer with PCL as its default language (PJL TRM, ch. 4, "Universal
+  Exit Language (UEL) Command", p. 4-2).
+- `@PJL ENTER LANGUAGE = PCL` (the rest of the command is not
+  case-sensitive: PJL TRM ch. 2, "PJL Syntax Rules", p. 2-5) starts PCL
+  after its LF. Another language is unavailable: its data is skipped up to the next UEL, as the
+  PJL TRM describes for an invalid personality (ch. 4, "ENTER Command",
+  p. 4-5).
+- Every other PJL command is ignored with a diagnostic; `@PJL` alone is a
+  blank line and is ignored silently. An `@PJL` line cut short by an
+  escape sequence is dropped with a diagnostic.
 
 ## Not implemented
 
@@ -308,7 +336,7 @@ font ID selection and font management), print direction (`ESC & a # P`),
 raster presentation mode 3, floating underline as distinct from fixed,
 the LaserJet III's own shading and cross-hatch bitmaps, the printable-area
 limit (marks are clipped to the logical page, not to the printer's
-unprintable border), PJL, and paper handling beyond recording copies.
+unprintable border), PJL beyond ENTER LANGUAGE, and paper handling beyond recording copies.
 
 ## Wiring it to a parallel port
 

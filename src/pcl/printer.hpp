@@ -65,6 +65,11 @@ public:
     double logical_length() const;
 
 private:
+    // What the bytes outside escape sequences are: PCL text, HP-GL/2
+    // instructions, PJL lines (after the Universal Exit Language), or the
+    // data of another language, skipped to the next UEL.
+    enum class Language { Pcl, HpGl2, Pjl, Skip };
+
     // Font characteristics as the host asked for them (ESC ( s ...).
     struct FontSpec {
         int symbol_set = kRoman8;
@@ -154,6 +159,9 @@ private:
     void diagnostic(const std::string& message) override;
 
     void unsupported(const Command& c);
+    void pjl_byte(uint8_t byte);
+    void leave_pjl();
+    void pjl_command(const std::string& line);
     void printer_reset();  // ESC E
     void reset_environment();
     void default_layout();
@@ -204,6 +212,8 @@ private:
     PageHandler page_handler_;
     DiagnosticHandler diagnostic_handler_;
 
+    Language language_ = Language::Pcl;
+    std::string pjl_line_;
     Environment env_;
     double x_ = 0;
     double y_ = 0;

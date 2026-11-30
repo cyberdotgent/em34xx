@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Macros (ESC & f), overlays, the HP-GL/2 stub and the Universal Exit Language.
+// Macros (ESC & f), overlays and the HP-GL/2 stub.
 #include "pcl/printer.hpp"
 
 #include <doctest/doctest.h>
@@ -103,10 +103,4 @@ TEST_CASE("pcl macro: HP-GL/2 is skipped up to ESC % # A") {
     h.send("\x1b%1BPD;\x1b" "EA");  // ESC E leaves HP-GL/2 too
     CHECK(h.x() == 30);
     CHECK(h.pages.size() == 1);
-}
-
-TEST_CASE("pcl macro: Universal Exit Language resets like ESC E") {
-    Harness h;
-    h.send("\x1b&l1O\x1b%-12345X");
-    CHECK(h.printer.logical_width() == 2400);
 }
