@@ -217,6 +217,7 @@ void Station::on_no_response(uint64_t now) {
         ready_at_ = now + timing_.absent_probe_ns;
         return;
     }
+    ack_ = false;   // a response lost on the line is not acknowledged
     if (++misses_ >= timing_.no_response_limit) {
         lose(now, "no response");
         return;

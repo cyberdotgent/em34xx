@@ -707,10 +707,21 @@ TEST_CASE("recovery after no response and power cycle") {
     REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
 
     // A couple of missed responses are retried without losing the station.
+    const size_t mark = b.sent.size();
     f.drop_responses(2);
     b.run_for(100 * kMs);
     CHECK(d.lost_count == 0);
     CHECK(b.host->station(0)->state() == StationState::Online);
+    // A response lost on the line is not acknowledged: the polls after each
+    // miss leave ACK off, and the one after a clean response sets it again.
+    std::vector<uint8_t> p;
+    for (size_t i = mark; i < b.sent.size(); ++i)
+        if (b.sent[i].size() == 1 && (b.sent[i][0].data & 0x9F) == 0x10) p.push_back(b.sent[i][0].data);
+    REQUIRE(p.size() >= 4);
+    CHECK(p[0] == 0x30);   // the poll whose response was lost
+    CHECK(p[1] == 0x10);   // lost as well
+    CHECK(p[2] == 0x10);   // answered
+    CHECK(p[3] == 0x30);
 
     f.set_powered(false);
     REQUIRE(b.run_until([&] { return d.lost_count == 1; }));
