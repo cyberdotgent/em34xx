@@ -70,9 +70,9 @@ TEST_CASE("pcl graphics: erase, shading and cross-hatch fills") {
     CHECK(black(page, 0, 150, 64, 214) == 64 * 64 - 64);
     CHECK_FALSE(is_black(page, 20, 170));
     CHECK(black(page, 128, 150, 192, 214) == 29 * 64);  // 29/64 of an 8 x 8 tile
-    CHECK(black(page, 256, 150, 288, 182) == 32 * 4);   // rows 160, 161, 176, 177
-    CHECK(is_black(page, 260, 160));
-    CHECK_FALSE(is_black(page, 260, 162));
+    CHECK(black(page, 256, 150, 288, 182) == 32 * 4);   // rows 150, 151, 166, 167: tiled from the top margin
+    CHECK(is_black(page, 260, 150));
+    CHECK_FALSE(is_black(page, 260, 152));
     CHECK(black(page, 320, 150, 400, 250) == 0);
     CHECK(h.diagnostics.size() == 1);
 }
@@ -86,19 +86,12 @@ TEST_CASE("pcl graphics: pattern transparency") {
     CHECK(black(page, 100, 150, 164, 214) == 6 * 64);
 }
 
-TEST_CASE("pcl graphics: user-defined patterns") {
+TEST_CASE("pcl graphics: user-defined patterns are not on the LaserJet III") {
     Harness h;
-    // 2 x 2 checkerboard as pattern 7: header, then rows 10, 01.
     const std::string pattern = bytes({0, 0, 1, 0, 0, 2, 0, 2, 0x80, 0x40});
-    h.send("\x1b*c7g10W" + pattern + "\x1b*p100x100Y\x1b*c4a4b4P");
-    h.send("\x1b*c1Q");  // delete temporary patterns
-    h.send("\x1b*p200x100Y\x1b*c4P");
-    const pcl::Page& page = h.eject();
-    CHECK(is_black(page, 100, 250));
-    CHECK_FALSE(is_black(page, 101, 250));
-    CHECK(is_black(page, 101, 251));
-    CHECK(black(page, 100, 250, 104, 254) == 8);
-    CHECK(black(page, 200, 250, 204, 254) == 0);
+    h.send("\x1b*c7g10W" + pattern + "\x1b*p100x100Y\x1b*c4a4b4P\x1b*v4T\x1b*p0R\x1b*c1Q");
+    CHECK(h.diagnostics.size() == 5);  // W, 4P, 4T, R and Q are ignored
+    CHECK_FALSE(h.printer.page_pending());
 }
 
 TEST_CASE("pcl graphics: text prints in the current pattern") {
@@ -134,7 +127,7 @@ TEST_CASE("pcl graphics: compression modes 1, 2 and 3") {
     h.send("\x1b*b3W" + bytes({0x21, 0xAA, 0xBB}));                 // row 155: 0F AA BB
     h.send("\x1b*b2Y");                                             // rows 156, 157 skipped
     h.send("\x1b*b2W" + bytes({0x00, 0x01}));                       // row 158: 01 00 00 (seed zeroed)
-    h.send("\x1b*rC\x1b*r1A\x1b*b1W" + bytes({0xFF}));              // compression back to 0
+    h.send("\x1b*rC\x1b*rB\x1b*b0M\x1b*r1A\x1b*b1W" + bytes({0xFF}));  // ESC * r C is not on the LaserJet III
     const pcl::Page& page = h.eject();
     CHECK(black(page, 0, 150, 40, 151) == 24);
     CHECK(black(page, 0, 151, 40, 152) == 4 * 3 + 8);

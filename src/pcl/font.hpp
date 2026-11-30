@@ -15,6 +15,9 @@ constexpr uint16_t kLinePrinter = 0;
 constexpr uint16_t kCourier = 3;
 constexpr uint16_t kCgTimes = 4101;
 constexpr uint16_t kUnivers = 4148;
+// HP-GL/2's default label font, the Stick font: drawn by the fallback
+// stroke font, never asked of the provider.
+constexpr uint16_t kStick = 48;
 
 // Host font families to try, in order, for a LaserJet III typeface; the
 // last entry is a generic family name ("monospace", "serif", "sans-serif").

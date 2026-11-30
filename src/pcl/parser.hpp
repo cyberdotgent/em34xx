@@ -38,10 +38,9 @@ public:
         virtual void diagnostic(const std::string& message) = 0;
     };
 
-    // Pcl: normal. DisplayFunctions (ESC Y): every byte is text, ESC Z
-    // included, which then returns to Pcl. HpGl2 (ESC % # B): bytes other
-    // than escape sequences are dropped; escape sequences are still parsed.
-    enum class Mode { Pcl, DisplayFunctions, HpGl2 };
+    // Pcl: bytes outside escape sequences are text. DisplayFunctions
+    // (ESC Y): every byte is text, ESC Z included, which then returns to Pcl.
+    enum class Mode { Pcl, DisplayFunctions };
 
     explicit Parser(Sink& sink) : sink_(sink) {}
 

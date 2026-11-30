@@ -372,10 +372,12 @@ em34xx_library(em34xx_pcl
   src/pcl/fallback_font.cpp
   src/pcl/font.cpp
   src/pcl/graphics.cpp
+  src/pcl/hpgl2.cpp
   src/pcl/page.cpp
   src/pcl/parser.cpp
   src/pcl/printer.cpp
   src/pcl/proprinter.cpp
+  src/pcl/soft_font.cpp
   src/pcl/symbol_set.cpp
 )
 

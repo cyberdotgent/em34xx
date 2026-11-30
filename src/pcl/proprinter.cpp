@@ -526,7 +526,7 @@ void Proprinter::print(uint8_t code) {
                 p.paint(ox + col, oy + row,
                         g->coverage[static_cast<size_t>(row / sy) * g->width + col / sx] >= 128, pattern);
     }
-    p.advance(width);
+    p.move_right(p.x_ + width);
 }
 
 // Bit image: one byte a column of 8 dots at 1/72 inch, the top dot in the

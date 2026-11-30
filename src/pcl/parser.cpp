@@ -38,7 +38,7 @@ void Parser::write(uint8_t byte) {
             sink_.text(byte);
         } else if (byte == ESC) {
             state_ = State::Escape;
-        } else if (mode_ == Mode::Pcl) {
+        } else {
             sink_.text(byte);
         }
         return;

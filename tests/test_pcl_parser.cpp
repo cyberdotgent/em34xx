@@ -95,7 +95,7 @@ TEST_CASE("pcl parser: malformed sequences are abandoned and the byte reprocesse
     CHECK(r.out == "<E>");
 }
 
-TEST_CASE("pcl parser: display functions and HP-GL/2 modes") {
+TEST_CASE("pcl parser: display functions") {
     Recorder r;
     pcl::Parser p(r);
     p.set_mode(pcl::Parser::Mode::DisplayFunctions);
@@ -106,9 +106,4 @@ TEST_CASE("pcl parser: display functions and HP-GL/2 modes") {
     CHECK(r.out == "a\x1b&\x1bZb");
     CHECK(p.mode() == pcl::Parser::Mode::Pcl);
 
-    r.out.clear();
-    p.set_mode(pcl::Parser::Mode::HpGl2);
-    for (unsigned char b : std::string("IN;PD100,100;\x1b%0A"))
-        p.write(b);
-    CHECK(r.out == "<%A=0.00>");
 }
