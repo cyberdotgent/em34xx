@@ -76,6 +76,13 @@ private:
         int typeface = kCourier;
     };
 
+    // Area fill: 0 solid black, 1 white, 2 shading (id = percent), 3 cross-hatch
+    // (id 1..6), 4 user-defined (id), as in ESC * c # P and ESC * v # T.
+    struct Pattern {
+        int type = 0;
+        int id = 0;
+    };
+
     struct Environment {
         int paper = 2;  // ESC & l # A code (2 = Letter)
         int orientation = 0;
@@ -95,6 +102,35 @@ private:
         FontSpec fonts[2];         // primary, secondary
         int shift = 0;             // 1 after SO: the secondary font prints
         bool underline = false;
+        // Print model
+        bool source_transparent = true;
+        bool pattern_transparent = true;
+        int current_pattern = 0;   // ESC * v # T: the pattern type text and raster print in
+        int pattern_id = 0;        // ESC * c # G
+        int pattern_x = 0;         // pattern reference point, logical dots
+        int pattern_y = 0;
+        double rect_width = 0;     // dots
+        double rect_height = 0;
+        // Raster graphics
+        int raster_resolution = 75;
+        int compression = 0;
+        int raster_width = 0;      // pixels, 0 = to the right of the logical page
+        int raster_height = 0;     // rows, 0 = unlimited
+    };
+
+    struct UserPattern {
+        int width = 0;
+        int height = 0;
+        std::vector<uint8_t> bits;  // rows padded to bytes, 1 = black
+        bool temporary = true;
+    };
+
+    struct Raster {
+        bool active = false;
+        int x = 0;       // left raster margin, logical dots
+        double y = 0;    // top of the next row
+        int rows = 0;
+        std::vector<uint8_t> seed;
     };
 
     struct LoadedFont {
@@ -110,6 +146,7 @@ private:
     void diagnostic(const std::string& message) override;
 
     void unsupported(const Command& c);
+    void printer_reset();  // ESC E
     void reset_environment();
     void default_layout();
     void home();
@@ -133,7 +170,19 @@ private:
     // Logical dot -> sheet pixel, false when off the sheet.
     bool to_sheet(int x, int y, int& px, int& py) const;
     void set_pixel(int px, int py, bool black);
-    void fill(int x0, int y0, int x1, int y1);  // logical dots, end exclusive
+
+    // graphics.cpp: the PCL 5 print model, area fills and raster graphics.
+    Pattern current_pattern() const { return {env_.current_pattern, env_.pattern_id}; }
+    bool valid(Pattern p) const;
+    bool pattern_black(Pattern p, int x, int y) const;
+    // A source pixel at a logical dot, through the pattern and transparency modes.
+    void paint(int x, int y, bool source_black, Pattern pattern);
+    void fill(int x0, int y0, int x1, int y1, Pattern pattern);  // end exclusive
+    void graphics_command(const Command& c);
+    void define_pattern(const Command& c);
+    void start_raster(bool at_cursor);
+    void end_raster();
+    void raster_row(const uint8_t* data, size_t size);
 
     FontProvider* provider_;
     FallbackFontProvider fallback_;
@@ -147,6 +196,8 @@ private:
     double y_ = 0;
     std::vector<Position> position_stack_;
     std::vector<uint8_t> sheet_;  // empty until the page is marked
+    std::map<int, UserPattern> patterns_;
+    Raster raster_;
 };
 
 }  // namespace pcl

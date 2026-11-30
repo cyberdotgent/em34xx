@@ -211,3 +211,57 @@ Host family names (`host_families()`), tried in order:
 LaserJet face. It scales to any size, thickens for bold and slants for
 italic; every other character is a hollow box. It is deterministic, so the
 tests use it.
+
+## Graphics (`graphics.cpp`)
+
+### Raster graphics
+
+| Command | Function |
+| --- | --- |
+| `ESC * t # R` | resolution: 75, 100, 150, 300 dpi (other values round up; hypothesis) |
+| `ESC * r # A` | start: 0 at the left of the logical page, 1 at the cursor |
+| `ESC * r # S` / `# T` | raster width in pixels / height in rows (ignored while raster runs) |
+| `ESC * b # M` | compression 0 (none), 1 (run length), 2 (TIFF PackBits), 3 (delta row) |
+| `ESC * b # W` | one row of data |
+| `ESC * b # Y` | skip rows (the seed row becomes zero) |
+| `ESC * r B` / `ESC * r C` | end; `C` also sets compression back to 0 |
+
+Documented (PCL 5 TRM): each row moves the cursor down one raster row; the
+seed row for mode 3 is the previous row, whatever mode produced it; a
+zero-length row in mode 3 repeats the seed; raster is clipped to the
+logical page and the raster width; 1 bits print, 0 bits are white
+(painted only with an opaque source). Modes 5 and 9 came after the
+LaserJet III and are refused.
+
+Hypotheses: data without `ESC * r # A` starts raster at the left of the
+logical page; any non-raster command or text ends it (as `ESC * r B`); the
+cursor ends at the left raster margin. Presentation mode `ESC * r 3 F` is
+not implemented (drawn as mode 0, identical in portrait).
+
+### Area fill and the print model
+
+| Command | Function |
+| --- | --- |
+| `ESC * c # A` / `# B` | rectangle width / height in dots |
+| `ESC * c # H` / `# V` | rectangle width / height in decipoints |
+| `ESC * c # G` | pattern id: shading percent, cross-hatch 1..6, user pattern |
+| `ESC * c # P` | fill at the cursor: 0 black, 1 erase, 2 shading, 3 cross-hatch, 4 user pattern, 5 current pattern |
+| `ESC * c # W` | define user pattern `# G` (format 0: 8-byte header, rows padded to bytes) |
+| `ESC * c # Q` | pattern control: 0 delete all, 1 temporary, 2 current id, 4/5 make temporary/permanent |
+| `ESC * v # N` / `# O` | source / pattern transparency (0 transparent, 1 opaque) |
+| `ESC * v # T` | current pattern for text, raster and underline (0..4 as above) |
+| `ESC * p # R` | pattern reference point at the cursor |
+
+Documented (PCL 5 TRM print model): a black source pixel takes the
+pattern's colour; a white pattern pixel leaves the page alone when the
+pattern is transparent, paints white when opaque; a white source pixel
+paints white only when the source is opaque. A fill uses an all-black
+source; erase paints white. The cursor does not move. Shading ids group
+into eight levels. `ESC E` deletes temporary patterns.
+
+Not reproduced: the LaserJet III's own shading and cross-hatch bitmaps.
+Shading is an 8 x 8 ordered dither at the level's grey; cross-hatch lines
+are 2 dots thick every 16 dots. Patterns tile from the reference point in
+logical coordinates, turning with the orientation. A text glyph's white
+bitmap pixels count as white source (hypothesis). Picture frame commands
+(`ESC * c # X/Y/T/K/L`) are ignored with a diagnostic.

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 namespace pcl {
 
@@ -60,9 +61,18 @@ void Printer::write(uint8_t byte) { parser_.write(byte); }
 
 void Printer::reset() {
     parser_.reset();
+    printer_reset();
+}
+
+// ESC E (PCL 5 TRM): print a marked page, restore the defaults, delete
+// temporary patterns.
+void Printer::printer_reset() {
+    raster_.active = false;
     if (page_pending())
         eject();
     reset_environment();
+    for (auto it = patterns_.begin(); it != patterns_.end();)
+        it = it->second.temporary ? patterns_.erase(it) : std::next(it);
 }
 
 void Printer::flush() {
@@ -126,6 +136,8 @@ void Printer::unsupported(const Command& c) {
 }
 
 void Printer::text(uint8_t byte) {
+    if (raster_.active)
+        end_raster();
     if (parser_.mode() == Parser::Mode::DisplayFunctions) {
         print_char(byte);
         if (byte == '\r') {  // documented: CR is printed, then performs CR LF
@@ -301,12 +313,11 @@ void Printer::print_char(uint8_t code) {
     if (g) {
         const int ox = static_cast<int>(std::lround(x_)) + g->left;
         const int oy = static_cast<int>(std::lround(y_)) - g->top;
-        int px = 0, py = 0;
+        const Pattern pattern = current_pattern();
         for (int row = 0; row < g->height; ++row)
             for (int col = 0; col < g->width; ++col)
-                if (g->coverage[static_cast<size_t>(row) * g->width + col] >= 128 &&
-                    to_sheet(ox + col, oy + row, px, py))
-                    set_pixel(px, py, true);
+                paint(ox + col, oy + row, g->coverage[static_cast<size_t>(row) * g->width + col] >= 128,
+                      pattern);
     }
     advance(width);
 }
@@ -315,17 +326,10 @@ void Printer::print_char(uint8_t code) {
 void Printer::advance(double distance) {
     if (env_.underline) {
         const int y = static_cast<int>(std::lround(y_));
-        fill(static_cast<int>(std::lround(x_)), y + 5, static_cast<int>(std::lround(x_ + distance)), y + 8);
+        fill(static_cast<int>(std::lround(x_)), y + 5, static_cast<int>(std::lround(x_ + distance)), y + 8,
+             current_pattern());
     }
     x_ += distance;
-}
-
-void Printer::fill(int x0, int y0, int x1, int y1) {
-    int px = 0, py = 0;
-    for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x)
-            if (to_sheet(x, y, px, py))
-                set_pixel(px, py, true);
 }
 
 void Printer::line_feed(double distance) {
@@ -397,8 +401,15 @@ void Printer::set_pixel(int px, int py, bool black) {
 }
 
 void Printer::command(const Command& c) {
+    const bool raster = c.parameterised == '*' && (c.group == 'b' || c.group == 'r' || c.group == 't');
+    if (raster_.active && !raster)
+        end_raster();  // hypothesis: any other command ends raster graphics
     if (c.parameterised == '(' || c.parameterised == ')') {
         font_command(c);
+        return;
+    }
+    if (c.parameterised == '*' && c.group != 'p') {
+        graphics_command(c);
         return;
     }
     const double v = c.value;
@@ -406,9 +417,7 @@ void Printer::command(const Command& c) {
     switch (key(c.parameterised, c.group, c.letter)) {
     // Two-character sequences
     case key(0, 0, 'E'):
-        if (page_pending())
-            eject();
-        reset_environment();
+        printer_reset();
         break;
     case key(0, 0, 'Y'):
         parser_.set_mode(Parser::Mode::DisplayFunctions);
@@ -541,6 +550,9 @@ void Printer::command(const Command& c) {
         break;
     case key('&', 'a', 'V'):
         set_y(c.sign ? y_ + v * kDotsPerDecipoint : env_.top_margin + v * kDotsPerDecipoint);
+        break;
+    case key('*', 'p', 'R'):
+        graphics_command(c);
         break;
     case key('*', 'p', 'Y'):
         set_y(c.sign ? y_ + v : env_.top_margin + v);

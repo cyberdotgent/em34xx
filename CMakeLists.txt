@@ -371,6 +371,7 @@ endif()
 em34xx_library(em34xx_pcl
   src/pcl/fallback_font.cpp
   src/pcl/font.cpp
+  src/pcl/graphics.cpp
   src/pcl/page.cpp
   src/pcl/parser.cpp
   src/pcl/printer.cpp
