@@ -29,6 +29,7 @@ namespace em34xx {
 class Application;
 class Emulator;
 class HostLink;
+class ParallelDevice;
 class Model;
 struct ModelVariant;
 struct StopEvent;
@@ -153,6 +154,8 @@ private:
 
     AppConfig cfg_;
     const Model* model_ = nullptr;
+    // On the parallel port of every machine built; outlives them.
+    std::unique_ptr<ParallelDevice> printer_;
     std::unique_ptr<Emulator> emu_;
     std::unique_ptr<HostLink> host_link_;
     // The variant new TN5250 bridges announce (its terminal type); the

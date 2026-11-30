@@ -123,6 +123,29 @@ public:
     void click() override {}
 };
 
+// The status lines of a parallel (Centronics) printer port, by what they
+// mean rather than their electrical polarity. The default is every line
+// low, as with no printer attached.
+struct ParallelStatus {
+    bool busy = false;        // BUSY: the printer takes no byte now
+    bool paper_end = false;   // PE
+    bool selected = false;    // SELECT: on line
+    bool error = true;        // nERROR asserted
+};
+
+// What is plugged into a terminal's parallel printer port. Calls come from
+// the emulation thread with the machine lock held: a device must not block
+// (queue the work, and report BUSY while it cannot take more).
+class ParallelDevice {
+public:
+    virtual ~ParallelDevice() = default;
+    // The byte on the data lines, latched by a STROBE pulse.
+    virtual void strobe(uint8_t data) = 0;
+    // An nINIT pulse: the printer resets.
+    virtual void init() = 0;
+    virtual ParallelStatus status() const = 0;
+};
+
 // Non-volatile storage of a unit (e.g. a setup EEPROM) that the monitor can
 // inspect and save.
 class NonVolatileStore {

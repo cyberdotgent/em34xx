@@ -12,6 +12,7 @@
 #include "host/twinax/wsc/link_scheduler.hpp"
 #include "host/twinax/wsc/session_port.hpp"
 
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,14 +45,32 @@ private:
     static ScreenState blank_screen();
 };
 
-// LinkScheduler that owns a LocalDisplayPort for each display station.
+// A local printer session: prints the SCS data queued with queue()
+// (the monitor's `twinax print`), and logs the printer's status.
+class LocalPrinterPort : public PrinterSessionPort {
+public:
+    void queue(std::vector<uint8_t> scs) { queue_.push_back(std::move(scs)); }
+    void device_ready(const StationIdentity& id) override;
+    void device_lost() override {}
+    bool next_print_data(std::vector<uint8_t>& scs) override;
+    void printer_status(uint8_t byte2) override;
+
+private:
+    std::deque<std::vector<uint8_t>> queue_;
+};
+
+// LinkScheduler that owns a LocalDisplayPort for each display station and
+// a LocalPrinterPort for each printer station.
 class LocalController : public LinkScheduler {
 public:
     LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing = WscTiming());
     std::string describe() const override;
+    // Queue SCS data for the printer station at `address`; false if there is none.
+    bool queue_print(uint8_t address, std::vector<uint8_t> scs);
 
 private:
     std::vector<std::unique_ptr<LocalDisplayPort>> ports_;
+    std::vector<std::pair<uint8_t, std::unique_ptr<LocalPrinterPort>>> printers_;
 };
 
 std::unique_ptr<TwinaxHost> make_local_controller(const TwinaxConfig& twinax, std::string& error);

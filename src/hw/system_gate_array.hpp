@@ -141,6 +141,7 @@ public:
     KeyboardInterface& keyboard_interface() { return *kbd_; }
     void set_twinax_port(LinkRegisterPort* p) { twinax_ = p; }   // hook for the link device
     void set_audio(AudioSink* a) { audio_ = a; }                   // alarm tone and speaker gate
+    void set_parallel(ParallelDevice* p) { parallel_ = p; }        // printer port (20030-20031)
     uint8_t straps() const { return straps_; }
     bool tone_on() const { return (status_latch_ & 0x80) != 0; }
     bool speaker_gate() const { return (misc_ & 0x02) != 0; }
@@ -155,12 +156,15 @@ public:
 
 private:
     uint8_t read(uint32_t offset, bool side_effects);
+    void printer_control(uint8_t v);
+    uint8_t printer_status() const;
     bool is_twinax_register(uint32_t offset) const;
 
     GateArrayInterrupts ic_;
     std::unique_ptr<KeyboardInterface> kbd_;
     LinkRegisterPort* twinax_ = nullptr;
     AudioSink* audio_ = nullptr;
+    ParallelDevice* parallel_ = nullptr;
     // 3486 family: a third Twinax channel, with request/mask registers at
     // 2000D/2000F and link registers at 2000B and 2001A/2001B. Without it
     // those are plain storage (3477).
@@ -173,6 +177,8 @@ private:
     std::array<uint8_t, kSize> latch_{};   // plain storage for stubbed registers
     uint8_t status_latch_ = 0;             // 20010
     uint8_t misc_ = 0;                     // 20015
+    uint8_t printer_data_ = 0;             // 20030
+    uint8_t printer_control_ = 0x03;       // 20031 written: nSTROBE, nINIT
 };
 
 } // namespace em34xx

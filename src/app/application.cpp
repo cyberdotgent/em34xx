@@ -5,6 +5,7 @@
 #include "em34xx_version.h"
 
 #include "app/host_link.hpp"
+#include "app/printer_capture.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -239,6 +240,7 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
         return nullptr;
     }
     machine->bus().set_policy(cfg_.unmapped);
+    machine->set_parallel_device(printer_.get());
     return machine;
 }
 
@@ -247,6 +249,11 @@ bool Application::build_machine() {
     const ModelInfo& info = model_->info();
     std::string error;
 
+    if (!cfg_.printer_capture.empty()) {
+        auto capture = std::make_unique<PrinterCapture>();
+        if (!capture->open(cfg_.printer_capture, error)) return fail(error);
+        printer_ = std::move(capture);
+    }
     std::unique_ptr<Machine> machine = make_machine(*model_, cfg_.terminal, error);
     if (!machine) return fail(error);
     error = cfg_.twinax.validate(info.max_sessions(), info.max_printer_sessions());

@@ -607,3 +607,49 @@ TEST_CASE("Battery-backed RAM keeps its contents across power cycles") {
     std::remove(path.c_str());
     std::remove((path + ".bad").c_str());
 }
+
+namespace {
+struct FakePrinter : ParallelDevice {
+    std::vector<uint8_t> bytes;
+    int inits = 0;
+    ParallelStatus st;
+    void strobe(uint8_t d) override { bytes.push_back(d); }
+    void init() override { ++inits; }
+    ParallelStatus status() const override { return st; }
+};
+} // namespace
+
+TEST_CASE("3477 printer port: strobe, init and status lines") {
+    Sys s;
+    // Nothing attached: every status line low, which the firmware takes as no printer.
+    CHECK(s.r(0x20031) == 0x00);
+
+    FakePrinter p;
+    s.sys->set_parallel(&p);
+    p.st.error = false;
+    p.st.selected = true;
+    CHECK(s.r(0x20031) == 0x03);   // ready: nERROR high, SELECT
+    p.st.busy = true;
+    CHECK(s.r(0x20031) == 0x07);
+    p.st.busy = false;
+    p.st.paper_end = true;
+    CHECK(s.r(0x20031) == 0x0B);
+
+    // The firmware's byte: data, nSTROBE low, nSTROBE high.
+    s.w(0x20030, 0x1B);
+    CHECK(p.bytes.empty());
+    s.w(0x20031, 0x02);
+    s.w(0x20031, 0x03);
+    s.w(0x20030, 0x41);
+    s.w(0x20031, 0x02);
+    s.w(0x20031, 0x02);   // no new falling edge
+    s.w(0x20031, 0x03);
+    CHECK(p.bytes == std::vector<uint8_t>{0x1B, 0x41});
+    CHECK(s.r(0x20030) == 0x41);
+
+    // nINIT pulse.
+    s.w(0x20031, 0x01);
+    s.w(0x20031, 0x03);
+    CHECK(p.inits == 1);
+    CHECK(p.bytes.size() == 2);
+}

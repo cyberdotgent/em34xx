@@ -20,6 +20,7 @@ struct AppConfig {
     bool allow_bad_rom = false;
     UnmappedPolicy unmapped = UnmappedPolicy::Stop;
     unsigned speed_percent = 100;   // 0 = unthrottled
+    std::string printer_capture;    // file the parallel port's bytes are appended to; "" = no printer
 
     // Unit options: variant, phosphor and keyboard
     TerminalOptions terminal;

@@ -259,6 +259,18 @@ build/debug/em34xx --model 3477 --nvram 3477.nvram --twinax-host wsc
 
 `twinax status` shows each station's state, identity and counters.
 
+A printer station (`--station N:printer`) gets a local printer session:
+the monitor's `twinax print N FILE` sends the SCS data in FILE to it with
+Write Data / Activate Write, and its status byte changes are logged. With
+the terminal set to print on its parallel port (the 3477's Display-Printer
+mode) and `--printer-capture OUT`, OUT receives what the terminal's
+firmware makes of it (docs/bringup-3477.md, "Printer port"):
+
+```
+build/debug/em34xx-headless --model 3477 --nvram 3477.nvram --twinax-host wsc \
+    --station 0:display --station 4:printer --printer-capture out.bin
+```
+
 ## Running the bridge
 
 ```

@@ -44,8 +44,8 @@ the two Twinax channels the even byte is channel 0 and the odd byte channel 1
 | `20012-20014` | | Keyboard interface, see below | Observed. |
 | `20015` | W | Bit 1 = speaker gate (click/beep codes); bit 0 set at end of POST; bits 7, 6, 4, 3, 2 = Twinax loop-back test control | Hypothesis. |
 | `20020-2002F` | R/W | Twinax engine loop-back test registers: transmit DMA address (`20020`) and count (`20022`), frame generator (`20024-28`), receive latch (`2002B`) | Hypothesis. |
-| `20030` | W | Printer port data | Hypothesis, strong. Stub. |
-| `20031` | R/W | Printer port control (bit 0 strobe, bit 1 init) / status (low nibble) | Hypothesis, strong. Stub: reads back the last control value. |
+| `20030` | R/W | Printer port data | Observed use; see "Printer port". |
+| `20031` | R/W | Printer port: written, bit 0 nSTROBE and bit 1 nINIT; read, the status lines in bits 0-3 | Observed use, line assignment a hypothesis; see "Printer port". |
 
 Everything else in the page is plain storage.
 
@@ -491,6 +491,42 @@ Keyboard protocol seen on the line (observed): reset `FF` answered by `FA`,
 reset the firmware configures key modes with the standard set-3 commands:
 `F9` (all keys make-only), `FB` + a list of keys (typematic), `F3` + rate,
 `FC` + a list (make/break), `F4` (enable), expecting `FA` after every byte.
+
+### Printer port (`20030-20031`)
+
+The parallel printer port. Implemented in `src/hw/system_gate_array.*`;
+what is plugged into it is a `ParallelDevice` (`src/machine/peripherals.hpp`,
+`--printer-capture FILE` for a raw capture).
+
+- **Setup.** Customization offers Terminal Mode One-Display, Two-Display
+  and Display-Printer. Display-Printer adds Printer Address (0-6),
+  Printer character set (PC, Type A, Multilingual1-4) and Printer
+  Emulation (5256, 4214, 5219; default 4214) (observed). The printer
+  station then answers the controller with the ID of the chosen emulation
+  (`2C`, 4214-2, by default) (observed).
+- **Output.** For each byte the firmware writes the data to `20030`, then
+  `02` and `03` to `20031`: a low pulse on bit 0, nSTROBE (observed). A
+  reset writes `01` and then `03`: bit 1 is nINIT (observed). The emulated
+  port hands the data byte to the printer when bit 0 falls.
+- **Status.** The firmware reads `20031` until two reads agree and
+  dispatches on the low four bits (observed). It handles `3` as ready, `0`
+  and `F` alike (no printer), and three other groups as distinct
+  conditions. That fits bit 0 nERROR, bit 1 SELECT, bit 2 BUSY and bit 3
+  PE, the Centronics status lines [hypothesis, strong]. No interrupt
+  serves the port: the firmware polls it, and vectors `0Bh` and `0Dh` stay
+  on the default handler (observed).
+- **What it sends** (Display-Printer, 4214, Multilingual1; observed with
+  the local controller and a ready capture printer): on line, an
+  initialisation string of 36 bytes in the IBM Proprinter command set
+  (`ESC [ T` selecting code page 850, `ESC A` / `ESC 2` line spacing,
+  `ESC [ @`, `ESC W`, `DC2`, `SI`, `ESC I`, `ESC C`, `ESC 6`; reading of
+  the documented Proprinter commands). An SCS job of EBCDIC text, New
+  Line (`15`) and Form Feed (`0C`) then arrives as ASCII text with CR LF
+  per line and CR FF at the end (observed). The printer is therefore
+  driven as an IBM Proprinter-compatible printer, not a PCL one.
+
+Not yet known: the other printer character sets and emulations, graphics
+and transparent data, and how quickly a real port takes bytes.
 
 ### Two-wire bus and the EEPROM
 

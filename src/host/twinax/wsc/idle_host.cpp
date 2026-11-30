@@ -68,15 +68,42 @@ void LocalDisplayPort::operator_action(const OperatorAction& a) {
 LocalController::LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing)
     : LinkScheduler(stations, timing) {
     for (const auto& s : this->stations()) {
-        if (s->configured_type() == StationType::Printer) continue;
+        if (s->configured_type() == StationType::Printer) {
+            printers_.emplace_back(s->address(), std::make_unique<LocalPrinterPort>());
+            s->attach_printer(printers_.back().second.get());
+            continue;
+        }
         ports_.push_back(std::make_unique<LocalDisplayPort>());
         s->attach_display(ports_.back().get());
     }
 }
 
+bool LocalController::queue_print(uint8_t address, std::vector<uint8_t> scs) {
+    for (auto& p : printers_) {
+        if (p.first != address) continue;
+        p.second->queue(std::move(scs));
+        return true;
+    }
+    return false;
+}
+
+void LocalPrinterPort::device_ready(const StationIdentity& id) {
+    LOG_INFO("wsc", "station %u: local printer session, type %s", id.address, printer_type_name(id.device_id));
+}
+
+bool LocalPrinterPort::next_print_data(std::vector<uint8_t>& scs) {
+    if (queue_.empty()) return false;
+    scs = std::move(queue_.front());
+    queue_.pop_front();
+    return true;
+}
+
+void LocalPrinterPort::printer_status(uint8_t byte2) { LOG_INFO("wsc", "printer status %02X", byte2); }
+
 std::string LocalController::describe() const {
     std::string out = LinkScheduler::describe();
-    out += "  display stations show a local screen (no TN5250 session)\n";
+    out += "  display stations show a local screen (no TN5250 session); printer stations print\n"
+           "  what `twinax print` queues\n";
     return out;
 }
 

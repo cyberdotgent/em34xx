@@ -177,6 +177,8 @@ void SystemGateArray::reset() {
     latch_.fill(0);
     status_latch_ = 0;
     misc_ = 0;
+    printer_data_ = 0;
+    printer_control_ = 0x03;
     timer_acc_ = 0;
     kbd_->reset();
 }
@@ -207,6 +209,8 @@ uint8_t SystemGateArray::read(uint32_t off, bool side_effects) {
     case 0x12: return kbd_->read(0);
     case 0x13: return kbd_->read(1);
     case 0x15: return misc_;
+    case 0x30: return printer_data_;
+    case 0x31: return printer_status();
     default: return latch_[off];
     }
 }
@@ -269,10 +273,31 @@ void SystemGateArray::mmio_write8(uint32_t off, uint8_t v) {
         if (twinax_) twinax_->twinax_write(off, v);
         else if (v & 0x40) LOG_DEBUG("twinax", "loopback control %02X (no link device)", v);
         return;
+    case 0x30: printer_data_ = v; return;
+    case 0x31: printer_control(v); return;
     default:
         latch_[off] = v;
         return;
     }
+}
+
+// The printer port [hypothesis, strong: the firmware's use, docs/bringup-3477.md
+// "Printer port"]. 20031 written: bit 0 nSTROBE, bit 1 nINIT (both active
+// low; 03 is idle). The printer takes the data byte when nSTROBE falls.
+void SystemGateArray::printer_control(uint8_t v) {
+    const uint8_t falling = uint8_t(printer_control_ & ~v);
+    printer_control_ = v;
+    if (!parallel_) return;
+    if (falling & 0x02) parallel_->init();
+    if (falling & 0x01) parallel_->strobe(printer_data_);
+}
+
+// 20031 read: the status lines in bits 0-3, nERROR, SELECT, BUSY and PE.
+// The firmware takes 0 and F as "no printer" [observed].
+uint8_t SystemGateArray::printer_status() const {
+    if (!parallel_) return 0;
+    const ParallelStatus s = parallel_->status();
+    return uint8_t((s.error ? 0 : 0x01) | (s.selected ? 0x02 : 0) | (s.busy ? 0x04 : 0) | (s.paper_end ? 0x08 : 0));
 }
 
 std::string SystemGateArray::describe() const {
@@ -283,6 +308,8 @@ std::string SystemGateArray::describe() const {
                 tone_on() ? "on" : "off", misc_, speaker_gate() ? "on" : "off");
     t += kbd_->describe();
     t += format("  twinax: %s\n", twinax_ ? "link device attached" : "registers stubbed (no link device)");
+    t += format("  printer port: data %02X, control %02X, status %02X\n", printer_data_, printer_control_,
+                printer_status());
     return t;
 }
 

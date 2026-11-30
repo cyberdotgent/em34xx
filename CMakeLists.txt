@@ -392,6 +392,7 @@ em34xx_library(em34xx_runtime
   src/config/user_dirs.cpp
   src/app/application.cpp
   src/app/host_link.cpp
+  src/app/printer_capture.cpp
 )
 target_link_libraries(em34xx_runtime PRIVATE em34xx_version_header)
 target_link_libraries(em34xx_runtime

@@ -153,6 +153,11 @@ public:
     // (under the machine lock).
     void set_audio_sink(AudioSink* s) { audio_.target = s; }
     AudioSink& audio() { return audio_; }
+    // What is on the machine's parallel printer port; null = nothing (the
+    // status lines then all read low). Devices hold parallel(), as audio().
+    void set_parallel_device(ParallelDevice* d) { parallel_.target = d; }
+    ParallelDevice* parallel_device() const { return parallel_.target; }
+    ParallelDevice& parallel() { return parallel_; }
     NonVolatileStore* nvram() const { return nvram_; }
     // The controller on the machine's line (ModelInfo::line). A host for
     // another kind of line is refused (false; the machine keeps its own).
@@ -228,6 +233,12 @@ private:
         void speaker(bool on) override { if (target) target->speaker(on); }
         void click() override { if (target) target->click(); }
     } audio_;
+    struct ParallelForwarder : ParallelDevice {
+        ParallelDevice* target = nullptr;
+        void strobe(uint8_t data) override { if (target) target->strobe(data); }
+        void init() override { if (target) target->init(); }
+        ParallelStatus status() const override { return target ? target->status() : ParallelStatus{}; }
+    } parallel_;
     PlaceholderDisplay fallback_display_{640, 400};
     LoggingKeyboard fallback_keyboard_;
 };

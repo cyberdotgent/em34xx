@@ -111,6 +111,7 @@ trigger a watchpoint on the mirror.
 | `disconnect [station]` | Without a station: close every session and take the controller off the line (no controller, as with a pulled cable) until the next `connect` or `reset`. With a station: close that station's session and keep its cable unplugged until the terminal is reset. |
 | `twinax send dd/a ...` | Queue a message of frames (`data/address`, hex/decimal). Needs `--twinax-host script`. |
 | `twinax recv` | Show messages the terminal sent. |
+| `twinax print ADDR FILE` | Queue the SCS data in FILE for the printer station at ADDR of the local controller (`--twinax-host wsc --station ADDR:printer`). The terminal prints it on its parallel port (`--printer-capture`). |
 
 ## Scripting
 

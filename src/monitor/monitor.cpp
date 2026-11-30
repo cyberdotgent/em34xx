@@ -3,6 +3,7 @@
 
 #include "devtools/probe_device.hpp"
 #include "app/host_link.hpp"
+#include "host/twinax/wsc/idle_host.hpp"
 #include "cpu/i86_disasm.hpp"
 #include "present/crt_render.hpp"
 #include "present/display_profile.hpp"
@@ -379,7 +380,7 @@ void Monitor::register_commands() {
     add("info", {"i"}, "", "model, ROMs and execution counters", [this](A a) { return cmd_info(a); });
     add("speed", {}, "[percent|max]", "show or set emulation speed", [this](A a) { return cmd_speed(a); });
     add("screenshot", {}, "file.bmp|file.ppm [raw]", "save the display (aspect-corrected unless raw)", [this](A a) { return cmd_screenshot(a); });
-    add("twinax", {}, "status|send f/a ...|recv", "inspect or drive the Twinax line", [this](A a) { return cmd_twinax(a); });
+    add("twinax", {}, "status|send f/a ...|recv|print addr file", "inspect or drive the Twinax line; print queues SCS for a printer station (wsc)", [this](A a) { return cmd_twinax(a); });
     add("connect", {}, "host[:port] [tls] [station n] [device name] [type t] [opt val]",
         "attach the TN5250 bridge: plug the controller in once the session is up", [this](A a) { return cmd_connect(a); });
     add("disconnect", {}, "[station]", "close the TN5250 session(s): the controller leaves the line until the next connect or reset",
@@ -1063,6 +1064,25 @@ bool Monitor::cmd_twinax(const std::vector<std::string>& a) {
         out(emu_.with_machine([](Machine& m) { return m.line_host()->describe(); }));
         return true;
     }
+    if (sub == "print") {
+        // twinax print ADDR FILE: SCS data for a printer station of the
+        // local controller (--twinax-host wsc).
+        uint64_t addr;
+        if (a.size() != 4 || !parse_uint(a[2], addr, 10) || addr > 6) return fail("usage: twinax print ADDR FILE");
+        std::ifstream f(a[3], std::ios::binary);
+        if (!f) return fail("cannot read " + a[3]);
+        std::vector<uint8_t> scs((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        const size_t n = scs.size();
+        const int r = emu_.with_machine([&](Machine& m) {
+            auto* local = dynamic_cast<wsc::LocalController*>(m.twinax_host());
+            if (!local) return -1;
+            return local->queue_print(uint8_t(addr), std::move(scs)) ? 1 : 0;
+        });
+        if (r < 0) return fail("twinax print needs --twinax-host wsc");
+        if (r == 0) return fail(format("no printer station at address %u", unsigned(addr)));
+        out(format("queued %zu byte(s) of SCS for station %u\n", n, unsigned(addr)));
+        return true;
+    }
     ScriptTwinaxHost* script = emu_.with_machine([](Machine& m) {
         return dynamic_cast<ScriptTwinaxHost*>(m.twinax_host());
     });
@@ -1089,7 +1109,7 @@ bool Monitor::cmd_twinax(const std::vector<std::string>& a) {
         for (const auto& msg : msgs) out("  " + format_twinax_message(msg) + "\n");
         return true;
     }
-    return fail("usage: twinax status|send|recv");
+    return fail("usage: twinax status|send|recv|print");
 }
 
 namespace {

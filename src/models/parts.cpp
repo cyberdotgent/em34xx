@@ -72,6 +72,7 @@ SystemGateArray& system_gate_array(Machine& m, uint64_t clock_hz, uint8_t straps
     SystemGateArray& sys = m.add_device<SystemGateArray>(clock_hz, straps, link_channels, std::move(kbd));
     m.bus().map_mmio("system", SystemGateArray::kBase, SystemGateArray::kSize, &sys);
     if (alarm) sys.set_audio(&m.audio());
+    sys.set_parallel(&m.parallel());
     m.bus().set_interrupt_controller(&sys.interrupts());
     m.set_keyboard(kbd_ptr);
     return sys;
