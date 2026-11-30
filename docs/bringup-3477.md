@@ -712,22 +712,26 @@ Byte 2, once the firmware posts it (control bit 4), goes out until the
 controller acknowledges a response that carried it: ACK (bit 5) in a poll
 confirms the station's previous poll response, so the poll that first
 carries a byte cannot take it [hypothesis]. A response the controller threw
-away (line parity error, exception) gets no ACK, and the byte goes out again.
-A response answered busy does not count as carrying it. Once acknowledged,
-the response carries 00 at the same level until the next post. The firmware
-clears the byte itself, but only some 100 ms after the acknowledging poll
+away (line parity error, exception) or never received gets no ACK, and the
+byte goes out again at the same level. A response answered busy carries it
+like any other. Once acknowledged, the response carries 00 at the same level
+while the register still holds that byte [hypothesis]. The firmware clears
+the byte itself, but only some 100 ms after the acknowledging poll
 [observed, 3487 firmware], and IBM's 2661 controller code takes every
 non-zero byte 2 it is handed as a keystroke: polling faster than that, it
-took one key dozens of times [observed]. A byte the firmware changes
-without posting it reads as the register holds it, as before this rule; a
+took one key dozens of times [observed]. A byte the firmware writes without
+posting it reads as the register holds it, whatever was posted before; a
 printer station's status byte is presumably one [hypothesis; printer
 sessions are not exercised]. Loop-back reads the register as it is.
 
 Busy after a transfer: received data (a queued command or an Activate Write)
 leaves the station busy until the firmware writes control bit 7. Data sent
-for an Activate Read does not: the firmware writes nothing after a read
-[observed], and a controller that waits for not-busy before its next command
-(the 2661's code) otherwise waits out its limit after every read [observed].
+for an Activate Read does not: the firmware writes nothing to the channel
+control register between sending the data and the next command it receives
+[observed, 3477 and 3487 firmware: traced under `--twinax-host wsc` through
+identification, five reads each]. A controller that waits for not-busy before
+its next command (the 2661's code) otherwise waits out its limit after every
+read [observed, 3487 behind the 2661].
 
 ### Line timing
 
