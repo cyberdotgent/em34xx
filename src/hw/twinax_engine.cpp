@@ -74,20 +74,26 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     // A byte the firmware posts (control bit 4) goes out until the
     // controller acknowledges a response that carried it: ACK (bit 5) in a
     // poll confirms the previous response, so a response the controller
-    // threw away (line parity error, exception) is not acknowledged and
-    // the byte goes out again. After that the station answers 00 at the
-    // same level until the next post [hypothesis]. The firmware clears the
-    // byte itself, but only some 100 ms later [observed], and the 2661's
-    // code takes every non-zero byte it is handed as a keystroke: polled
-    // faster than that, it took one key dozens of times [observed]. A
-    // response answered busy does not count as carrying it. A byte never
-    // posted (a printer station's status, presumably) and the loop-back
-    // test read the register as it is.
+    // threw away (line parity error, exception) or never received is not
+    // acknowledged and the byte goes out again. After that the station
+    // answers 00 at the same level while the register still holds that
+    // byte [hypothesis]. The firmware clears the byte itself, but only some
+    // 100 ms later [observed, 3487 firmware], and the 2661's code takes
+    // every non-zero byte it is handed as a keystroke: polled faster than
+    // that, it took one key dozens of times [observed]. A byte the firmware
+    // writes without posting it (a printer station's status, presumably)
+    // and the loop-back test read the register as it is.
+    //
+    // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the third
+    // channel: its poll program loads 2002A [observed]).
+    const uint8_t byte2 = reg_[ch == 2 ? 0x0A : 7 + ch];
     if ((cmd & 0x20) && c.carried) {
         c.held = false;
         c.acked = true;
+        c.acked_byte = c.carried_byte;
     }
     c.carried = false;
+    if (c.acked && byte2 != c.acked_byte) c.acked = false;   // changed without a post
     const bool show = wrap_ || !c.acked;
     const uint8_t status = uint8_t((busy ? 0x80 : 0) | (c.lpe ? 0x40 : 0) | (c.toggle ? 0x20 : 0) |
                                    (reg_[6] & 0x1E) | (c.level ? 0x01 : 0));
@@ -101,10 +107,11 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     const uint8_t two_frames = ch_.size() > 2 ? 0x4C : 0x0C;
     if (reg_[5] & two_frames) {
         resp.push_back(TwinaxFrame{status, c.address});
-        // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the
-        // third channel: its poll program loads 2002A [observed]).
-        resp.push_back(TwinaxFrame{show ? reg_[ch == 2 ? 0x0A : 7 + ch] : uint8_t(0), 7});
-        if (c.held && !busy && !wrap_) c.carried = true;
+        resp.push_back(TwinaxFrame{show ? byte2 : uint8_t(0), 7});
+        if (c.held && !wrap_) {
+            c.carried = true;
+            c.carried_byte = byte2;
+        }
     } else {
         resp.push_back(TwinaxFrame{status, 7});
     }
@@ -177,9 +184,10 @@ TwinaxMessage TwinaxEngine::run_program(unsigned ch, const TwinaxMessage& msg, u
             // Receiving leaves the station busy until the firmware has taken
             // the data and writes control bit 7. Sending does not: the
             // firmware never writes that bit after an Activate Read
-            // [observed], and a controller that waits for not-busy before its
-            // next command (the 2661's code does) would wait out its limit
-            // after every read [observed with busy set here].
+            // [observed, 3477 and 3487 firmware], and a controller that waits
+            // for not-busy before its next command (the 2661's code does)
+            // would wait out its limit after every read [observed, 3487, with
+            // busy set here].
             if (op & 0x02) c.busy = true;
             continue;
         }

@@ -135,8 +135,10 @@ private:
         bool level = false;         // response level
         bool new_byte2 = false;     // firmware posted a new keyboard byte
         bool held = false;          // that byte has not been acknowledged yet
-        bool carried = false;       // the last response carried it, answered not busy
-        bool acked = false;         // the controller acknowledged it: byte 2 reads 00 until the next post
+        bool carried = false;       // the last response carried it
+        uint8_t carried_byte = 0;   // the byte that response carried
+        bool acked = false;         // the controller acknowledged it: byte 2 reads 00 while it is unchanged
+        uint8_t acked_byte = 0;     // the byte acknowledged
         uint64_t polls = 0, queued = 0, activates = 0;
     };
 

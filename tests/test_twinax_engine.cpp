@@ -111,7 +111,8 @@ TEST_CASE("twinax engine: poll is answered from the descriptor") {
     CHECK((resp[0].data & 0x9E) == 0);
     CHECK(resp[1].data == 0x45);
     CHECK(resp[1].address == 7);
-    // That poll carried ACK and took the byte: 00 at the same level from now on.
+    // The next poll's ACK confirms the response that carried the byte: 00 at
+    // the same level from then on.
     r.req = 0;
     const TwinaxMessage after = r.send(poll(2));
     CHECK(after[1].data == 0x00);
@@ -150,23 +151,31 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
         CHECK(byte2(0x50) == 0x45);   // reset-LPE poll without ACK, the same
         CHECK(byte2() == 0x00);
     }
-    SUBCASE("a response answered busy does not carry it") {
+    SUBCASE("a response answered busy carries it too") {
         r.eng->write_control(0, 0x10);
         r.req = 0x02;   // an event the firmware has not taken: busy
         TwinaxMessage resp = r.send(poll(2));
         CHECK((resp[0].data & 0x80) != 0);
         CHECK(resp[1].data == 0x45);
         r.req = 0x02;
-        resp = r.send(poll(2));   // ACK of a busy response: the byte stays
+        resp = r.send(poll(2));   // its ACK confirms the busy response
         CHECK((resp[0].data & 0x80) != 0);
-        CHECK(resp[1].data == 0x45);
-        CHECK(byte2() == 0x45);   // not busy: this response carries it
+        CHECK(resp[1].data == 0x00);
         CHECK(byte2() == 0x00);
     }
     SUBCASE("a byte the firmware never posts reads as the register holds it") {
         // A printer station's status byte, presumably: no control bit 4.
         r.desc(0, 0x0D, 0x81);
         for (int i = 0; i < 4; ++i) CHECK(byte2() == 0x81);
+    }
+    SUBCASE("a byte written without a post after an acknowledged one reads as held") {
+        r.eng->write_control(0, 0x10);
+        CHECK(byte2() == 0x45);
+        CHECK(byte2() == 0x00);   // acknowledged
+        r.desc(0, 0x0D, 0x81);    // no control bit 4
+        for (int i = 0; i < 3; ++i) CHECK(byte2() == 0x81);
+        r.desc(0, 0x0D, 0x45);    // the acknowledged value again, still unposted
+        CHECK(byte2() == 0x45);
     }
     SUBCASE("loop-back reads the register as it is") {
         r.eng->write_control(0, 0x10);
