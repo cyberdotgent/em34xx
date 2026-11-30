@@ -48,6 +48,31 @@ monitor> twinax print 1 job.scs
 
 `job.scs` is SCS: EBCDIC text, `15` New Line, `0C` Form Feed.
 
+## Job boundaries (measured on a real host)
+
+Printed pages arrive as a stream; a job is a spooled file. Measured on
+2026-11-30 with a TN5250E printer session (RFC 4777, terminal type
+IBM-3812-1, no host print transform) to OS/400 V4R4 (slonky), with a probe
+that logged every record and answered each with Print Complete (observed):
+
+- Every spooled file arrives as one chain: optionally a 117-byte record,
+  a 13-byte setup record (each its own chain, first and last of chain
+  set), then the data from a record with first of chain to a 1-byte null
+  record with last of chain (RFC 4777 section 11, flags `10`/`08`). A
+  large file (`DSPLIB QSYS`, 849 KB, 298 form feeds) was one chain of
+  1264 records over 8 s, at most 0.26 s apart.
+- Files released together (three held files) arrived 0.02 to 0.6 s
+  apart: closer than any usable idle time-out. Timing alone cannot tell
+  jobs apart; the last-of-chain record does.
+- The writer stops for operator replies before printing: "Load form
+  type" (CPA3394) unless started with `FORMTYPE(*ALL *NOMSG)`, and "Verify
+  alignment" (CPA4002) for the first file; a printer session receives
+  nothing meanwhile (507 s here, until the reply).
+
+So the TN5250 printer session marks the end of each job when its
+last-of-chain record has been printed; an idle time-out is only the
+fallback where nothing marks jobs (the local controller's `twinax print`).
+
 ## Status per terminal
 
 | Terminal | Port | Prints |
