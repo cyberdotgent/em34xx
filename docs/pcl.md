@@ -265,3 +265,62 @@ are 2 dots thick every 16 dots. Patterns tile from the reference point in
 logical coordinates, turning with the orientation. A text glyph's white
 bitmap pixels count as white source (hypothesis). Picture frame commands
 (`ESC * c # X/Y/T/K/L`) are ignored with a diagnostic.
+
+## Macros (`ESC & f`)
+
+`ESC & f # Y` sets the macro id; `ESC & f # X` controls: 0 start
+definition, 1 stop, 2 execute, 3 call, 4 enable as overlay, 5 disable the
+overlay, 6 delete all, 7 delete temporary, 8 delete this id, 9 make
+temporary, 10 make permanent.
+
+Documented (PCL 5 TRM): a definition stores the bytes between the start and
+the stop command without executing them; execute leaves the macro's
+changes to the environment in place, call restores the environment after
+it; an overlay runs at the end of every page before it is printed; macros
+are temporary until made permanent, and `ESC E` deletes the temporary ones.
+
+Implementation: the stop command is recognised by parsing while
+recording, so payloads that contain its bytes do not end a definition; the
+recording ends where the stop sequence's `ESC` began. A running macro has
+its own parser. Up to three macros run nested (a macro may call two more
+levels). The overlay runs as a call and keeps the cursor.
+
+Hypotheses: `ESC E` inside a macro is ignored; no definition starts inside
+a running macro; overlay enable is part of the environment (so `ESC E`
+disables it).
+
+## HP-GL/2 and job control
+
+- `ESC % # B` enters HP-GL/2: not implemented. The plot is skipped with a
+  diagnostic until `ESC % # A` (back to PCL) or `ESC E`; other escape
+  sequences inside it are ignored.
+- `ESC % -12345 X` (Universal Exit Language) resets as `ESC E`. The
+  LaserJet III predates PJL; treating UEL as a reset, as later LaserJets
+  do, is a choice for hosts that send it. PJL lines after it are not
+  recognised and print as text.
+- `ESC z` (self test) and other unknown sequences are skipped with a
+  diagnostic.
+
+## Not implemented
+
+HP-GL/2 (beyond skipping it), soft fonts (font and character downloads,
+font ID selection and font management), print direction (`ESC & a # P`),
+raster presentation mode 3, floating underline as distinct from fixed,
+the LaserJet III's own shading and cross-hatch bitmaps, the printable-area
+limit (marks are clipped to the logical page, not to the printer's
+unprintable border), PJL, and paper handling beyond recording copies.
+
+## Wiring it to a parallel port
+
+- Feed every byte the terminal latches on the port (each STROBE) to
+  `write()`. Processing is synchronous, so BUSY needs to cover only the
+  call itself; `busy()` is always false.
+- nInit asserted: `reset()`. Powering the printer off and on: destroy and
+  construct a new `Printer`.
+- Form-feed timeout: while `page_pending()`, start a timer on each byte;
+  when it expires without data, call `flush()`.
+- Pages arrive on the page handler from inside `write()`, `flush()` and
+  `reset()`, on the caller's thread. A front end can save them with
+  `write_bmp()`.
+- Status lines (SELECT, PAPER OUT, nFAULT) have no counterpart in the
+  library: the virtual printer is always selected, has paper and no fault.

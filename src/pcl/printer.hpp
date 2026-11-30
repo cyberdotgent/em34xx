@@ -116,6 +116,14 @@ private:
         int compression = 0;
         int raster_width = 0;      // pixels, 0 = to the right of the logical page
         int raster_height = 0;     // rows, 0 = unlimited
+        // Macros
+        int macro_id = 0;          // ESC & f # Y
+        int overlay = -1;          // macro run at the end of each page, -1 none
+    };
+
+    struct Macro {
+        std::vector<uint8_t> bytes;
+        bool temporary = true;
     };
 
     struct UserPattern {
@@ -184,10 +192,15 @@ private:
     void end_raster();
     void raster_row(const uint8_t* data, size_t size);
 
+    void macro_command(int control);
+    void run_macro(int id, bool call);
+    void delete_temporary();
+
     FontProvider* provider_;
     FallbackFontProvider fallback_;
     std::map<std::string, LoadedFont> fonts_;  // by resolved request
     Parser parser_{*this};
+    Parser* parser_in_use_ = &parser_;  // a macro's own parser while it runs
     PageHandler page_handler_;
     DiagnosticHandler diagnostic_handler_;
 
@@ -198,6 +211,12 @@ private:
     std::vector<uint8_t> sheet_;  // empty until the page is marked
     std::map<int, UserPattern> patterns_;
     Raster raster_;
+    std::map<int, Macro> macros_;
+    bool defining_ = false;            // recording a macro: commands are stored, not run
+    std::vector<uint8_t> definition_;
+    size_t sequence_start_ = 0;        // where the escape sequence being parsed began in definition_
+    int macro_depth_ = 0;
+    bool overlay_running_ = false;
 };
 
 }  // namespace pcl

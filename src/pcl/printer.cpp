@@ -57,22 +57,37 @@ void Printer::write(const uint8_t* data, size_t size) {
         write(data[i]);
 }
 
-void Printer::write(uint8_t byte) { parser_.write(byte); }
+void Printer::write(uint8_t byte) {
+    if (defining_) {
+        if (!parser_.in_sequence())
+            sequence_start_ = definition_.size();
+        definition_.push_back(byte);
+    }
+    parser_.write(byte);
+}
 
 void Printer::reset() {
     parser_.reset();
+    defining_ = false;
     printer_reset();
 }
 
 // ESC E (PCL 5 TRM): print a marked page, restore the defaults, delete
-// temporary patterns.
+// temporary patterns and macros.
 void Printer::printer_reset() {
     raster_.active = false;
+    parser_in_use_->set_mode(Parser::Mode::Pcl);
     if (page_pending())
         eject();
     reset_environment();
+    delete_temporary();
+}
+
+void Printer::delete_temporary() {
     for (auto it = patterns_.begin(); it != patterns_.end();)
         it = it->second.temporary ? patterns_.erase(it) : std::next(it);
+    for (auto it = macros_.begin(); it != macros_.end();)
+        it = it->second.temporary ? macros_.erase(it) : std::next(it);
 }
 
 void Printer::flush() {
@@ -136,9 +151,11 @@ void Printer::unsupported(const Command& c) {
 }
 
 void Printer::text(uint8_t byte) {
+    if (defining_)
+        return;
     if (raster_.active)
         end_raster();
-    if (parser_.mode() == Parser::Mode::DisplayFunctions) {
+    if (parser_in_use_->mode() == Parser::Mode::DisplayFunctions) {
         print_char(byte);
         if (byte == '\r') {  // documented: CR is printed, then performs CR LF
             carriage_return();
@@ -296,7 +313,7 @@ void Printer::font_command(const Command& c) {
 }
 
 void Printer::print_char(uint8_t code) {
-    const bool display = parser_.mode() == Parser::Mode::DisplayFunctions;
+    const bool display = parser_in_use_->mode() == Parser::Mode::DisplayFunctions;
     char32_t cp = to_unicode(env_.fonts[env_.shift].symbol_set, code);
     if (!cp) {
         if (!display)
@@ -332,6 +349,73 @@ void Printer::advance(double distance) {
     x_ += distance;
 }
 
+// ESC & f # X (PCL 5 TRM): 0 start definition, 1 stop (handled while
+// recording), 2 execute, 3 call, 4 enable overlay, 5 disable it, 6 delete
+// all, 7 delete temporary, 8 delete this one, 9 make temporary, 10 permanent.
+void Printer::macro_command(int control) {
+    const int id = env_.macro_id;
+    switch (control) {
+    case 0:
+        if (macro_depth_ == 0) {  // no definitions inside a macro
+            defining_ = true;
+            definition_.clear();
+            sequence_start_ = 0;
+        }
+        break;
+    case 2:
+    case 3:
+        run_macro(id, control == 3);
+        break;
+    case 4:
+        env_.overlay = id;
+        break;
+    case 5:
+        env_.overlay = -1;
+        break;
+    case 6:
+        macros_.clear();
+        break;
+    case 7:
+        for (auto it = macros_.begin(); it != macros_.end();)
+            it = it->second.temporary ? macros_.erase(it) : std::next(it);
+        break;
+    case 8:
+        macros_.erase(id);
+        break;
+    case 9:
+    case 10:
+        if (macros_.count(id))
+            macros_[id].temporary = control == 9;
+        break;
+    default:
+        break;
+    }
+}
+
+// Execute keeps what the macro changes in the environment; call (and the
+// overlay) restores it afterwards. Macros nest two levels deep (PCL 5 TRM).
+void Printer::run_macro(int id, bool call) {
+    auto it = macros_.find(id);
+    if (it == macros_.end() || macro_depth_ >= 3) {
+        diagnostic("macro " + std::to_string(id) + (it == macros_.end() ? " not defined" : " nested too deep"));
+        return;
+    }
+    const std::vector<uint8_t> bytes = it->second.bytes;  // the macro may delete itself
+    const Environment saved = env_;
+    Parser parser(*this);
+    Parser* outer = parser_in_use_;
+    parser_in_use_ = &parser;
+    ++macro_depth_;
+    for (uint8_t b : bytes)
+        parser.write(b);
+    --macro_depth_;
+    parser_in_use_ = outer;
+    if (raster_.active)
+        end_raster();
+    if (call)
+        env_ = saved;
+}
+
 void Printer::line_feed(double distance) {
     y_ += distance;
     const double limit = env_.perforation_skip ? env_.top_margin + env_.text_length : logical_length();
@@ -345,6 +429,14 @@ void Printer::form_feed() {
 }
 
 void Printer::eject() {
+    if (env_.overlay >= 0 && !overlay_running_) {
+        overlay_running_ = true;
+        const Position at{x_, y_};
+        run_macro(env_.overlay, true);
+        x_ = at.x;
+        y_ = at.y;
+        overlay_running_ = false;
+    }
     const Paper& p = paper(env_.paper);
     Page page;
     page.width = p.width;
@@ -401,6 +493,32 @@ void Printer::set_pixel(int px, int py, bool black) {
 }
 
 void Printer::command(const Command& c) {
+    const int n = c.ivalue();
+    if (defining_) {
+        if (c.parameterised == '&' && c.group == 'f' && c.letter == 'X' && n == 1) {
+            definition_.resize(sequence_start_);
+            Macro& m = macros_[env_.macro_id];
+            m.bytes.swap(definition_);
+            m.temporary = true;
+            defining_ = false;
+        }
+        return;
+    }
+    if (c.parameterised == '%') {  // ESC % # B, ESC % # A, ESC % -12345 X
+        if (c.letter == 'B') {
+            diagnostic("HP-GL/2 is not implemented: the plot is skipped");
+            parser_in_use_->set_mode(Parser::Mode::HpGl2);
+        } else if (c.letter == 'A') {
+            parser_in_use_->set_mode(Parser::Mode::Pcl);
+        } else if (c.letter == 'X') {
+            printer_reset();  // Universal Exit Language: hypothesis, as later LaserJets
+        } else {
+            unsupported(c);
+        }
+        return;
+    }
+    if (parser_in_use_->mode() == Parser::Mode::HpGl2 && !(c.parameterised == 0 && c.letter == 'E'))
+        return;
     const bool raster = c.parameterised == '*' && (c.group == 'b' || c.group == 'r' || c.group == 't');
     if (raster_.active && !raster)
         end_raster();  // hypothesis: any other command ends raster graphics
@@ -413,14 +531,14 @@ void Printer::command(const Command& c) {
         return;
     }
     const double v = c.value;
-    const int n = c.ivalue();
     switch (key(c.parameterised, c.group, c.letter)) {
     // Two-character sequences
     case key(0, 0, 'E'):
-        printer_reset();
+        if (macro_depth_ == 0)  // hypothesis: ignored inside a macro
+            printer_reset();
         break;
     case key(0, 0, 'Y'):
-        parser_.set_mode(Parser::Mode::DisplayFunctions);
+        parser_in_use_->set_mode(Parser::Mode::DisplayFunctions);
         break;
     case key(0, 0, '9'):
         env_.left_margin = 0;
@@ -556,6 +674,12 @@ void Printer::command(const Command& c) {
         break;
     case key('*', 'p', 'Y'):
         set_y(c.sign ? y_ + v : env_.top_margin + v);
+        break;
+    case key('&', 'f', 'Y'):
+        env_.macro_id = n;
+        break;
+    case key('&', 'f', 'X'):
+        macro_command(n);
         break;
     case key('&', 'f', 'S'):
         if (n == 0 && position_stack_.size() < 20) {
