@@ -49,7 +49,7 @@ constexpr int key(char parameterised, char group, char letter) {
 
 }  // namespace
 
-Printer::Printer() { reset_environment(); }
+Printer::Printer(FontProvider* fonts) : provider_(fonts) { reset_environment(); }
 
 void Printer::write(const uint8_t* data, size_t size) {
     for (size_t i = 0; i < size; ++i)
@@ -153,11 +153,16 @@ void Printer::text(uint8_t byte) {
         break;
     case '\b':
         if (x_ > env_.left_margin)
-            x_ = std::max(env_.left_margin, x_ - env_.hmi);
+            x_ = std::max(env_.left_margin, x_ - hmi());
+        break;
+    case 0x0E:  // SO
+    case 0x0F:  // SI
+        env_.shift = byte == 0x0E ? 1 : 0;
+        env_.hmi_from_font = true;
         break;
     case '\t':
-        if (env_.hmi > 0) {
-            const double stop = 8 * env_.hmi;
+        if (hmi() > 0) {
+            const double stop = 8 * hmi();
             set_x(std::min(env_.right_margin,
                            env_.left_margin + (std::floor((x_ - env_.left_margin) / stop) + 1) * stop));
         }
@@ -169,13 +174,158 @@ void Printer::text(uint8_t byte) {
     }
 }
 
-void Printer::print_char(uint8_t) {
-    const double advance = env_.hmi;
-    if (env_.wrap && x_ + advance > env_.right_margin) {
+// The LaserJet III's internal fonts (LaserJet III Technical Reference):
+// bitmapped Courier 10 pitch 12 point and 12 pitch 10 point, Line Printer
+// 16.67 pitch 8.5 point, in medium and bold (Line Printer medium only),
+// and the scalable CG Times and Univers. Spacing and pitch outrank the
+// typeface in PCL font selection, so a fixed-pitch request lands on the
+// bitmap of the nearest pitch whatever its typeface.
+FontRequest Printer::resolve(const FontSpec& spec) const {
+    FontRequest r;
+    r.symbol_set = spec.symbol_set;
+    r.italic = (spec.style & 3) != 0;
+    r.weight = spec.weight > 0 ? 3 : 0;
+    r.proportional = spec.proportional;
+    if (!spec.proportional) {
+        r.pitch = 10;
+        for (double pitch : {12.0, 50.0 / 3})
+            if (std::abs(spec.pitch - pitch) < std::abs(spec.pitch - r.pitch))
+                r.pitch = pitch;
+        if (r.pitch > 16) {
+            r.typeface = kLinePrinter;
+            r.height = 8.5;
+            r.italic = false;
+            r.weight = 0;
+        } else {
+            r.typeface = kCourier;
+            r.height = 120 / r.pitch;
+        }
+    } else {
+        const bool univers = spec.typeface == 4 || spec.typeface == 52 || spec.typeface == kUnivers;
+        r.typeface = univers ? kUnivers : kCgTimes;
+        r.pitch = 0;
+        r.height = std::clamp(std::round(spec.height * 4) / 4, 0.25, 999.75);
+    }
+    r.host_families = host_families(r.typeface);
+    return r;
+}
+
+Printer::LoadedFont& Printer::font() {
+    const FontRequest r = resolve(env_.fonts[env_.shift]);
+    char key[96];
+    std::snprintf(key, sizeof key, "%u/%d/%g/%g/%d/%d", r.typeface, r.symbol_set, r.pitch, r.height,
+                  r.italic ? 1 : 0, r.weight);
+    auto it = fonts_.find(key);
+    if (it != fonts_.end())
+        return it->second;
+    LoadedFont& f = fonts_[key];
+    if (provider_)
+        f.face = provider_->open(r);
+    if (!f.face)
+        f.face = fallback_.open(r);
+    f.proportional = r.proportional;
+    if (r.proportional) {
+        const Glyph* space = glyph(f, ' ');
+        f.hmi = space ? space->advance : r.height * r.dpi / 72 / 4;
+    } else {
+        f.hmi = r.dpi / r.pitch;
+    }
+    return f;
+}
+
+const Glyph* Printer::glyph(LoadedFont& font, char32_t cp) {
+    auto it = font.glyphs.find(cp);
+    if (it == font.glyphs.end()) {
+        auto g = std::make_unique<Glyph>();
+        if (!font.face->glyph(cp, *g))
+            g.reset();
+        it = font.glyphs.emplace(cp, std::move(g)).first;
+    }
+    return it->second.get();
+}
+
+double Printer::hmi() {
+    if (env_.hmi_from_font) {
+        env_.hmi = font().hmi;
+        env_.hmi_from_font = false;
+    }
+    return env_.hmi;
+}
+
+void Printer::font_command(const Command& c) {
+    const int slot = c.parameterised == ')' ? 1 : 0;
+    FontSpec& spec = env_.fonts[slot];
+    const int n = c.ivalue();
+    if (c.group == 0 && c.letter == '@') {
+        spec = FontSpec{};
+    } else if (c.group == 0 && c.letter != 'X') {
+        const int code = symbol_set_code(n, c.letter);
+        if (!symbol_set_supported(code))
+            diagnostic("symbol set " + std::to_string(n) + c.letter + " not supported: Roman-8 used");
+        spec.symbol_set = code;
+    } else if (c.group == 's' && c.letter == 'P' && (n == 0 || n == 1)) {
+        spec.proportional = n == 1;
+    } else if (c.group == 's' && c.letter == 'H' && c.value > 0) {
+        spec.pitch = c.value;
+    } else if (c.group == 's' && c.letter == 'V' && c.value > 0) {
+        spec.height = c.value;
+    } else if (c.group == 's' && c.letter == 'S') {
+        spec.style = n;
+    } else if (c.group == 's' && c.letter == 'B') {
+        spec.weight = std::clamp(n, -7, 7);
+    } else if (c.group == 's' && c.letter == 'T') {
+        spec.typeface = n;
+    } else {
+        unsupported(c);  // font ID selection and downloads: no soft fonts
+        return;
+    }
+    if (slot == env_.shift)
+        env_.hmi_from_font = true;
+}
+
+void Printer::print_char(uint8_t code) {
+    const bool display = parser_.mode() == Parser::Mode::DisplayFunctions;
+    char32_t cp = to_unicode(env_.fonts[env_.shift].symbol_set, code);
+    if (!cp) {
+        if (!display)
+            return;
+        cp = code;
+    }
+    LoadedFont& f = font();
+    const Glyph* g = cp == ' ' ? nullptr : glyph(f, cp);
+    const double width = (f.proportional && g) ? g->advance : hmi();
+    if (env_.wrap && x_ + width > env_.right_margin) {
         carriage_return();
         line_feed(env_.vmi);
     }
-    x_ += advance;
+    if (g) {
+        const int ox = static_cast<int>(std::lround(x_)) + g->left;
+        const int oy = static_cast<int>(std::lround(y_)) - g->top;
+        int px = 0, py = 0;
+        for (int row = 0; row < g->height; ++row)
+            for (int col = 0; col < g->width; ++col)
+                if (g->coverage[static_cast<size_t>(row) * g->width + col] >= 128 &&
+                    to_sheet(ox + col, oy + row, px, py))
+                    set_pixel(px, py, true);
+    }
+    advance(width);
+}
+
+// Fixed underline (PCL 5 TRM): 3 dots thick, 5 dots below the base line.
+void Printer::advance(double distance) {
+    if (env_.underline) {
+        const int y = static_cast<int>(std::lround(y_));
+        fill(static_cast<int>(std::lround(x_)), y + 5, static_cast<int>(std::lround(x_ + distance)), y + 8);
+    }
+    x_ += distance;
+}
+
+void Printer::fill(int x0, int y0, int x1, int y1) {
+    int px = 0, py = 0;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            if (to_sheet(x, y, px, py))
+                set_pixel(px, py, true);
 }
 
 void Printer::line_feed(double distance) {
@@ -210,6 +360,8 @@ void Printer::set_x(double x) { x_ = std::clamp(x, 0.0, logical_width()); }
 void Printer::set_y(double y) { y_ = std::clamp(y, 0.0, logical_length()); }
 
 bool Printer::to_sheet(int x, int y, int& px, int& py) const {
+    if (x < 0 || y < 0 || x >= logical_width() || y >= logical_length())
+        return false;
     const Paper& p = paper(env_.paper);
     x += static_cast<int>(env_.offset_x);
     y += static_cast<int>(env_.offset_y);
@@ -245,6 +397,10 @@ void Printer::set_pixel(int px, int py, bool black) {
 }
 
 void Printer::command(const Command& c) {
+    if (c.parameterised == '(' || c.parameterised == ')') {
+        font_command(c);
+        return;
+    }
     const double v = c.value;
     const int n = c.ivalue();
     switch (key(c.parameterised, c.group, c.letter)) {
@@ -333,8 +489,10 @@ void Printer::command(const Command& c) {
         }
         break;
     case key('&', 'k', 'H'):
-        if (v >= 0)
+        if (v >= 0) {
             env_.hmi = v * 300 / 120;
+            env_.hmi_from_font = false;
+        }
         break;
     case key('&', 'k', 'G'):
         if (n >= 0 && n <= 3)
@@ -352,7 +510,7 @@ void Printer::command(const Command& c) {
 
     // Margins
     case key('&', 'a', 'L'): {
-        const double left = n * env_.hmi;
+        const double left = n * hmi();
         if (n < 0 || left >= env_.right_margin)
             break;
         env_.left_margin = left;
@@ -360,7 +518,7 @@ void Printer::command(const Command& c) {
         break;
     }
     case key('&', 'a', 'M'): {
-        const double right = std::min((n + 1) * env_.hmi, logical_width());
+        const double right = std::min((n + 1) * hmi(), logical_width());
         if (n < 0 || right <= env_.left_margin)
             break;
         env_.right_margin = right;
@@ -370,7 +528,7 @@ void Printer::command(const Command& c) {
 
     // Cursor: horizontal from the left of the logical page, vertical from the top margin
     case key('&', 'a', 'C'):
-        set_x(c.sign ? x_ + v * env_.hmi : v * env_.hmi);
+        set_x(c.sign ? x_ + v * hmi() : v * hmi());
         break;
     case key('&', 'a', 'H'):
         set_x(c.sign ? x_ + v * kDotsPerDecipoint : v * kDotsPerDecipoint);
@@ -395,6 +553,24 @@ void Printer::command(const Command& c) {
             set_y(position_stack_.back().y);
             position_stack_.pop_back();
         }
+        break;
+
+    // Text
+    case key('&', 'k', 'S'):  // pitch mode of the primary font
+        if (n == 0 || n == 2 || n == 4) {
+            env_.fonts[0].pitch = n == 0 ? 10 : n == 2 ? 50.0 / 3 : 12;
+            env_.hmi_from_font = env_.hmi_from_font || env_.shift == 0;
+        }
+        break;
+    case key('&', 'd', 'D'):
+        env_.underline = true;
+        break;
+    case key('&', 'd', '@'):
+        env_.underline = false;
+        break;
+    case key('&', 'p', 'X'):  // transparent print data: characters, no control codes
+        for (size_t i = 0; i < c.data_size; ++i)
+            print_char(c.data[i]);
         break;
 
     default:

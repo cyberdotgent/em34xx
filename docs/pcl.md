@@ -122,3 +122,92 @@ Hypotheses:
   nothing (no eject, no reset of the margins).
 - Backspace moves back by the HMI and stops at the left margin.
 - Tab past the right margin stops at the right margin.
+- Marks are clipped to the logical page.
+
+## Fonts and text
+
+The library ships no fonts. A `FontProvider` (`font.hpp`) passed to the
+`Printer` constructor serves faces from the host; without one, or when it
+returns nullptr, the built-in fallback (`fallback_font.hpp`) is used.
+
+### Font selection
+
+The host selects by characteristics (`ESC ( s # P` spacing, `# H` pitch,
+`# V` height, `# S` style, `# B` stroke weight, `# T` typeface, `ESC ( #x`
+symbol set, `ESC ( 3 @` default font; `ESC )` for the secondary font). The
+printer resolves them to one of the LaserJet III's internal fonts before
+asking the provider:
+
+| Request | LaserJet III font | `FontRequest` |
+| --- | --- | --- |
+| fixed, pitch nearest 10 | Courier 12 point | typeface 3, pitch 10, height 12 |
+| fixed, pitch nearest 12 | Courier 10 point | typeface 3, pitch 12, height 10 |
+| fixed, pitch nearest 16.67 | Line Printer 8.5 point | typeface 0, pitch 16.67, height 8.5, upright, medium |
+| proportional, typeface 4, 52 or 4148 | Univers, scalable | typeface 4148, height in 1/4 points |
+| proportional, any other typeface | CG Times, scalable | typeface 4101 |
+
+Documented (LaserJet III Technical Reference, PCL 5 TRM): the internal
+fonts are bitmapped Courier (10 and 12 pitch, medium, bold, italic) and Line
+Printer (16.66 pitch, 8.5 point, medium), and scalable CG Times and Univers
+(medium, bold, italic, bold italic); spacing and pitch outrank typeface in
+selection; the default font is Courier 10 pitch 12 point in Roman-8.
+
+Hypotheses: the nearest pitch wins when no pitch matches exactly; any
+positive stroke weight selects bold; unknown proportional typefaces fall to
+CG Times.
+
+### Text
+
+- Fixed-pitch characters advance by the HMI; selecting a font (or SI/SO)
+  sets the HMI from it (1/pitch, or the width of the space of a
+  proportional face). Proportional characters advance by their own width;
+  the space advances by the HMI. Documented, except that the space of a
+  proportional font uses the HMI (hypothesis).
+- `SO` / `SI` print with the secondary / primary font.
+- `ESC & k # S` pitch mode (0 = 10, 4 = 12, 2 = 16.67) sets the primary
+  pitch.
+- `ESC & d # D` / `ESC & d @`: underline on / off. Fixed underline,
+  3 dots thick 5 dots below the base line (documented); floating underline
+  (`3D`) is drawn the same way (simplification). Spaces are underlined.
+- `ESC & p # X`: transparent print data, every byte a character.
+- Symbol sets: Roman-8 (`8U`, default), PC-8 (`10U`), PC-850 (`12U`),
+  ISO 8859-1 Latin 1 (`0N`), ASCII (`0U`). Others print as Roman-8 with a
+  diagnostic. Codes 0..31 are characters only in PC-8 and PC-850, and only
+  in transparent data. A code the symbol set has no character for prints
+  nothing and does not move the cursor (hypothesis); a character the face
+  lacks leaves a blank of its width.
+- Soft fonts (`ESC ( s # W`, `ESC ) s # W`, `ESC * c # D/E/F`, `ESC ( # X`)
+  are not supported: the payloads are skipped with a diagnostic.
+
+### The provider contract
+
+`FontProvider::open(const FontRequest&)` returns a `Font` for the resolved
+face or nullptr. The request carries the LaserJet III typeface number, the
+host families to try (below), the symbol set (informative), spacing, pitch,
+height in points, italic, stroke weight (0 or 3) and the resolution (300).
+
+`Font::glyph(char32_t, Glyph&)` rasterises one Unicode character at that
+size and resolution, as 8-bit coverage with its offset from the pen
+position (`left`, `top` above the base line) and its advance in dots, or
+returns false when the face lacks it. The printer marks pixels with
+coverage >= 128 (the LaserJet III is bilevel), caches glyphs and keeps the
+face for its lifetime. For fixed-pitch faces the advance is ignored (the
+HMI rules); a provider may scale the face horizontally to the pitch. Calls
+come from the thread driving the printer.
+
+Host family names (`host_families()`), tried in order:
+
+| Typeface | Families |
+| --- | --- |
+| Courier (3) | Courier New, Courier, Liberation Mono, Nimbus Mono PS, Nimbus Mono L, DejaVu Sans Mono, Menlo, Consolas, monospace |
+| Line Printer (0) | Letter Gothic, Lucida Console, Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, Courier New, monospace |
+| CG Times (4101) | CG Times, Times New Roman, Times, Liberation Serif, Nimbus Roman, Nimbus Roman No9 L, DejaVu Serif, serif |
+| Univers (4148) | Univers, Arial, Helvetica, Liberation Sans, Nimbus Sans, Nimbus Sans L, DejaVu Sans, sans-serif |
+
+### Fallback font
+
+`FallbackFontProvider` is a monospace stroke font drawn for this library
+(95 printable ASCII characters as polylines on a 5 x 9 grid), not a
+LaserJet face. It scales to any size, thickens for bold and slants for
+italic; every other character is a hollow box. It is deterministic, so the
+tests use it.

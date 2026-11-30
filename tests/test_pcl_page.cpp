@@ -41,7 +41,7 @@ TEST_CASE("pcl page: power-on defaults are Letter portrait, 6 lpi, 10 cpi") {
     CHECK(h.y() == kFirstLine + 50);
     h.send("ab\b\b\b");  // backspace stops at the left margin
     CHECK(h.x() == 0);
-    CHECK_FALSE(h.printer.page_pending());
+    CHECK(h.printer.page_pending());  // text marked it
 }
 
 TEST_CASE("pcl page: line termination modes") {

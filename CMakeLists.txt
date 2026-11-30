@@ -369,9 +369,12 @@ endif()
 # --- PCL 5 printer (src/pcl): standalone, C++17 standard library only -------
 # The virtual LaserJet III behind a terminal's parallel port (docs/pcl.md).
 em34xx_library(em34xx_pcl
+  src/pcl/fallback_font.cpp
+  src/pcl/font.cpp
   src/pcl/page.cpp
   src/pcl/parser.cpp
   src/pcl/printer.cpp
+  src/pcl/symbol_set.cpp
 )
 
 # --- Application runtime: what every executable links, GUIs included ------

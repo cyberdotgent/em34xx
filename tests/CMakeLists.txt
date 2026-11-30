@@ -152,6 +152,7 @@ add_executable(em34xx_pcl_tests
   unit_main.cpp
   test_pcl_parser.cpp
   test_pcl_page.cpp
+  test_pcl_text.cpp
 )
 target_link_libraries(em34xx_pcl_tests PRIVATE em34xx_pcl em34xx_warnings doctest::doctest)
 add_test(NAME pcl COMMAND em34xx_pcl_tests)
