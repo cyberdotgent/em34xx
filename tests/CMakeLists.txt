@@ -147,6 +147,18 @@ elseif(EM34XX_TLS_BACKEND STREQUAL "apple")
 endif()
 add_test(NAME tn5250 COMMAND em34xx_tn5250_tests)
 
+# PCL 5 printer (src/pcl): links em34xx_pcl alone, which proves it standalone.
+add_executable(em34xx_pcl_tests
+  unit_main.cpp
+  test_pcl_parser.cpp
+  test_pcl_page.cpp
+  test_pcl_text.cpp
+  test_pcl_graphics.cpp
+  test_pcl_macro.cpp
+)
+target_link_libraries(em34xx_pcl_tests PRIVATE em34xx_pcl em34xx_warnings doctest::doctest)
+add_test(NAME pcl COMMAND em34xx_pcl_tests)
+
 # Library layering (docs/architecture.md): includes must follow the
 # dependency direction of the CMake libraries.
 add_test(NAME layering COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
