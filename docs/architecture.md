@@ -44,7 +44,12 @@ em34xx_runtime    config, app                    Application, HostLink  (-> mach
   ^-- em34xx_frontend_win32 frontend/win32       Win32 front end (WIN32 only)
   ^-- em34xx_frontend_cocoa frontend/cocoa       Cocoa front end (APPLE only)
   ^-- em34xx_frontend_qt   frontend/qt           Qt 6 front end (Linux, BSD)
+em34xx_pcl        pcl                            PCL 5 printer (LaserJet III), standalone
 ```
+
+`em34xx_pcl` depends on nothing else in the tree, only the C++17 standard
+library, so it can be lifted into another project; the `layering` test
+keeps it that way and its tests link it alone ([pcl.md](pcl.md)).
 
 Front ends may include everything the runtime links (models, input, the
 TN5250 client's headers) but never the tooling.

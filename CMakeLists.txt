@@ -366,6 +366,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
+# --- PCL 5 printer (src/pcl): standalone, C++17 standard library only -------
+# The virtual LaserJet III behind a terminal's parallel port (docs/pcl.md).
+em34xx_library(em34xx_pcl
+  src/pcl/parser.cpp
+)
+
 # --- Application runtime: what every executable links, GUIs included ------
 # Version header (generated/em34xx_version.h): project version plus the git
 # short hash, regenerated at every build so it follows HEAD (cmake/version.cmake).

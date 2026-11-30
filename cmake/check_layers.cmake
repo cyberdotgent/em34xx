@@ -35,6 +35,8 @@ set(allowed_monitor ${devtools_layer})
 set(allowed_gdb ${devtools_layer})
 set(allowed_devtools ${devtools_layer})
 set(allowed_tools ${emu} net host tn5250)
+# The PCL printer is standalone (docs/pcl.md): nothing from the rest of the tree.
+set(allowed_pcl pcl)
 
 file(GLOB_RECURSE sources RELATIVE "${SOURCE_DIR}/src" "${SOURCE_DIR}/src/*.cpp" "${SOURCE_DIR}/src/*.hpp"
   "${SOURCE_DIR}/src/*.mm" "${SOURCE_DIR}/src/*.h")
