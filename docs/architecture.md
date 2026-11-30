@@ -38,7 +38,7 @@ em34xx_emu        util, cpu, bus, rom, machine   (Machine, Emulator, Cpu, interf
   |     ^-- em34xx_tn3270   tn3270 (+ tn5250 telnet/transport)  3270 data stream, TN3270 client
   |     ^-- em34xx_coax     host/coax (+ tn3270)  CUT controller + TN3270 session
   ^-- em34xx_present    present                  CRT rendering, display profiles
-em34xx_runtime    config, app                    Application, HostLink  (-> machines, bridge, present)
+em34xx_runtime    config, app                    Application, HostLink, printer  (-> machines, bridge, present, pcl)
   ^-- em34xx_devtools   monitor, gdb, devtools   monitor, replxx console, GDB stub, probes
   ^-- em34xx_frontend_sdl  frontend/sdl          SDL3 front end
   ^-- em34xx_frontend_win32 frontend/win32       Win32 front end (WIN32 only)

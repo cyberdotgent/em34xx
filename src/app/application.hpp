@@ -29,6 +29,7 @@ namespace em34xx {
 class Application;
 class Emulator;
 class HostLink;
+class PageSink;
 class ParallelDevice;
 class Model;
 struct ModelVariant;
@@ -154,7 +155,9 @@ private:
 
     AppConfig cfg_;
     const Model* model_ = nullptr;
-    // On the parallel port of every machine built; outlives them.
+    // On the parallel port of every machine built; outlives them. The
+    // printer hands its pages to page_sink_, which outlives it.
+    std::unique_ptr<PageSink> page_sink_;
     std::unique_ptr<ParallelDevice> printer_;
     std::unique_ptr<Emulator> emu_;
     std::unique_ptr<HostLink> host_link_;

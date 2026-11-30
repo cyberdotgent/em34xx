@@ -407,11 +407,11 @@ em34xx_library(em34xx_runtime
   src/config/user_dirs.cpp
   src/app/application.cpp
   src/app/host_link.cpp
-  src/app/printer_capture.cpp
+  src/app/host_printer.cpp
 )
 target_link_libraries(em34xx_runtime PRIVATE em34xx_version_header)
 target_link_libraries(em34xx_runtime
-  PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_tomlplusplus)
+  PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_pcl em34xx_tomlplusplus)
 
 # --- Developer tooling: SDL and headless executables only ------------------
 em34xx_library(em34xx_devtools

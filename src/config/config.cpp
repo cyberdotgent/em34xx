@@ -73,6 +73,7 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
         }
         get(*t, "eeprom", cfg.terminal.eeprom_path);
         get(*t, "nvram", cfg.terminal.nvram_path);
+        get(*t, "printer_pages", cfg.printer_pages);
         get(*t, "printer_capture", cfg.printer_capture);
         // The models' switches: the two older keys, and any in [emulator.options].
         bool on = true;
@@ -235,9 +236,12 @@ Unit options:
       --nvram FILE          battery-backed RAM image (holds the setup
                             configuration); loaded at power-on, saved at exit.
                             Without it the RAM starts cleared every time
+      --printer-pages DIR   a printer on the parallel port (a LaserJet III
+                            that also takes IBM Proprinter commands): each
+                            printed page goes to DIR as page-NNNN.bmp
       --printer-capture FILE
-                            a printer on the parallel port that appends the
-                            bytes the terminal sends it to FILE (raw)
+                            also append the raw bytes the terminal sends the
+                            printer to FILE
       --no-vdo-shim         do not stand in for the unmodelled video
                             signature of the power-on display test (POST then
                             stops at VDO); see docs/bringup-3477.md
@@ -383,6 +387,7 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
             cfg.terminal.straps = int(n);
         } else if (a == "--eeprom") { if (!need(cfg.terminal.eeprom_path)) return false; }
         else if (a == "--nvram") { if (!need(cfg.terminal.nvram_path)) return false; }
+        else if (a == "--printer-pages") { if (!need(cfg.printer_pages)) return false; }
         else if (a == "--printer-capture") { if (!need(cfg.printer_capture)) return false; }
         else if (a == "--no-vdo-shim") cfg.terminal.switches["vdo-shim"] = false;
         else if (a == "--no-alignment-shim") cfg.terminal.switches["alignment-shim"] = false;
@@ -491,6 +496,7 @@ std::string config_to_toml(const AppConfig& cfg) {
             {"start_stopped", cfg.start_stopped},
             {"eeprom", cfg.terminal.eeprom_path},
             {"nvram", cfg.terminal.nvram_path},
+            {"printer_pages", cfg.printer_pages},
             {"printer_capture", cfg.printer_capture},
         }},
         {"display", toml::table{{"phosphor", cfg.terminal.phosphor},

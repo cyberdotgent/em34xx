@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "app/host_printer.hpp"
+
+#include "util/log.hpp"
+#include "util/strings.hpp"
+
+#include <cerrno>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+
+namespace em34xx {
+
+namespace fs = std::filesystem;
+
+PageFolder::~PageFolder() {
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        stop_ = true;
+    }
+    cv_.notify_one();
+    if (thread_.joinable()) thread_.join();
+}
+
+bool PageFolder::open(const std::string& dir, std::string& error) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        error = "printer pages " + dir + ": " + ec.message();
+        return false;
+    }
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        unsigned n = 0;
+        if (std::sscanf(e.path().filename().string().c_str(), "page-%u.bmp", &n) == 1 && n >= next_) next_ = n + 1;
+    }
+    dir_ = dir;
+    thread_ = std::thread([this] { run(); });
+    LOG_INFO("printer", "printed pages go to %s, from page-%04u.bmp", dir.c_str(), next_);
+    return true;
+}
+
+void PageFolder::page(pcl::Page&& page) {
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        queue_.push_back(std::move(page));
+    }
+    cv_.notify_one();
+}
+
+void PageFolder::run() {
+    std::unique_lock<std::mutex> lock(mu_);
+    for (;;) {
+        cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+        if (queue_.empty()) return;
+        pcl::Page page = std::move(queue_.front());
+        queue_.pop_front();
+        const unsigned n = next_++;
+        lock.unlock();
+        const std::string path = (fs::path(dir_) / format("page-%04u.bmp", n)).string();
+        std::ofstream out(path, std::ios::binary);
+        if (out && pcl::write_bmp(page, out))
+            LOG_INFO("printer", "page %u: %s (%dx%d, %d copies)", n, path.c_str(), page.width, page.height, page.copies);
+        else
+            LOG_ERROR("printer", "cannot write %s", path.c_str());
+        lock.lock();
+    }
+}
+
+HostPrinter::HostPrinter(PageSink* pages) {
+    printer_.set_page_handler([pages](pcl::Page&& p) {
+        if (pages) pages->page(std::move(p));
+    });
+    printer_.set_diagnostic_handler([](const std::string& d) { LOG_DEBUG("printer", "%s", d.c_str()); });
+}
+
+HostPrinter::~HostPrinter() {
+    printer_.flush();
+    if (capture_) std::fclose(capture_);
+}
+
+bool HostPrinter::capture_to(const std::string& path, std::string& error) {
+    capture_ = std::fopen(path.c_str(), "ab");
+    if (!capture_) {
+        error = "printer capture " + path + ": " + std::strerror(errno);
+        return false;
+    }
+    LOG_INFO("printer", "capturing the printer port to %s", path.c_str());
+    return true;
+}
+
+void HostPrinter::strobe(uint8_t data) {
+    LOG_TRACE("printer", "byte %02X", data);
+    ++bytes_;
+    if (capture_) std::fputc(data, capture_);
+    printer_.write(data);
+}
+
+void HostPrinter::init() {
+    LOG_DEBUG("printer", "nINIT after %llu bytes", bytes_);
+    if (capture_) std::fflush(capture_);
+    printer_.reset();
+}
+
+ParallelStatus HostPrinter::status() const {
+    ParallelStatus s;
+    s.error = false;
+    s.selected = true;
+    return s;
+}
+
+} // namespace em34xx

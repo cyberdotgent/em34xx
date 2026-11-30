@@ -23,7 +23,7 @@ set(allowed_bridge ${emu} host tn5250)
 set(allowed_coax ${emu} host tn5250 tn3270)
 set(allowed_present ${emu} present)
 # The runtime: everything an end-user GUI build links. No monitor, no GDB.
-set(app_layer ${emu} input hw models host tn5250 tn3270 coax present config app)
+set(app_layer ${emu} input hw models host tn5250 tn3270 coax present pcl config app)
 set(allowed_config ${app_layer})
 set(allowed_app ${app_layer} frontend/frontend.hpp)
 # Front ends see the runtime (Application, HostLink, everything it links:

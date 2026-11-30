@@ -5,7 +5,7 @@
 #include "em34xx_version.h"
 
 #include "app/host_link.hpp"
-#include "app/printer_capture.hpp"
+#include "app/host_printer.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -270,10 +270,15 @@ bool Application::build_machine() {
     const ModelInfo& info = model_->info();
     std::string error;
 
-    if (!cfg_.printer_capture.empty()) {
-        auto capture = std::make_unique<PrinterCapture>();
-        if (!capture->open(cfg_.printer_capture, error)) return fail(error);
-        printer_ = std::move(capture);
+    if (!cfg_.printer_pages.empty()) {
+        auto folder = std::make_unique<PageFolder>();
+        if (!folder->open(cfg_.printer_pages, error)) return fail(error);
+        page_sink_ = std::move(folder);
+    }
+    if (page_sink_ || !cfg_.printer_capture.empty()) {
+        auto printer = std::make_unique<HostPrinter>(page_sink_.get());
+        if (!cfg_.printer_capture.empty() && !printer->capture_to(cfg_.printer_capture, error)) return fail(error);
+        printer_ = std::move(printer);
     }
     std::unique_ptr<Machine> machine = make_machine(*model_, cfg_.terminal, error);
     if (!machine) return fail(error);

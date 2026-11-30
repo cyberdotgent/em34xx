@@ -496,7 +496,7 @@ reset the firmware configures key modes with the standard set-3 commands:
 
 The parallel printer port. Implemented in `src/hw/system_gate_array.*`;
 what is plugged into it is a `ParallelDevice` (`src/machine/peripherals.hpp`,
-`--printer-capture FILE` for a raw capture).
+em34xx's printer with `--printer-pages DIR`, docs/printing.md).
 
 - **Setup.** Customization offers Terminal Mode One-Display, Two-Display
   and Display-Printer. Display-Printer adds Printer Address (0-6),

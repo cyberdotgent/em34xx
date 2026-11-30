@@ -270,12 +270,12 @@ A printer station gets a local printer session:
 the monitor's `twinax print N FILE` sends the SCS data in FILE to it with
 Write Data / Activate Write, and its status byte changes are logged. With
 the terminal set to print on its parallel port (the 3477's Display-Printer
-mode) and `--printer-capture OUT`, OUT receives what the terminal's
-firmware makes of it (docs/bringup-3477.md, "Printer port"):
+mode) and `--printer-pages DIR`, DIR receives the printed pages
+(docs/printing.md; docs/bringup-3477.md, "Printer port"):
 
 ```
 build/debug/em34xx-headless --model 3477 --nvram 3477.nvram --twinax-host wsc \
-    --printer-capture out.bin
+    --printer-pages pages
 rc> twinax print 1 job.scs
 ```
 
