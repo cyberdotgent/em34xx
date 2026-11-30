@@ -247,6 +247,34 @@ display block request to finish while the interrupt landed on the stub
   printer; the printer next to two displays (`ModelInfo::sessions`).
   Which station address the terminal gives each is untested.
 
+## Printer port
+
+The 3477's printer port (`20030-20031`, docs/bringup-3477.md, "Printer
+port"); the emulated port is the same code, and the firmware uses it the
+same way: data, then a low pulse on `20031` bit 0 (observed).
+
+- **Setup** (3487 image, observed): Terminal Mode Display-Printer adds
+  Printer Address (0-6). F8 (Forward) shows Printer Model/Type: 4201/4202
+  (the default), 4201-3, 4202-3, 4207/4208, 4072, 4216-010, 4212, 5201,
+  5202/5204, 4019, 4029, 4226, 2380/2381, 2390/2391, ThinkJet and
+  LaserJet III. F10 (Additional Customization) has Display Character Set,
+  Printer Emulation (5256, 4214, 3812-SCS), 132 column screen,
+  Super/Subscript (half or full height) and Symbol Code Page (899, 437).
+  The cursor steps through the choices in order (the arrow keys move to
+  the next or previous one), Space selects, F3 saves and exits.
+- **With LaserJet III** (printer at address 1, the other choices left at
+  their defaults; observed with `--twinax-host wsc`, `twinax print 1` and
+  `--printer-capture`): the printer station answers with ID `2D`. An SCS
+  job of two lines arrives as PCL 5: `ESC E`, `ESC 9`, page format and
+  orientation (`ESC & l`), symbol set PC-850 for both fonts (`ESC ( 12U`,
+  `ESC ) 12U`), font selection (`ESC ( s`), HMI/VMI and margins, then each
+  line positioned with `ESC & a 0 C` / `ESC & a + 0 H` and ended with
+  CR CR LF; the page ends with `ESC & a 0 G`, not a form feed. em34xx's
+  printer (docs/pcl.md) renders it as the two lines and nothing else.
+- Not yet tried: the other printer types, the 3812-SCS emulation, the
+  Two-Display-Printer mode (the third channel), the 3486 itself, and
+  graphics.
+
 ## Display test
 
 POST's `VDO` test is the 3477's (see docs/bringup-3477.md, "Display test and
