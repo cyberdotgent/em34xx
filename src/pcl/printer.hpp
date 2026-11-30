@@ -81,6 +81,7 @@ private:
         int style = 0;
         int weight = 0;
         int typeface = kCourier;
+        int soft_id = -1;  // selected by ID (ESC ( # X), -1 by characteristics
     };
 
     // Area fill: 0 solid black, 1 white, 2 shading (id = percent), 3 cross-hatch
@@ -124,6 +125,9 @@ private:
         int compression = 0;
         int raster_width = 0;      // pixels, 0 = to the right of the logical page
         int raster_height = 0;     // rows, 0 = unlimited
+        // Font management
+        int font_id = 0;           // ESC * c # D
+        int char_code = 0;         // ESC * c # E
         // Macros
         int macro_id = 0;          // ESC & f # Y
         int overlay = -1;          // macro run at the end of each page, -1 none
@@ -141,6 +145,37 @@ private:
         double next = 0;      // where the next row starts: y, or x when turned
         int rows = 0;
         std::vector<uint8_t> seed;
+    };
+
+    // A downloaded character, as received and as the upright bitmap.
+    struct SoftGlyph {
+        bool compressed = false;  // class 2
+        int left = 0;             // offsets and size in dots, as downloaded
+        int top = 0;
+        int width = 0;
+        int height = 0;
+        double advance = 0;       // delta X in dots
+        std::vector<uint8_t> data;
+        Glyph glyph;
+    };
+
+    // A downloaded bitmap font (format 0 header), by font ID.
+    struct SoftFont {
+        bool temporary = true;
+        bool scalable = false;    // Intellifont: accepted, never printed
+        int font_type = 0;        // 0: codes 32..127 print, 1: also 160..255, 2: all but controls
+        int orientation = 0;
+        bool proportional = false;
+        int symbol_set = 0;
+        double hmi = 0;           // dots, from the pitch field
+        double height = 0;        // points
+        int style = 0;
+        int weight = 0;
+        int typeface = 0;
+        std::map<int, SoftGlyph> glyphs;  // by character code
+        int pending = -1;         // the character continuation blocks add to
+
+        void decode(SoftGlyph& g) const;
     };
 
     struct LoadedFont {
@@ -175,6 +210,7 @@ private:
     LoadedFont& font();  // the font that prints now
     const Glyph* glyph(LoadedFont& font, char32_t cp);
     double hmi();
+    bool proportional();  // the font that prints now
     void font_command(const Command& c);
 
     void print_char(uint8_t code, bool any_code = false);
@@ -204,6 +240,13 @@ private:
     void raster_advance(int dots);
     void raster_row(const uint8_t* data, size_t size);
 
+    // soft_font.cpp
+    void soft_font_command(const Command& c);
+    void download_header(const Command& c);
+    void download_char(const Command& c);
+    void select_by_id(int slot, int id);
+    const SoftFont* soft_font();
+
     void macro_command(int control);
     void run_macro(int id, bool call);
     void delete_temporary();
@@ -225,6 +268,7 @@ private:
     std::vector<uint8_t> sheet_;  // empty until the page is marked
     Raster raster_;
     std::map<int, Macro> macros_;
+    std::map<int, SoftFont> soft_fonts_;
     bool defining_ = false;            // recording a macro: commands are stored, not run
     std::vector<uint8_t> definition_;
     size_t sequence_start_ = 0;        // where the escape sequence being parsed began in definition_

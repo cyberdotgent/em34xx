@@ -75,7 +75,7 @@ void Printer::reset() {
 }
 
 // ESC E (PCL 5 TRM p. 4-3): print a marked page, restore the defaults,
-// delete temporary macros.
+// delete temporary soft fonts and macros.
 void Printer::printer_reset() {
     raster_.active = false;
     parser_in_use_->set_mode(Parser::Mode::Pcl);
@@ -87,6 +87,8 @@ void Printer::printer_reset() {
 }
 
 void Printer::delete_temporary() {
+    for (auto it = soft_fonts_.begin(); it != soft_fonts_.end();)
+        it = it->second.temporary ? soft_fonts_.erase(it) : std::next(it);
     for (auto it = macros_.begin(); it != macros_.end();)
         it = it->second.temporary ? macros_.erase(it) : std::next(it);
 }
@@ -241,9 +243,9 @@ void Printer::text(uint8_t byte) {
         break;
     case '\b':  // PCL 5 TRM p. 6-9
         if (x_ > env_.right_margin)
-            x_ = env_.right_margin - (font().proportional ? env_.last_width : hmi());
+            x_ = env_.right_margin - (proportional() ? env_.last_width : hmi());
         else if (x_ > env_.left_margin)
-            x_ = std::max(env_.left_margin, x_ - (font().proportional ? env_.last_width : hmi()));
+            x_ = std::max(env_.left_margin, x_ - (proportional() ? env_.last_width : hmi()));
         break;
     case 0x0E:  // SO
     case 0x0F:  // SI
@@ -343,9 +345,15 @@ const Glyph* Printer::glyph(LoadedFont& font, char32_t cp) {
     return it->second.get();
 }
 
+bool Printer::proportional() {
+    const SoftFont* soft = soft_font();
+    return soft ? soft->proportional : font().proportional;
+}
+
 double Printer::hmi() {
     if (env_.hmi_from_font) {
-        env_.hmi = font().hmi;
+        const SoftFont* soft = soft_font();
+        env_.hmi = soft ? soft->hmi : font().hmi;
         env_.hmi_from_font = false;
     }
     return env_.hmi;
@@ -355,9 +363,23 @@ void Printer::font_command(const Command& c) {
     const int slot = c.parameterised == ')' ? 1 : 0;
     FontSpec& spec = env_.fonts[slot];
     const int n = c.ivalue();
+    if (c.group == 's' && c.letter == 'W') {
+        if (slot == 1)
+            download_header(c);
+        else
+            download_char(c);
+        return;
+    }
+    if (c.group == 0 && c.letter == 'X') {
+        select_by_id(slot, n);
+        if (slot == env_.shift)
+            env_.hmi_from_font = true;
+        return;
+    }
+    spec.soft_id = -1;  // any characteristic: selection by characteristics again
     if (c.group == 0 && c.letter == '@') {
         spec = FontSpec{};
-    } else if (c.group == 0 && c.letter != 'X') {
+    } else if (c.group == 0) {
         const int code = symbol_set_code(n, c.letter);
         if (!symbol_set_supported(code))
             diagnostic("symbol set " + std::to_string(n) + c.letter + " not supported: Roman-8 used");
@@ -375,7 +397,7 @@ void Printer::font_command(const Command& c) {
     } else if (c.group == 's' && c.letter == 'T') {
         spec.typeface = n;
     } else {
-        unsupported(c);  // font ID selection and downloads: no soft fonts
+        unsupported(c);
         return;
     }
     if (slot == env_.shift)
@@ -387,14 +409,30 @@ void Printer::font_command(const Command& c) {
 // 32 is a control code without a function.
 void Printer::print_char(uint8_t code, bool any_code) {
     const bool display = parser_in_use_->mode() == Parser::Mode::DisplayFunctions;
-    char32_t cp = to_unicode(env_.fonts[env_.shift].symbol_set, code);
-    if (!cp && code < 32 && display)
-        cp = code;  // hypothesis: control codes have their own glyphs in display functions
-    if (!cp && code < 32 && !any_code)
-        return;
-    LoadedFont& f = font();
-    const Glyph* g = (cp && cp != ' ') ? glyph(f, cp) : nullptr;
-    const double width = (f.proportional && g) ? g->advance : hmi();
+    any_code = any_code || display;
+    const Glyph* g = nullptr;
+    bool proportional = false;
+    if (const SoftFont* soft = soft_font()) {
+        // A bound font: the code is the character (PCL 5 TRM p. 11-18).
+        const int t = soft->font_type;
+        const bool printable = t == 2 || (code >= 32 && code <= 127) || (t == 1 && code >= 160);
+        if (!printable && code < 32 && !any_code)
+            return;
+        auto it = soft->glyphs.find(code);
+        if (printable && it != soft->glyphs.end())
+            g = &it->second.glyph;
+        proportional = soft->proportional;
+    } else {
+        char32_t cp = to_unicode(env_.fonts[env_.shift].symbol_set, code);
+        if (!cp && code < 32 && display)
+            cp = code;  // hypothesis: control codes have their own glyphs in display functions
+        if (!cp && code < 32 && !any_code)
+            return;
+        LoadedFont& f = font();
+        g = (cp && cp != ' ') ? glyph(f, cp) : nullptr;
+        proportional = f.proportional;
+    }
+    const double width = (proportional && g) ? g->advance : hmi();
     if (env_.wrap && x_ + width > env_.right_margin) {
         carriage_return();
         line_feed(env_.vmi);
@@ -685,7 +723,8 @@ void Printer::command(const Command& c) {
         font_command(c);
         return;
     }
-    if (c.parameterised == '*' && c.group != 'p') {
+    if (c.parameterised == '*' && c.group != 'p' &&
+        !(c.group == 'c' && (c.letter == 'D' || c.letter == 'E' || c.letter == 'F'))) {
         graphics_command(c);
         return;
     }
@@ -853,6 +892,11 @@ void Printer::command(const Command& c) {
         break;
     case key('*', 'p', 'Y'):
         set_y(c.sign ? y_ + v : env_.top_margin + v);
+        break;
+    case key('*', 'c', 'D'):
+    case key('*', 'c', 'E'):
+    case key('*', 'c', 'F'):
+        soft_font_command(c);
         break;
     case key('&', 'f', 'Y'):
         env_.macro_id = n;

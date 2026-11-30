@@ -256,8 +256,73 @@ Univers, any other proportional typeface to CG Times.
   fonts (TRM p. 11-53), assumed for ordinary text. In display functions
   a control code prints the face's glyph for that code point
   (hypothesis). A character the face lacks leaves a blank of its width.
-- Soft fonts (`ESC ( s # W`, `ESC ) s # W`, `ESC * c # D/E/F`, `ESC ( # X`)
-  are not supported: the payloads are skipped with a diagnostic.
+
+### Soft fonts (`soft_font.cpp`)
+
+| Command | Function |
+| --- | --- |
+| `ESC * c # D` | font ID for the next download, deletion or copy |
+| `ESC * c # E` | character code for the next character download |
+| `ESC * c # F` | font control: 0 delete all, 1 delete temporary, 2 delete the font, 3 delete the character, 4 / 5 make temporary / permanent, 6 copy the current font |
+| `ESC ) s # W` | font header for the font ID |
+| `ESC ( s # W` | character descriptor and data for the font ID and code |
+| `ESC ( # X` / `ESC ) # X` | select a downloaded font by ID as primary / secondary |
+
+Documented (TRM chapters 8, 9 and 11; LaserJet III support: CG
+pp. 1-12 to 1-14, Table 2-2):
+
+- A download replaces the font or character with the same ID or code;
+  downloaded fonts are temporary until made permanent, and `ESC E`
+  deletes the temporary ones (TRM pp. 9-2 to 9-7, 11-53).
+- Format 0 headers (PCL bitmap, 64 bytes or more) are read: font type,
+  orientation, spacing, symbol set, pitch (quarter dots plus 1024ths:
+  the font's HMI), height (likewise, as points), style word, stroke
+  weight, typeface (TRM pp. 11-9, 11-17 to 11-30). The LaserJet III takes
+  format 0 and format 10 (Intellifont bound scalable); format 11 came with
+  the IIIP, formats 15 and 20 with the LaserJet 4: refused with a
+  diagnostic.
+- Characters: format 4, class 1 (bitmap rows padded to bytes) or class 2
+  (per row a repeat count and alternating white and black runs), left
+  and top offsets, width, height and delta X in quarter dots; a block with
+  a non-zero continuation byte adds data to the previous character; a
+  character whose orientation differs from the font's is discarded (TRM
+  pp. 11-57 to 11-62).
+- A bound font prints the character at the code; font type 0 prints codes
+  32..127, 1 also 160..255, 2 all but the control codes; an undefined
+  printable character prints a Space (TRM pp. 11-18, 11-53).
+- Proportional characters advance by delta X; the Space control code by
+  the pitch (TRM p. 11-25).
+- Selection by ID sets the slot's characteristics to the font's (pitch
+  only for a fixed font); an absent font leaves the selection alone (TRM
+  p. 8-31). Any characteristic command returns to selection by
+  characteristics.
+- Selection by characteristics runs over the downloaded and the internal
+  fonts: symbol set, spacing, pitch (next greater, else closest lesser),
+  height (closest; bitmaps within 0.25 point count as equal; scalable
+  fonts have every height), style, stroke weight, typeface, then
+  downloaded fonts before internal ones, lowest ID first (TRM pp. 8-28 to
+  8-30). Internal fonts count as having every symbol set.
+- A deleted font that was selected gives way to a new selection (TRM
+  p. 9-6).
+
+Hypotheses and simplifications:
+
+- Intellifont scalable fonts (format 10 headers and their characters) are
+  accepted and ignored with a diagnostic: they are never selected and
+  their characters are dropped. Rasterising Intellifont outlines is out of
+  scope.
+- A font designed in another orientation is turned to upright when it is
+  downloaded and then prints like an internal font, turning with the page
+  (PCL 5 printers rotate fonts, TRM p. 8-24); how the offsets turn is not
+  spelled out.
+- Font control 6 copies only a downloaded font; copying an internal font
+  is refused with a diagnostic.
+- Font ID and character code are part of the environment and return to 0
+  on `ESC E` (CG Table 4-1 lists them under "Font Management").
+- The symbol set step does not fall back to Roman-8 for sets no font has;
+  internal fonts take every set (unknown ones print as Roman-8).
+- Underline position and thickness from a font header (floating
+  underline) are not used.
 
 ### The provider contract
 
@@ -435,8 +500,7 @@ The library does what PJL printers do instead (a deliberate deviation):
 
 ## Not implemented
 
-HP-GL/2 (beyond skipping it), soft fonts (font and character downloads,
-font ID selection and font management), floating underline as distinct
+HP-GL/2 (beyond skipping it), Intellifont soft fonts, floating underline as distinct
 from fixed, the LaserJet III's own shading and cross-hatch bitmaps, the
 printable-area limit (marks are clipped to the logical page, not to the
 printer's unprintable border), PJL beyond ENTER LANGUAGE, and paper
