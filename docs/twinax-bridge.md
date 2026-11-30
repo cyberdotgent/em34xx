@@ -259,7 +259,14 @@ build/debug/em34xx --model 3477 --nvram 3477.nvram --twinax-host wsc
 
 `twinax status` shows each station's state, identity and counters.
 
-A printer station (`--station N:printer`) gets a local printer session:
+Without `--station` options it polls the terminal's sessions as a profile
+does: session N at address N - 1 (session 1 at 0, session 2 at 1), and a
+session that can be a display or the printer (the 3477's second) as
+whatever the terminal answers. So the address the terminal's Offline
+Setup gives its printer should be 1 for session 2. `--station` lists
+override this.
+
+A printer station gets a local printer session:
 the monitor's `twinax print N FILE` sends the SCS data in FILE to it with
 Write Data / Activate Write, and its status byte changes are logged. With
 the terminal set to print on its parallel port (the 3477's Display-Printer
@@ -268,7 +275,8 @@ firmware makes of it (docs/bringup-3477.md, "Printer port"):
 
 ```
 build/debug/em34xx-headless --model 3477 --nvram 3477.nvram --twinax-host wsc \
-    --station 0:display --station 4:printer --printer-capture out.bin
+    --printer-capture out.bin
+rc> twinax print 1 job.scs
 ```
 
 ## Running the bridge

@@ -67,14 +67,17 @@ void LocalDisplayPort::operator_action(const OperatorAction& a) {
 
 LocalController::LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing)
     : LinkScheduler(stations, timing) {
+    // A station that can be either (StationType::Auto) gets both ports; the
+    // one for what the device reports is used.
     for (const auto& s : this->stations()) {
-        if (s->configured_type() == StationType::Printer) {
+        if (s->configured_type() != StationType::Display) {
             printers_.emplace_back(s->address(), std::make_unique<LocalPrinterPort>());
             s->attach_printer(printers_.back().second.get());
-            continue;
         }
-        ports_.push_back(std::make_unique<LocalDisplayPort>());
-        s->attach_display(ports_.back().get());
+        if (s->configured_type() != StationType::Printer) {
+            ports_.push_back(std::make_unique<LocalDisplayPort>());
+            s->attach_display(ports_.back().get());
+        }
     }
 }
 

@@ -244,6 +244,27 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
     return machine;
 }
 
+namespace {
+// The local controller without a station list polls the terminal's
+// sessions as a profile does: session N at twinax address N - 1, a session
+// that can be either a display or the printer as whatever the terminal
+// answers (the address its Offline Setup gives the printer).
+TwinaxConfig local_controller_stations(TwinaxConfig twinax, const ModelInfo& info) {
+    if (twinax.host != TwinaxHostKind::Wsc || !twinax.stations.empty() || twinax.station_address != 0) return twinax;
+    for (size_t i = 0; i < info.sessions.size(); ++i) {
+        StationConfig st;
+        st.address = unsigned(i);
+        switch (info.sessions[i]) {
+        case SessionKind::Display: st.type = StationType::Display; break;
+        case SessionKind::Printer: st.type = StationType::Printer; break;
+        case SessionKind::DisplayOrPrinter: st.type = StationType::Auto; break;
+        }
+        twinax.stations.push_back(st);
+    }
+    return twinax;
+}
+} // namespace
+
 // ROMs, machine, Twinax host and emulator.
 bool Application::build_machine() {
     const ModelInfo& info = model_->info();
@@ -296,7 +317,7 @@ bool Application::build_machine() {
     // The controller for the model's line.
     std::unique_ptr<LineHost> host;
     if (info.line == LineKind::Twinax) {
-        host = make_twinax_host(cfg_.twinax, cfg_.tn5250, error, bridge);
+        host = make_twinax_host(local_controller_stations(cfg_.twinax, info), cfg_.tn5250, error, bridge);
         if (!host) return fail(error);
     } else if (info.line == LineKind::Coax && cfg_.twinax.host == TwinaxHostKind::Tn5250) {
         // A host given at start-up: the CUT controller with a TN3270 session.
