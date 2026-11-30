@@ -107,6 +107,54 @@ double Printer::logical_length() const {
     return landscape(env_.orientation) ? p.width : p.length;
 }
 
+double Printer::frame_width() const { return env_.direction % 2 ? logical_length() : logical_width(); }
+
+double Printer::frame_length() const { return env_.direction % 2 ? logical_width() : logical_length(); }
+
+// The print direction turns the PCL coordinate system counterclockwise on
+// the logical page, a quarter turn per step (PCL 5 TRM, "Print Direction
+// Command", p. 5-11). Frame (u, v) to logical (x, y), for positions.
+Printer::Position Printer::to_logical(Position p) const {
+    const double w = logical_width();
+    const double l = logical_length();
+    switch (env_.direction) {
+    case 1: return {p.y, l - p.x};
+    case 2: return {w - p.x, l - p.y};
+    case 3: return {w - p.y, p.x};
+    default: return p;
+    }
+}
+
+Printer::Position Printer::to_frame(Position p) const {
+    const double w = logical_width();
+    const double l = logical_length();
+    switch (env_.direction) {
+    case 1: return {l - p.y, p.x};
+    case 2: return {w - p.x, l - p.y};
+    case 3: return {p.y, w - p.x};
+    default: return p;
+    }
+}
+
+// ESC & a # P (PCL 5 TRM p. 5-11): the cursor stays at the same place on the
+// page and the text area turns with the coordinate system (the left margin
+// becomes the top margin, the top margin the right margin); HMI is kept.
+void Printer::set_direction(int direction) {
+    const Position a = to_logical({env_.left_margin, env_.top_margin});
+    const Position b = to_logical({env_.right_margin, env_.top_margin + env_.text_length});
+    const Position c = to_logical({x_, y_});
+    env_.direction = direction;
+    const Position na = to_frame(a);
+    const Position nb = to_frame(b);
+    env_.left_margin = std::min(na.x, nb.x);
+    env_.right_margin = std::max(na.x, nb.x);
+    env_.top_margin = std::min(na.y, nb.y);
+    env_.text_length = std::abs(nb.y - na.y);
+    const Position nc = to_frame(c);
+    x_ = nc.x;
+    y_ = nc.y;
+}
+
 void Printer::reset_environment() {
     env_ = Environment{};
     position_stack_.clear();
@@ -118,10 +166,10 @@ void Printer::reset_environment() {
 // text length to 1/2 inch above the bottom).
 void Printer::default_layout() {
     env_.top_margin = 150;
-    env_.text_length = env_.vmi > 0 ? std::floor((logical_length() - 300) / env_.vmi) * env_.vmi
-                                    : logical_length() - 300;
+    env_.text_length = env_.vmi > 0 ? std::floor((frame_length() - 300) / env_.vmi) * env_.vmi
+                                    : frame_length() - 300;
     env_.left_margin = 0;
-    env_.right_margin = logical_width();
+    env_.right_margin = frame_width();
     home();
 }
 
@@ -481,7 +529,7 @@ void Printer::pjl_command(const std::string& line) {
 
 void Printer::line_feed(double distance) {
     y_ += distance;
-    const double limit = env_.perforation_skip ? env_.top_margin + env_.text_length : logical_length();
+    const double limit = env_.perforation_skip ? env_.top_margin + env_.text_length : frame_length();
     if (y_ > limit)
         form_feed();
 }
@@ -514,13 +562,21 @@ void Printer::eject() {
         page_handler_(std::move(page));
 }
 
-void Printer::set_x(double x) { x_ = std::clamp(x, 0.0, logical_width()); }
+void Printer::set_x(double x) { x_ = std::clamp(x, 0.0, frame_width()); }
 
-void Printer::set_y(double y) { y_ = std::clamp(y, 0.0, logical_length()); }
+void Printer::set_y(double y) { y_ = std::clamp(y, 0.0, frame_length()); }
 
 bool Printer::to_sheet(int x, int y, int& px, int& py) const {
-    if (x < 0 || y < 0 || x >= logical_width() || y >= logical_length())
+    if (x < 0 || y < 0 || x >= frame_width() || y >= frame_length())
         return false;
+    const int w = static_cast<int>(logical_width());
+    const int l = static_cast<int>(logical_length());
+    switch (env_.direction) {  // frame dot to logical dot, as to_logical()
+    case 1: std::swap(x, y); y = l - 1 - y; break;
+    case 2: x = w - 1 - x; y = l - 1 - y; break;
+    case 3: std::swap(x, y); x = w - 1 - x; break;
+    default: break;
+    }
     const Paper& p = paper(env_.paper);
     x += static_cast<int>(env_.offset_x);
     y += static_cast<int>(env_.offset_y);
@@ -614,7 +670,7 @@ void Printer::command(const Command& c) {
         break;
     case key(0, 0, '9'):
         env_.left_margin = 0;
-        env_.right_margin = logical_width();
+        env_.right_margin = frame_width();
         break;
     case key(0, 0, '='):
         line_feed(env_.vmi / 2);
@@ -640,7 +696,12 @@ void Printer::command(const Command& c) {
         if (page_pending())
             eject();
         env_.orientation = n;
+        env_.direction = 0;  // hypothesis: the orientation sets the default direction of print
         default_layout();
+        break;
+    case key('&', 'a', 'P'):
+        if (n == 0 || n == 90 || n == 180 || n == 270)
+            set_direction(n / 90);
         break;
     case key('&', 'l', 'H'):  // paper source: prints the current page
         if (page_pending())
@@ -661,16 +722,16 @@ void Printer::command(const Command& c) {
         break;
     case key('&', 'l', 'E'): {
         const double top = n * env_.vmi;
-        if (n < 0 || top > logical_length())
+        if (n < 0 || top > frame_length())
             break;
         env_.top_margin = top;
-        const double rest = logical_length() - top - 150;
+        const double rest = frame_length() - top - 150;
         env_.text_length = env_.vmi > 0 ? std::max(0.0, std::floor(rest / env_.vmi) * env_.vmi) : rest;
         break;
     }
     case key('&', 'l', 'F'): {
         const double length = n * env_.vmi;
-        if (n > 0 && env_.top_margin + length <= logical_length())
+        if (n > 0 && env_.top_margin + length <= frame_length())
             env_.text_length = length;
         break;
     }
@@ -717,7 +778,7 @@ void Printer::command(const Command& c) {
         break;
     }
     case key('&', 'a', 'M'): {
-        const double right = std::min((n + 1) * hmi(), logical_width());
+        const double right = std::min((n + 1) * hmi(), frame_width());
         if (n < 0 || right <= env_.left_margin)
             break;
         env_.right_margin = right;

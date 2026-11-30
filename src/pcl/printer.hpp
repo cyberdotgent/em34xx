@@ -28,8 +28,9 @@ public:
     using PageHandler = std::function<void(Page&&)>;
     using DiagnosticHandler = std::function<void(const std::string&)>;
 
-    // Logical-page position in dots (1/300 inch): x from the left edge of
-    // the logical page, y from its top, in the current orientation.
+    // Position in dots (1/300 inch) in the PCL coordinate system: x from the
+    // left edge of the logical page, y from its top, in the current
+    // orientation and print direction.
     struct Position {
         double x = 0;
         double y = 0;
@@ -91,6 +92,7 @@ private:
     struct Environment {
         int paper = 2;  // ESC & l # A code (2 = Letter)
         int orientation = 0;
+        int direction = 0;         // print direction in quarter turns counterclockwise
         double top_margin = 150;   // dots below the top of the logical page
         double text_length = 0;    // dots below the top margin
         double left_margin = 0;    // dots from the left of the logical page
@@ -118,6 +120,7 @@ private:
         double rect_height = 0;
         // Raster graphics
         int raster_resolution = 75;
+        int presentation = 3;      // ESC * r # F
         int compression = 0;
         int raster_width = 0;      // pixels, 0 = to the right of the logical page
         int raster_height = 0;     // rows, 0 = unlimited
@@ -140,8 +143,9 @@ private:
 
     struct Raster {
         bool active = false;
-        int x = 0;       // left raster margin, logical dots
-        double y = 0;    // top of the next row
+        bool turned = false;  // presentation mode 3 a quarter turn off: rows along +y
+        int margin = 0;       // left raster margin: x, or y when turned
+        double next = 0;      // where the next row starts: y, or x when turned
         int rows = 0;
         std::vector<uint8_t> seed;
     };
@@ -167,6 +171,12 @@ private:
     void default_layout();
     void home();
     double first_line() const { return env_.top_margin + 0.75 * env_.vmi; }
+    // The PCL coordinate system: the logical page turned by the print direction.
+    double frame_width() const;
+    double frame_length() const;
+    Position to_logical(Position frame) const;
+    Position to_frame(Position logical) const;
+    void set_direction(int quarter_turns);
 
     FontRequest resolve(const FontSpec& spec) const;
     LoadedFont& font();  // the font that prints now
@@ -183,7 +193,7 @@ private:
     void set_x(double x);
     void set_y(double y);
 
-    // Logical dot -> sheet pixel, false when off the sheet.
+    // PCL coordinate system dot -> sheet pixel, false when off the sheet.
     bool to_sheet(int x, int y, int& px, int& py) const;
     void set_pixel(int px, int py, bool black);
 
@@ -198,6 +208,7 @@ private:
     void define_pattern(const Command& c);
     void start_raster(bool at_cursor);
     void end_raster();
+    void raster_advance(int dots);
     void raster_row(const uint8_t* data, size_t size);
 
     void macro_command(int control);

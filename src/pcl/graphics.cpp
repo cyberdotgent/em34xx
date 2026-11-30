@@ -144,18 +144,43 @@ void Printer::define_pattern(const Command& c) {
     patterns_[env_.pattern_id] = std::move(u);
 }
 
+// Presentation mode 3 (the default) lays raster rows along the width of the
+// physical page: when the PCL coordinate system is turned a quarter, rows
+// run along +y and follow each other towards -x, and the default margin is
+// 50 dots in from the top of the page (PCL 5 TRM, "Raster Graphics
+// Presentation Mode Command", pp. 15-9, 15-10).
 void Printer::start_raster(bool at_cursor) {
     raster_.active = true;
-    raster_.x = at_cursor ? static_cast<int>(std::lround(x_)) : 0;
-    raster_.y = y_;
+    raster_.turned = env_.presentation == 3 && (env_.orientation + env_.direction) % 2 == 1;
+    if (raster_.turned) {
+        raster_.margin = at_cursor ? static_cast<int>(std::lround(y_)) : 50;
+        raster_.next = x_;
+    } else {
+        raster_.margin = at_cursor ? static_cast<int>(std::lround(x_)) : 0;
+        raster_.next = y_;
+    }
     raster_.rows = 0;
     raster_.seed.clear();
 }
 
-// Hypothesis: the cursor ends at the left raster margin, below the last row.
+// Hypothesis: the cursor ends at the left raster margin, past the last row.
 void Printer::end_raster() {
     raster_.active = false;
-    set_x(raster_.x);
+    if (raster_.turned)
+        set_y(raster_.margin);
+    else
+        set_x(raster_.margin);
+}
+
+// Moves the next raster row `dots` on, and the cursor with it.
+void Printer::raster_advance(int dots) {
+    if (raster_.turned) {
+        raster_.next -= dots;
+        x_ = raster_.next;
+    } else {
+        raster_.next += dots;
+        y_ = raster_.next;
+    }
 }
 
 void Printer::raster_row(const uint8_t* data, size_t size) {
@@ -206,9 +231,8 @@ void Printer::raster_row(const uint8_t* data, size_t size) {
     }
 
     const int scale = 300 / env_.raster_resolution;
-    const int top = static_cast<int>(std::lround(raster_.y));
-    raster_.y += scale;
-    y_ = raster_.y;
+    const int top = static_cast<int>(std::lround(raster_.next));
+    raster_advance(scale);
     if (env_.raster_height > 0 && raster_.rows >= env_.raster_height)
         return;
     ++raster_.rows;
@@ -220,10 +244,14 @@ void Printer::raster_row(const uint8_t* data, size_t size) {
         const bool black = (row[i / 8] >> (7 - i % 8)) & 1;
         if (!black && env_.source_transparent)
             continue;
-        const int x = raster_.x + static_cast<int>(i) * scale;
-        for (int dy = 0; dy < scale; ++dy)
-            for (int dx = 0; dx < scale; ++dx)
-                paint(x + dx, top + dy, black, pattern);
+        const int along = raster_.margin + static_cast<int>(i) * scale;
+        for (int across = 0; across < scale; ++across)
+            for (int d = 0; d < scale; ++d) {
+                if (raster_.turned)
+                    paint(top - 1 - across, along + d, black, pattern);
+                else
+                    paint(along + d, top + across, black, pattern);
+            }
     }
 }
 
@@ -261,8 +289,8 @@ void Printer::graphics_command(const Command& c) {
         env_.raster_height = std::max(n, 0);
         break;
     case 'r' << 8 | 'F':
-        if (n != 0)
-            diagnostic("raster presentation mode " + std::to_string(n) + " not supported: drawn as 0");
+        if (n == 0 || n == 3)
+            env_.presentation = n;
         break;
     case 'b' << 8 | 'M':
         if (n >= 0 && n <= 3)
@@ -276,8 +304,7 @@ void Printer::graphics_command(const Command& c) {
     case 'b' << 8 | 'Y':
         if (!raster_.active)
             start_raster(false);
-        raster_.y += std::max(n, 0) * (300 / env_.raster_resolution);
-        y_ = raster_.y;
+        raster_advance(std::max(n, 0) * (300 / env_.raster_resolution));
         std::fill(raster_.seed.begin(), raster_.seed.end(), 0);
         break;
 

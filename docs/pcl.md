@@ -72,13 +72,15 @@ printer.reset();             // nInit / power-on
 
 ## Page model
 
-Positions are kept in dots (1/300 inch) on the logical page of the current
-orientation; `cursor()` returns them.
+Positions are kept in dots (1/300 inch) in the PCL coordinate system: the
+logical page of the current orientation, turned by the print direction;
+`cursor()` returns them.
 
 | Command | Function | Notes |
 | --- | --- | --- |
 | `ESC & l # A` | page size | 1 Executive, 2 Letter, 3 Legal, 26 A4, 80 Monarch, 81 COM-10, 90 DL, 91 C5; others ignored |
 | `ESC & l # O` | orientation | 0 portrait, 1 landscape, 2 reverse portrait, 3 reverse landscape |
+| `ESC & a # P` | print direction | 0, 90, 180, 270 degrees counterclockwise; others ignored |
 | `ESC & l # E` / `# F` | top margin / text length, in lines | |
 | `ESC & l # C` / `# D` | VMI in 1/48 inch / lines per inch | lpi 1, 2, 3, 4, 6, 8, 12, 16, 24, 48 |
 | `ESC & k # H` | HMI in 1/120 inch | |
@@ -115,6 +117,17 @@ Documented (PCL 5 TRM):
   3 = both. Tab stops every 8 columns from the left margin.
 - Display functions: control codes and escape sequences are printed, not
   executed; CR is printed and then performs CR LF.
+
+Print direction (PCL 5 TRM, "Print Direction Command", p. 5-11,
+documented): the PCL coordinate system turns counterclockwise on the
+logical page without an eject; the cursor stays at the same place on the
+page; the margins turn with it (the left margin becomes the top margin,
+the top margin the right margin); text, fills, patterns and raster print
+in the new direction; raster graphics end; the HMI is kept. HP-GL/2 is
+not affected. The text area is turned as a rectangle, so text length
+and the bottom margin turn too (the TRM's "etc."). An orientation command
+sets the direction back to 0 (hypothesis: the TRM says orientation sets
+"the default direction of print", p. 5-6).
 
 Hypotheses:
 
@@ -221,7 +234,8 @@ tests use it.
 | Command | Function |
 | --- | --- |
 | `ESC * t # R` | resolution: 75, 100, 150, 300 dpi (other values round up; hypothesis) |
-| `ESC * r # A` | start: 0 at the left of the logical page, 1 at the cursor |
+| `ESC * r # A` | start: 0 at the left graphics margin, 1 at the cursor |
+| `ESC * r # F` | presentation: 3 along the width of the physical page (default), 0 in the orientation of the logical page |
 | `ESC * r # S` / `# T` | raster width in pixels / height in rows (ignored while raster runs) |
 | `ESC * b # M` | compression 0 (none), 1 (run length), 2 (TIFF PackBits), 3 (delta row) |
 | `ESC * b # W` | one row of data |
@@ -235,10 +249,19 @@ logical page and the raster width; 1 bits print, 0 bits are white
 (painted only with an opaque source). Modes 5 and 9 came after the
 LaserJet III and are refused.
 
-Hypotheses: data without `ESC * r # A` starts raster at the left of the
-logical page; any non-raster command or text ends it (as `ESC * r B`); the
-cursor ends at the left raster margin. Presentation mode `ESC * r 3 F` is
-not implemented (drawn as mode 0, identical in portrait).
+Presentation mode (PCL 5 TRM, "Raster Graphics Presentation Mode
+Command", pp. 15-9, 15-10, documented): mode 3, the default, prints rows
+along the width of the physical page. When the PCL coordinate system is a
+quarter turn off portrait (landscape, or a print direction of 90 or 270),
+a row runs along +y and the next row follows towards -x, and `ESC * r 0 A`
+starts 50 dots in from the top of the logical page. Mode 0 prints in the
+coordinate system as it is. How mode 3 combines with a print direction is
+not spelled out; the code treats the turned coordinate system like
+landscape (hypothesis).
+
+Hypotheses: data without `ESC * r # A` starts raster at the left graphics
+margin; any non-raster command or text ends it (as `ESC * r B`); the
+cursor ends at the left raster margin.
 
 ### Area fill and the print model
 
@@ -332,8 +355,7 @@ The library does what PJL printers do instead (a deliberate deviation):
 ## Not implemented
 
 HP-GL/2 (beyond skipping it), soft fonts (font and character downloads,
-font ID selection and font management), print direction (`ESC & a # P`),
-raster presentation mode 3, floating underline as distinct from fixed,
+font ID selection and font management), floating underline as distinct from fixed,
 the LaserJet III's own shading and cross-hatch bitmaps, the printable-area
 limit (marks are clipped to the logical page, not to the printer's
 unprintable border), PJL beyond ENTER LANGUAGE, and paper handling beyond recording copies.
