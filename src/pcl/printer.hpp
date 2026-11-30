@@ -6,6 +6,7 @@
 #include "font.hpp"
 #include "page.hpp"
 #include "parser.hpp"
+#include "proprinter.hpp"
 #include "symbol_set.hpp"
 
 #include <cstddef>
@@ -65,6 +66,8 @@ public:
     double logical_length() const;
 
 private:
+    friend class Proprinter;  // IBM Proprinter commands in the same stream
+
     // Font characteristics as the host asked for them (ESC ( s ...).
     struct FontSpec {
         int symbol_set = kRoman8;
@@ -201,6 +204,7 @@ private:
     std::map<std::string, LoadedFont> fonts_;  // by resolved request
     Parser parser_{*this};
     Parser* parser_in_use_ = &parser_;  // a macro's own parser while it runs
+    Proprinter proprinter_{*this};
     PageHandler page_handler_;
     DiagnosticHandler diagnostic_handler_;
 

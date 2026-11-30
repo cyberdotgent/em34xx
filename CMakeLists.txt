@@ -375,6 +375,7 @@ em34xx_library(em34xx_pcl
   src/pcl/page.cpp
   src/pcl/parser.cpp
   src/pcl/printer.cpp
+  src/pcl/proprinter.cpp
   src/pcl/symbol_set.cpp
 )
 

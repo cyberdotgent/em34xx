@@ -58,6 +58,8 @@ void Printer::write(const uint8_t* data, size_t size) {
 }
 
 void Printer::write(uint8_t byte) {
+    if (!defining_ && proprinter_.write(byte))
+        return;
     if (defining_) {
         if (!parser_.in_sequence())
             sequence_start_ = definition_.size();
@@ -68,6 +70,7 @@ void Printer::write(uint8_t byte) {
 
 void Printer::reset() {
     parser_.reset();
+    proprinter_.abandon();
     defining_ = false;
     printer_reset();
 }
@@ -81,6 +84,7 @@ void Printer::printer_reset() {
         eject();
     reset_environment();
     delete_temporary();
+    proprinter_.reset();
 }
 
 void Printer::delete_temporary() {
@@ -91,6 +95,7 @@ void Printer::delete_temporary() {
 }
 
 void Printer::flush() {
+    proprinter_.flush();
     if (page_pending())
         eject();
 }
@@ -163,6 +168,8 @@ void Printer::text(uint8_t byte) {
         }
         return;
     }
+    if (proprinter_.text(byte))
+        return;
     const int lt = env_.line_termination;
     switch (byte) {
     case '\r':
