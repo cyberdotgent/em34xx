@@ -2,7 +2,11 @@
 
 `em34xx_pcl` is the virtual printer behind a terminal's parallel port: an
 HP LaserJet III, fixed, not configurable. It takes the bytes the terminal
-sends to its Centronics port and produces 300 dpi page bitmaps.
+sends to its Centronics port and produces 300 dpi page bitmaps. The same
+printer also understands the IBM Proprinter command set, in the same byte
+stream and without a mode switch ([Proprinter commands](#proprinter-commands)),
+because terminal firmware drives its printer as a Proprinter while hosts
+send PCL through the same port.
 
 The library is standalone: C++17 standard library only, no globals, no
 threads, nothing from the rest of the tree (the `layering` test enforces
@@ -172,8 +176,8 @@ CG Times.
 - `ESC & p # X`: transparent print data, every byte a character.
 - Symbol sets: Roman-8 (`8U`, default), PC-8 (`10U`), PC-850 (`12U`),
   ISO 8859-1 Latin 1 (`0N`), ASCII (`0U`). Others print as Roman-8 with a
-  diagnostic. Codes 0..31 are characters only in PC-8 and PC-850, and only
-  in transparent data. A code the symbol set has no character for prints
+  diagnostic. Codes 0..31 are characters only in PC-8 and PC-850 (and the
+  Proprinter's code pages 860, 863 and 865), and only in transparent data. A code the symbol set has no character for prints
   nothing and does not move the cursor (hypothesis); a character the face
   lacks leaves a blank of its width.
 - Soft fonts (`ESC ( s # W`, `ESC ) s # W`, `ESC * c # D/E/F`, `ESC ( # X`)
@@ -300,6 +304,180 @@ disables it).
   recognised and print as text.
 - `ESC z` (self test) and other unknown sequences are skipped with a
   diagnostic.
+
+## Proprinter commands
+
+`proprinter.{hpp,cpp}`. The IBM 3477 drives the printer on its port as an
+IBM Proprinter ([bringup-3477.md](bringup-3477.md), "Printer port"), and
+IBM i Host Print Transform sends PCL through the same port. The printer
+takes both, with no setting.
+
+### Sources
+
+Facts about the Proprinter are **documented** from IBM's descriptions of
+the Personal Printer Data Stream (PPDS):
+
+- *IBM 4247 Printer Model A00 User's Guide*, SA24-4404-02, Appendix D,
+  "Personal Printer Data Stream (PPDS)", pp. 185-214 (the "4247 guide").
+  It covers the 4202 Proprinter III XL emulation and the `ESC [` commands.
+- *IBM 6400 ASCII Programmer's Reference*, S246-0118-00, chapter 2, "IBM
+  Proprinter III XL Emulation", pp. 2-1 to 2-66 (the "6400 reference"),
+  for parameter ranges.
+- IBM support note "List of IBM PPDS and Epson ESC/P Control Codes and
+  Escape Sequences" (from the Proprinter II/XL *Guide to Operations*,
+  SC31-3711-02), as a cross-check.
+
+No Proprinter X24/XL24 or 4207/4208 reference was found, so the 24-wire
+commands `ESC [ \` (vertical units) and `ESC [ g` (24-wire graphics) are
+known only by name: they are skipped by their count, not printed. No other
+emulator or printer interpreter was consulted.
+
+### How the stream is split
+
+A filter sits in front of the PCL parser. Outside a PCL sequence (and
+outside display functions and HP-GL/2) it looks at every `ESC` and the
+byte after it:
+
+- a Proprinter command (tables below) is taken with exactly its parameter
+  bytes: fixed counts, `ESC C NUL n`, the counted forms (`ESC K/L/Y/Z`,
+  `ESC =`, `ESC \`, and every `ESC [ x` with its 16-bit little-endian
+  count), and the tab lists `ESC B` / `ESC D` up to their NUL (the 4247
+  guide, pp. 200-201, has the list always end at a NUL). No parameter byte
+  reaches the page;
+- anything else goes to the PCL parser unchanged.
+
+The printer **speaks Proprinter** from the first Proprinter command on, and
+**speaks PCL** again after a PCL parameterised sequence (`ESC` followed by
+`!`..`/`, except `-`), `ESC E` taken as the PCL reset, UEL, nInit or
+power-on. It starts speaking PCL. While it speaks Proprinter, text and
+control codes follow the Proprinter's rules (below) instead of PCL's.
+
+### Conflicts
+
+Escapes and controls that both languages define:
+
+| Sequence | PCL | Proprinter | Rule |
+| --- | --- | --- | --- |
+| `ESC E` | reset | emphasized on | Speaking PCL: the reset. Speaking Proprinter: the reset only when the next two bytes are `ESC` and a PCL parameterised character (`ESC E ESC & l ...`), otherwise emphasized. At the form-feed timeout (`flush()`) a pending `ESC E` is the reset. |
+| `ESC Y` | display functions on | 120 dpi graphics, `n1 n2` data | Speaking PCL: display functions. Speaking Proprinter: graphics. |
+| `ESC =` | half line feed | character download, `n1 n2` data | Speaking PCL: half line feed. Speaking Proprinter: the download, skipped. |
+| `ESC Z` | display functions off | 240 dpi graphics | Always graphics: in PCL `ESC Z` means something only inside display functions, where the filter does not look. |
+| `SO`, `SI` | secondary / primary font | double width for the line / condensed | By the language spoken. |
+| `ESC 9`, `ESC z` | clear margins, self test | not defined | PCL. |
+
+Reasoning. PCL jobs from Host Print Transform begin with `ESC E` followed
+by PCL parameterised sequences (`ESC & l`, `ESC (` ...), and the Proprinter
+has no command that starts `ESC &`, `ESC *`, `ESC (`, `ESC )` or `ESC %`,
+so the two bytes after `ESC E` tell a PCL job from emphasis without
+guessing; the lookahead is needed only while speaking Proprinter. A
+terminal's Proprinter stream starts with Proprinter commands (the 3477's
+with `ESC [ T`), so it never meets the PCL meanings of `ESC Y` and `ESC =`;
+a PCL job reaches them only after its `ESC E` and setup, by then speaking
+PCL. The one state kept is the language spoken, and only unambiguous
+commands set it. Consequences (hypothesis, by construction): a PCL job that
+starts with `ESC E` and plain text right after Proprinter output prints the
+text bold instead of resetting; a PCL reset between a terminal's jobs drops
+the terminal's Proprinter setup (code page, line spacing), which the 3477
+sends only on going on line.
+
+### Page model
+
+The Proprinter feeds continuous forms; here each sheet is one form
+(hypotheses unless a source is named):
+
+- A form feed ejects the sheet, as in PCL; the cursor goes to the first
+  line and the left margin. Lines start where PCL's do (top margin 1/2
+  inch, the first base line 3/4 of the line spacing below it).
+- Without skip perforation a line feed ejects the sheet when it passes 1/2
+  inch above its bottom (PCL's default text length). `ESC C` records the
+  form length and ends skip perforation, and changes nothing else: a
+  continuous form that crosses its end just goes on (4247 guide, p. 189).
+- `ESC N n` (skip perforation) ends the page `n` lines before the end of
+  the form or of the sheet, whichever is shorter; `ESC O` and `ESC C` end
+  it.
+- `ESC 4` (top of form) is ignored: a sheet starts at its top.
+- Column 1 is the left edge of PCL's logical page. Tab stops, `ESC X`
+  margins and the default stops (9, 17, 25 ...) count single-width columns
+  at the current pitch (4247 guide, pp. 187, 201, 205; 6400 reference, pp.
+  2-50, 2-61).
+- The pitch sets the PCL primary font's pitch and the HMI: 10 cpi, 12 cpi,
+  condensed 17.1 cpi (120/7) or, from 12 cpi, 20 cpi (4247 guide, p. 190).
+  Double width doubles the HMI and stretches each glyph twice as wide;
+  double height stretches it upwards from the base line. Emphasized and
+  double strike print with the bold font.
+- Automatic line wrap: a character past the right margin goes to the next
+  line (4247 guide, p. 214).
+- Bit image graphics: each byte a column of 8 dots, the top dot in the
+  high bit, 1/72 inch high, at 60 (`ESC K`), 120 (`ESC L`, `ESC Y`) or 240
+  (`ESC Z`) columns an inch; `ESC Y` drops a dot beside one in the previous
+  column; columns past the right margin are dropped (4247 guide, pp. 203,
+  206). The band's top is 25 dots (3/4 of its height) above the base line,
+  so bands at `ESC 3 24` spacing join (hypothesis); the cursor moves past
+  the graphics.
+
+### Commands
+
+Applied (4247 guide pages unless noted):
+
+| Command | Function | Source |
+| --- | --- | --- |
+| `CR`, `LF`, `FF`, `BS`, `HT`, `VT` | as in the page model; `CR`, `LF`, `FF`, `VT` end `SO` | pp. 189-190 |
+| `SO` / `DC4` | double width to the end of the line / off | pp. 190-191; 6400 p. 2-33 |
+| `SI` / `DC2` | condensed / 10 cpi, not condensed | p. 190 |
+| `NUL`, `BEL`, `DC1`, `DC3`, `CAN`, `0x7F` | nothing on a page printer | pp. 188-191 |
+| `ESC` + one of the controls above | as the control | p. 191 |
+| `ESC - n` | underline, odd on (spaces too, drawn as PCL's fixed underline) | p. 196; 6400 p. 2-65 |
+| `ESC 0`, `ESC 1` | 1/8, 7/72 inch line spacing | pp. 196-197 |
+| `ESC A n`, `ESC 2` | store n/72 inch, then use it (default 1/6 inch) | pp. 197, 200 |
+| `ESC 3 n`, `ESC J n` | n/216 inch line spacing; one move of n/216 inch | pp. 197, 202 |
+| `ESC ]` | reverse line feed | p. 206 |
+| `ESC 5 n` | automatic line feed after CR (1 on) | p. 197 |
+| `ESC 6` / `ESC 7` | character set 2 / 1 | pp. 187-188, 198 |
+| `ESC :` | 12 cpi | p. 198 |
+| `ESC W n` | double width, odd on; ends `SO` | p. 205; 6400 p. 2-31 |
+| `ESC E` / `ESC F`, `ESC G` / `ESC H` | emphasized, double strike: bold | p. 201 |
+| `ESC B ... NUL`, `ESC D ... NUL`, `ESC R` | vertical (64), horizontal (28) tab stops, ascending; defaults | pp. 200-201, 204 |
+| `ESC X l r` | margins in columns, 0 unchanged | p. 205; 6400 p. 2-50 |
+| `ESC C n`, `ESC C NUL n`, `ESC N n`, `ESC O` | form length, skip perforation | pp. 200-201, 203 |
+| `ESC K/L/Y/Z n1 n2 data` | bit image graphics | pp. 203, 206 |
+| `ESC \ n1 n2`, `ESC ^ n` | print the next n bytes / one byte as characters | pp. 206-207 |
+| `ESC d n1 n2` / `ESC e n1 n2` | move right / left by n/120 inch (the summary table's letters; the detail pages swap the hex codes) | pp. 193, 207 |
+| `ESC [ T 04 00 00 00 hi lo` | code page 437, 850, 860, 863, 865 or 819; others kept, with a diagnostic | p. 211 |
+| `ESC [ @ n1 n2 m1 m2 m3 m4` | double height and line feeds (`m3`), double width (`m4`) | p. 208; 6400 p. 2-56 |
+| `ESC [ K n1 n2 init id p1 p2` | initial conditions: Proprinter defaults, character set and automatic line feed from `p1`, code page 437 or 850 from `p2` | pp. 209-210 |
+| `ESC [ - 02 00 n1 n2` | line scoring: underscore only | p. 207 |
+
+Consumed and ignored with a diagnostic: `ESC EM n` (sheet feeder),
+`ESC 4` (top of form), `ESC <` and `ESC U n` (print direction), `ESC I n`
+(print mode), `ESC P n` (proportional spacing), `ESC Q n` (deselect: the
+printer stays selected), `ESC S n` / `ESC T` (superscript, subscript),
+`ESC _ n` (overscore), `ESC x n` (print quality; 6400 p. 2-54),
+`ESC = n1 n2 data` (character download), and every other `ESC [ x`
+(`ESC [ I` font global, `ESC [ d` print quality, `ESC [ \`, `ESC [ g`).
+
+Characters: code pages 437 and 850 print as PC-8 and PC-850; 860, 863 and
+865 have their own tables (`kPc860`, `kPc863`, `kPc865`, codes beyond any
+PCL symbol set's); 819 is Latin 1. The power-on code page is 437 (6400
+reference, Table 2-1). In character set 1, 0x80..0x9F act as the controls
+0x00..0x1F; in set 2 they print, and so do 0x03..0x06 and 0x15 (4247 guide,
+pp. 187-188, 198). 0xFF is a space. Hypothesis: 0x9B in set 1 does not
+start an escape sequence.
+
+### The 3477's initialisation
+
+The 36 bytes the 3477 sends on going on line (observed) read, by the
+sources above: `ESC [ T` code page 850 (a count of 5: `00 00 03 52 00`);
+`ESC A 18`, `ESC 2` line spacing 18/72 inch; `ESC [ @` with `m3` = 01,
+standard height (no `m4`); `ESC W 1` double width on; `DC2`, `SI` 10 cpi
+then condensed; `ESC I 1` print mode (ignored); `ESC C 1` a form one line
+long; `ESC 6` character set 2. Its text therefore prints double width and
+condensed, 8.57 characters an inch, 1/4 inch apart.
+
+Not settled: `ESC I 1` is "DP" on the 4247 (in both its modes) but "Draft
+12 CPI" on the 6400's Proprinter III XL emulation and "12-CPI Fastfont" in
+the IBM support note; read that way it would change the pitch. Double width
+and a one-line form are unusual for a 132-column printer emulation. A real
+Proprinter on a 3477 would settle both.
 
 ## Not implemented
 

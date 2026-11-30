@@ -523,7 +523,10 @@ what is plugged into it is a `ParallelDevice` (`src/machine/peripherals.hpp`,
   the documented Proprinter commands). An SCS job of EBCDIC text, New
   Line (`15`) and Form Feed (`0C`) then arrives as ASCII text with CR LF
   per line and CR FF at the end (observed). The printer is therefore
-  driven as an IBM Proprinter-compatible printer, not a PCL one.
+  driven as an IBM Proprinter-compatible printer, not a PCL one. The
+  virtual printer (`src/pcl`) takes Proprinter commands besides PCL; its
+  reading of this string is in [pcl.md](pcl.md), "The 3477's
+  initialisation".
 
 Not yet known: the other printer character sets and emulations, graphics
 and transparent data, and how quickly a real port takes bytes.
