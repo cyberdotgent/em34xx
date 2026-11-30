@@ -62,10 +62,11 @@ std::vector<double> numbers(const std::string& s) {
 }
 
 // LT pattern percentages, pen down first (PCL 5 TRM Fig. 22-13, p. 22-34).
-const std::vector<double> kFixedTypes[8] = {
+constexpr double kFixedTypes[8][8] = {
     {0, 100}, {50, 50}, {70, 30}, {80, 10, 0, 10}, {70, 10, 10, 10}, {50, 10, 10, 10, 10, 10},
     {70, 10, 0, 10, 0, 10}, {50, 10, 0, 10, 10, 10, 0, 10},
 };
+constexpr int kFixedGaps[8] = {2, 2, 2, 4, 4, 6, 6, 8};
 
 std::vector<Point> circle(Point c, double r) {
     const int n = std::max(8, static_cast<int>(r * 2));
@@ -931,7 +932,10 @@ void HpGl2::stroke(std::vector<Point> path, bool closed) {
         return;
     }
     const int index = std::abs(line_type_) - 1;
-    const std::vector<double>& pattern = user_types_[index].empty() ? kFixedTypes[index] : user_types_[index];
+    const std::vector<double> pattern =
+        user_types_[index].empty()
+            ? std::vector<double>(kFixedTypes[index], kFixedTypes[index] + kFixedGaps[index])
+            : user_types_[index];
     double total = 0;
     for (double g : pattern)
         total += g;

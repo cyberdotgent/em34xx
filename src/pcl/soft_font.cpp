@@ -30,7 +30,7 @@ struct Candidate {
 };
 
 // The internal fonts (PCL 5 Comparison Guide, Tables 3-1 and 3-3).
-const Candidate kInternal[] = {
+constexpr Candidate kInternal[] = {
     {-1, true, 0, false, 10, 12, 0, 0, kCourier},     {-1, true, 0, false, 10, 12, 1, 0, kCourier},
     {-1, true, 0, false, 10, 12, 0, 3, kCourier},     {-1, true, 0, false, 12, 10, 0, 0, kCourier},
     {-1, true, 0, false, 12, 10, 1, 0, kCourier},     {-1, true, 0, false, 12, 10, 0, 3, kCourier},
