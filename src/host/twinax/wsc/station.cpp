@@ -84,6 +84,8 @@ void Station::set_plugged(bool on, uint64_t now) {
     reset_lpe_ = false;
     level_ = -1;
     printer_status_ = -1;
+    print_data_.clear();
+    print_pos_ = 0;
     keymap_.reset();
     type_mismatch_ = false;
     poll_soon_ = false;
@@ -290,10 +292,8 @@ bool Station::handle_status(uint8_t st, bool two_frames, uint8_t byte2, uint64_t
 
 void Station::handle_byte2(uint8_t level, uint8_t byte2) {
     if (id_.type == StationType::Printer && state_ == StationState::Online) {
-        if (int(byte2) != printer_status_) {
-            printer_status_ = byte2;
-            if (printer_) printer_->printer_status(byte2);
-        }
+        printer_status_ = byte2;
+        if (printer_) printer_->printer_status(byte2);
         return;
     }
     // A new keystroke only when the response level changed [doc PAI p.42].
@@ -323,6 +323,8 @@ void Station::begin_discovery(uint8_t st, bool, uint64_t now) {
     waiting_ = false;
     level_ = -1;
     printer_status_ = -1;
+    print_data_.clear();
+    print_pos_ = 0;
     mirror_ = DeviceMirror();
     keymap_.reset();
     type_mismatch_ = false;
@@ -519,16 +521,26 @@ void Station::plan_online_work(uint64_t) {
         for (Step& step : plan_flush(s, mirror_, alarm, flush_options())) queue_step(std::move(step));
         return;
     }
-    // Printer: SCS data goes as Write Data + Activate Write [doc PAI 3.5.3].
-    std::vector<uint8_t> scs;
-    if (!printer_ || !printer_->next_print_data(scs) || scs.empty()) return;
-    for (size_t pos = 0; pos < scs.size(); pos += timing_.printer_chunk) {
-        Step step;
-        step.load = {cmd::WriteData};
-        const size_t len = std::min(timing_.printer_chunk, scs.size() - pos);
-        step.payload.assign(scs.begin() + long(pos), scs.begin() + long(pos + len));
-        queue_step(std::move(step));
+    // Printer: SCS data goes as Write Data + Activate Write, one chunk at a
+    // time and only while the receive buffers are not full [doc PAI 3.5.3,
+    // 3.5.1.1.2.3].
+    if (!printer_) return;
+    if (print_pos_ >= print_data_.size()) {
+        print_data_.clear();
+        print_pos_ = 0;
+        if (!printer_->next_print_data(print_data_) || print_data_.empty()) return;
     }
+    if (printer_status_ >= 0 && (printer_status_ & printer_status::BuffersFull)) return;
+    Step step;
+    step.load = {cmd::WriteData};
+    const size_t len = std::min(timing_.printer_chunk, print_data_.size() - print_pos_);
+    step.payload.assign(print_data_.begin() + long(print_pos_), print_data_.begin() + long(print_pos_ + len));
+    print_pos_ += len;
+    const bool last = print_pos_ >= print_data_.size();
+    step.apply = [this, last](DeviceMirror&) {
+        if (last && printer_) printer_->data_delivered();
+    };
+    queue_step(std::move(step));
 }
 
 void Station::recover(uint8_t st, uint64_t now) {

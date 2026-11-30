@@ -65,13 +65,14 @@ void LocalDisplayPort::operator_action(const OperatorAction& a) {
     }
 }
 
-LocalController::LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing)
+LocalController::LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing,
+                                 PrintJobEnd print_job_end)
     : LinkScheduler(stations, timing) {
     // A station that can be either (StationType::Auto) gets both ports; the
     // one for what the device reports is used.
     for (const auto& s : this->stations()) {
         if (s->configured_type() != StationType::Display) {
-            printers_.emplace_back(s->address(), std::make_unique<LocalPrinterPort>());
+            printers_.emplace_back(s->address(), std::make_unique<LocalPrinterPort>(s->address(), print_job_end));
             s->attach_printer(printers_.back().second.get());
         }
         if (s->configured_type() != StationType::Printer) {
@@ -101,7 +102,14 @@ bool LocalPrinterPort::next_print_data(std::vector<uint8_t>& scs) {
     return true;
 }
 
-void LocalPrinterPort::printer_status(uint8_t byte2) { LOG_INFO("wsc", "printer status %02X", byte2); }
+void LocalPrinterPort::printer_status(uint8_t byte2) {
+    if (int(byte2) != status_) LOG_INFO("wsc", "station %u: printer status %02X", address_, byte2);
+    status_ = byte2;
+    if (watch_.status(byte2)) {
+        LOG_INFO("wsc", "station %u: print job printed", address_);
+        if (job_end_) job_end_(address_);
+    }
+}
 
 std::string LocalController::describe() const {
     std::string out = LinkScheduler::describe();
@@ -110,13 +118,14 @@ std::string LocalController::describe() const {
     return out;
 }
 
-std::unique_ptr<TwinaxHost> make_local_controller(const TwinaxConfig& twinax, std::string& error) {
+std::unique_ptr<TwinaxHost> make_local_controller(const TwinaxConfig& twinax, std::string& error,
+                                                  PrintJobEnd print_job_end) {
     const std::vector<StationConfig> stations = twinax.effective_stations();
     if (stations.empty()) {
         error = "twinax host 'wsc' needs at least one station";
         return nullptr;
     }
-    return std::make_unique<LocalController>(stations);
+    return std::make_unique<LocalController>(stations, WscTiming(), std::move(print_job_end));
 }
 
 } // namespace wsc

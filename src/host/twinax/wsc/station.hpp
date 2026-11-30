@@ -132,6 +132,8 @@ private:
     unsigned misses_ = 0;            // consecutive no-responses
     int level_ = -1;                 // last response level (-1 = none yet)
     int printer_status_ = -1;
+    std::vector<uint8_t> print_data_;   // SCS being sent to the printer
+    size_t print_pos_ = 0;
     uint64_t flushed_generation_ = ~uint64_t(0);
     bool announced_ = false;         // device_ready() was sent to the session
     bool poll_soon_ = false;         // a key arrived: poll again without waiting

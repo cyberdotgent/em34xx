@@ -73,9 +73,16 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     c.toggle = !c.toggle;
     ++c.polls;
     TwinaxMessage resp;
-    if (reg_[5] & 0x0C) {
+    // Two frames when register 5 (descriptor +A) has bit 2 or 3, or on a
+    // three-channel board bit 6 too: the 3486 family's printer on the third
+    // channel answers with 43 there [observed; the loop-back test's
+    // two-frame values are 06, 0B and 42].
+    const uint8_t two_frames = ch_.size() > 2 ? 0x4C : 0x0C;
+    if (reg_[5] & two_frames) {
         resp.push_back(TwinaxFrame{status, c.address});
-        resp.push_back(TwinaxFrame{reg_[(7 + ch) & 0x0F], 7});
+        // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the
+        // third channel: its poll program loads 2002A [observed]).
+        resp.push_back(TwinaxFrame{reg_[ch == 2 ? 0x0A : 7 + ch], 7});
     } else {
         resp.push_back(TwinaxFrame{status, 7});
     }

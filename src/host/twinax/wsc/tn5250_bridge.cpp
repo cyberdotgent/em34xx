@@ -152,36 +152,171 @@ std::string DisplayStationPort::describe() const {
 }
 
 // ---------------------------------------------------------------------------
-// Printer stub
+// PrinterStationPort
 
-void NullPrinterSession::set_device_ready(bool ready) {
-    if (!ready || logged_) return;
-    logged_ = true;
-    LOG_WARN("tn5250", "station %u: printer found, but TN5250 printer sessions are not implemented yet; "
-                       "it is polled for status and receives no data",
-             station_.address);
+PrinterStationPort::PrinterStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt)
+    : station_(std::move(station)), cfg_(std::move(cfg)), opt_(opt),
+      cycle_(SessionCycle::Hooks{[this] { return phase(); },
+                                 [this] {
+                                     new_client();
+                                     LOG_INFO("tn5250", "station %u: printer session to %s:%u%s, device %s",
+                                              station_.address, cfg_.host.c_str(), cfg_.port,
+                                              cfg_.tls ? " (TLS)" : "",
+                                              cfg_.device_name.empty() ? "(host assigned)"
+                                                                       : cfg_.device_name.c_str());
+                                     std::string error;
+                                     if (!client_->start(error))
+                                         LOG_ERROR("tn5250", "station %u: %s", station_.address, error.c_str());
+                                 },
+                                 [this] {
+                                     client_.reset();
+                                     reset_stream();
+                                 },
+                                 [this] { return client_ ? client_->last_error() : std::string(); },
+                                 format("station %u printer", station_.address)},
+             SessionCycleOptions{opt.reconnect, opt.reconnect_min_ms, opt.reconnect_max_ms}) {}
+
+PrinterStationPort::~PrinterStationPort() = default;
+
+void PrinterStationPort::new_client() {
+    client_ = std::make_unique<tn5250::PrinterClient>(cfg_, transport_for(opt_, station_));
+    reset_stream();
+    if (opt_.tls_trust) {
+        const tn5250::TlsTrustHandler ask = opt_.tls_trust;
+        const unsigned address = station_.address;
+        client_->set_tls_trust_handler([ask, address](const tn5250::TlsTrustRequest& req) {
+            tn5250::TlsTrustRequest r = req;
+            r.station = address;
+            return ask(r);
+        });
+    }
 }
+
+SessionPhase PrinterStationPort::phase() const {
+    if (!client_) return SessionPhase::Idle;
+    switch (client_->state()) {
+    case tn5250::ConnState::Idle: return SessionPhase::Idle;
+    case tn5250::ConnState::Connecting:
+    case tn5250::ConnState::Negotiating: return SessionPhase::Connecting;
+    case tn5250::ConnState::Ready: return SessionPhase::Ready;
+    case tn5250::ConnState::Closed:
+    case tn5250::ConnState::Failed: return SessionPhase::Down;
+    }
+    return SessionPhase::Down;
+}
+
+bool PrinterStationPort::connected() const { return phase() == SessionPhase::Ready; }
 
 void PrinterStationPort::device_ready(const StationIdentity& id) {
     ready_ = true;
     LOG_INFO("wsc", "station %u: printer type %s", id.address, printer_type_name(id.device_id));
-    session_->set_device_ready(true);
+    cycle_.terminal_on_line();
 }
 
 void PrinterStationPort::device_lost() {
     ready_ = false;
-    session_->set_device_ready(false);
+    status_ = -1;
+    cycle_.terminal_off_line();
+}
+
+void PrinterStationPort::terminal_reset() {
+    ready_ = false;
+    status_ = -1;
+    cycle_.terminal_reset();
+}
+
+void PrinterStationPort::reset_stream() {
+    buffer_.clear();
+    job_ends_.clear();
+    received_ = given_ = 0;
+    in_flight_ = 0;
+    job_printing_ = false;
+    watch_.reset();
+}
+
+void PrinterStationPort::pump(uint64_t now_ns) {
+    now_ns_ = now_ns;
+    if (!client_) return;
+    client_->pump();
+    tn5250::PrintRecord rec;
+    while (buffer_.size() < kMaxBuffered && client_->take(rec)) {
+        ++records_;
+        buffer_.insert(buffer_.end(), rec.scs.begin(), rec.scs.end());
+        received_ += rec.scs.size();
+        if (rec.ends_spooled_file()) job_ends_.push_back(received_);
+        last_record_ns_ = now_ns;
+        client_->complete();
+    }
+}
+
+void PrinterStationPort::tick() {
+    // The session is opened for a printer the controller has found, and
+    // closed when it goes.
+    if (ready_ || phase() != SessionPhase::Idle) cycle_.tick();
 }
 
 bool PrinterStationPort::next_print_data(std::vector<uint8_t>& scs) {
-    if (!session_->take_scs(scs)) return false;
-    session_->acknowledge();   // TODO(printer): acknowledge on the printer's print-complete status
-    return true;
+    if (in_flight_ || job_printing_ || buffer_.empty()) return false;
+    // Up to the end of the next spooled file.
+    size_t n = buffer_.size();
+    const bool to_job_end = !job_ends_.empty() && job_ends_.front() - given_ <= n;
+    if (to_job_end) n = size_t(job_ends_.front() - given_);
+    const bool quiet = now_ns_ - last_record_ns_ >= kQuietNs;
+    if (!to_job_end && !quiet) {   // more may come: whole chunks only
+        const size_t chunk = opt_.timing.printer_chunk;
+        n -= n % chunk;
+        if (n == 0) return false;
+    }
+    scs.assign(buffer_.begin(), buffer_.begin() + long(n));
+    buffer_.erase(buffer_.begin(), buffer_.begin() + long(n));
+    in_flight_ = n;
+    return n != 0;
+}
+
+void PrinterStationPort::data_delivered() {
+    given_ += in_flight_;
+    in_flight_ = 0;
+    if (!job_ends_.empty() && job_ends_.front() <= given_) {
+        job_ends_.pop_front();
+        job_printing_ = true;
+        watch_.delivered();
+    }
 }
 
 void PrinterStationPort::printer_status(uint8_t byte2) {
+    namespace ps = printer_status;
+    const uint8_t notable = ps::InvalidCode | ps::InvalidParameter | ps::CancelRequest | ps::NotReady |
+                            ps::EndOfForms | ps::GraphicCheck;
+    if (status_ < 0 || ((uint8_t(status_) ^ byte2) & notable))
+        if (byte2 & notable) LOG_WARN("wsc", "station %u: printer status %02X", station_.address, byte2);
     status_ = byte2;
-    session_->report_status(byte2);
+    if (!watch_.status(byte2)) return;
+    job_printing_ = false;
+    ++jobs_;
+    LOG_INFO("wsc", "station %u: spooled file printed", station_.address);
+    if (opt_.print_job_end) opt_.print_job_end(station_.address);
+}
+
+std::string PrinterStationPort::state_name() const {
+    if (!ready_) return "not on line";
+    if (cycle_.stopped()) return "disconnected";
+    return client_ ? tn5250::conn_state_name(client_->state()) : "idle";
+}
+
+std::string PrinterStationPort::last_error() const { return client_ ? client_->last_error() : std::string(); }
+
+std::string PrinterStationPort::describe() const {
+    std::string out = format("station %u printer: session %s to %s:%u, device %s, status %s, %llu record(s), "
+                             "%llu spooled file(s)%s",
+                             station_.address, state_name().c_str(), cfg_.host.c_str(), cfg_.port,
+                             client_ && !client_->device().empty() ? client_->device().c_str()
+                             : cfg_.device_name.empty()            ? "(host assigned)"
+                                                                   : cfg_.device_name.c_str(),
+                             status_ < 0 ? "-" : format("%02X", status_).c_str(), (unsigned long long)records_,
+                             (unsigned long long)jobs_, job_printing_ ? ", printing a spooled file" : "");
+    const std::string err = last_error();
+    if (!err.empty()) out += ", last error: " + err;
+    return out + "\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +338,8 @@ Tn5250Bridge::Tn5250Bridge(const TwinaxConfig& twinax, const Tn5250Config& tn525
             displays_.push_back(std::move(port));
         }
         if (sc.type != StationType::Display) {
-            auto port = std::make_unique<PrinterStationPort>(std::make_unique<NullPrinterSession>(sc));
+            auto port = std::make_unique<PrinterStationPort>(
+                sc, station_session_config(tn5250, sc, false, opt_.terminal_type), opt_);
             s->attach_printer(port.get());
             if (sc.type == StationType::Printer) s->set_plugged(false, 0);
             printers_.emplace_back(uint8_t(sc.address), std::move(port));
@@ -228,7 +364,8 @@ void Tn5250Bridge::advance(uint64_t emu_ns) {
     for (auto& p : printers_) {
         Station* s = sched_.station(p.first);
         if (s->configured_type() == StationType::Printer) s->set_plugged(any_connected, sched_.now());
-        p.second->pump();
+        p.second->tick();
+        p.second->pump(sched_.now());
     }
 }
 
@@ -236,9 +373,11 @@ void Tn5250Bridge::terminal_reset() {
     // Every station leaves the line with the terminal; sessions it used end
     // and new ones start when the machine runs again.
     for (auto& d : displays_) d->terminal_reset();
-    for (auto& p : printers_)
+    for (auto& p : printers_) {
+        p.second->terminal_reset();
         if (sched_.station(p.first)->configured_type() == StationType::Printer)
             sched_.station(p.first)->set_plugged(false, sched_.now());
+    }
 }
 
 bool Tn5250Bridge::hold(uint8_t address) {
@@ -265,11 +404,7 @@ std::string Tn5250Bridge::describe() const {
     std::string out = "twinax: TN5250 bridge\n";
     out += sched_.describe();
     for (const auto& d : displays_) out += "  " + d->describe();
-    for (const auto& p : printers_)
-        out += format("  station %u printer: cable %s (with the display sessions), session not implemented "
-                      "(placeholder), %s, status %02X\n",
-                      p.first, sched_.station(p.first)->plugged() ? "plugged" : "unplugged",
-                      p.second->ready() ? "on line" : "not on line", p.second->last_status());
+    for (const auto& p : printers_) out += "  " + p.second->describe();
     return out;
 }
 
@@ -298,7 +433,11 @@ std::vector<TwinaxSessionStatus> Tn5250Bridge::session_status() const {
         TwinaxSessionStatus st;
         st.address = p.first;
         st.printer = true;
-        st.state = p.second->ready() ? "on line (no session)" : "not on line";
+        st.connected = p.second->connected();
+        st.state = p.second->state_name();
+        st.peer = format("%s:%u", p.second->config().host.c_str(), p.second->config().port);
+        st.tls = p.second->config().tls;
+        st.error = p.second->last_error();
         out.push_back(st);
     }
     return out;

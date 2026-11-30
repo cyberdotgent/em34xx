@@ -112,9 +112,56 @@ public:
     virtual void operator_action(const OperatorAction& action) = 0;
 };
 
-// Printer sessions. Discovery and identification are complete; the data
-// path is an extension point: the engine hands over SCS byte strings and
-// the controller transfers them with Write Data / Activate Write.
+// The printer's second poll-response byte [doc PAI 3.5.1.1.2, fig. 72].
+namespace printer_status {
+constexpr uint8_t InvalidCode = 0x80;      // invalid SCS control code
+constexpr uint8_t InvalidParameter = 0x40;
+constexpr uint8_t BuffersFull = 0x20;      // receive buffers full: send no data
+constexpr uint8_t PrintComplete = 0x10;    // everything received is printed; Activate Write clears it
+constexpr uint8_t CancelRequest = 0x08;
+constexpr uint8_t NotReady = 0x04;         // print mechanism not ready (5256)
+constexpr uint8_t EndOfForms = 0x02;
+constexpr uint8_t GraphicCheck = 0x01;
+} // namespace printer_status
+
+// Whether data delivered to a printer has been printed: Print Complete goes
+// off when the printer takes the Activate Write and on again once it has
+// printed everything [doc PAI 3.5.1.1.2.4]. Data the printer finishes
+// between two polls never shows the bit off; Print Complete on for
+// kSettlePolls polls in a row counts as printed too [hypothesis].
+class PrintCompleteWatch {
+public:
+    static constexpr unsigned kSettlePolls = 40;   // 1 s of 25 ms polls
+    void delivered() {
+        armed_ = true;
+        seen_off_ = false;
+        on_polls_ = 0;
+    }
+    bool armed() const { return armed_; }
+    // From each poll; true once, when the delivered data has been printed.
+    bool status(uint8_t byte2) {
+        if (!armed_) return false;
+        if (!(byte2 & printer_status::PrintComplete)) {
+            seen_off_ = true;
+            on_polls_ = 0;
+            return false;
+        }
+        if (!seen_off_ && ++on_polls_ < kSettlePolls) return false;
+        armed_ = false;
+        return true;
+    }
+    void reset() { armed_ = false; }
+
+private:
+    bool armed_ = false;
+    bool seen_off_ = false;
+    unsigned on_polls_ = 0;
+};
+
+// A printer session. The controller asks it for SCS data when it has none
+// left to send, transfers it with Write Data / Activate Write in chunks
+// while the printer's buffers are not full, and says when the last chunk
+// is delivered.
 class PrinterSessionPort {
 public:
     virtual ~PrinterSessionPort() = default;
@@ -122,9 +169,10 @@ public:
     virtual void device_lost() = 0;
     // SCS data to print; return false when there is none.
     virtual bool next_print_data(std::vector<uint8_t>& scs) = 0;
-    // The printer's second poll-response byte, whenever it changes
-    // [doc PAI 3.5.1.1.2: invalid SCS code/parameter, buffers full,
-    // print complete, cancel, not ready, end of forms, graphic check].
+    // Everything next_print_data() gave has gone to the printer.
+    virtual void data_delivered() {}
+    // The printer's second poll-response byte (printer_status::), from
+    // every poll while the printer is on line.
     virtual void printer_status(uint8_t byte2) = 0;
 };
 

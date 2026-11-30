@@ -34,10 +34,9 @@
 //     this file only connects it to a station and a tn5250::Client.
 //
 // Printer stations are discovered, identified and polled while at least
-// one display session of the bridge is connected (the cable is shared), and
-// get a placeholder printer session (NullPrinterSession) that accepts
-// nothing and logs once that printer sessions are not implemented. A real
-// tn5250::PrinterSession plugs in through PrinterStationPort.
+// one display session of the bridge is connected (the cable is shared).
+// Once a station has identified itself as a printer it gets a TN5250
+// printer session (tn5250/printer_client.hpp; docs/printing.md).
 #pragma once
 
 #include "host/host_config.hpp"
@@ -47,11 +46,13 @@
 #include "host/twinax/wsc/session_port.hpp"
 #include "host/twinax/wsc/tn5250_adapter.hpp"
 #include "tn5250/client.hpp"
+#include "tn5250/printer_client.hpp"
 #include "tn5250/session_api.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -71,6 +72,10 @@ struct BridgeOptions {
     // (tn5250/tls_trust.hpp); the request carries the station address.
     // Called on the session's I/O thread. Unset: the configuration decides.
     tn5250::TlsTrustHandler tls_trust;
+    // A spooled file has been printed: its last record reached the printer
+    // and the printer reported it printed. Called on the emulation thread
+    // with the station's address.
+    std::function<void(unsigned station)> print_job_end;
     // Tests replace the network: one transport per session start.
     std::function<std::unique_ptr<tn5250::Transport>(const StationConfig&, std::string& error)> transport;
 };
@@ -135,40 +140,68 @@ private:
     SessionCycle cycle_;
 };
 
-// Placeholder printer session: accepts nothing, logs once.
-// TODO(printer): replace with a TN5250 printer session (RFC 4777 sections
-// 8-10, SCS data) behind the same tn5250::PrinterSession interface.
-class NullPrinterSession : public tn5250::PrinterSession {
-public:
-    explicit NullPrinterSession(StationConfig station) : station_(std::move(station)) {}
-    void pump() override {}
-    bool take_scs(std::vector<uint8_t>&) override { return false; }
-    void acknowledge() override {}
-    void report_status(uint16_t) override {}
-    void set_device_ready(bool ready) override;
-
-private:
-    StationConfig station_;
-    bool logged_ = false;
-};
-
-// Connects a tn5250::PrinterSession to a printer station's PrinterSessionPort.
+// A printer station's PrinterSessionPort: owns the TN5250 printer session
+// (tn5250::PrinterClient, a fresh one per connection), opened once the
+// station has identified itself as a printer.
+//
+// Like a real controller it buffers what the host sends: a print record
+// is acknowledged (Print Complete) once it is in the buffer (up to
+// kMaxBuffered bytes), and the printer gets the stream in full chunks, not
+// record by record. Record boundaries mean nothing to the printer, and a
+// short transfer of its own can upset it (observed: a 3487 stops after the
+// host's 13-byte setup record sent alone). A short chunk goes only at the
+// end of a spooled file or when the host has sent nothing for
+// kQuietNs. Nothing beyond the end of a spooled file goes to the printer
+// before the printer has printed it, so jobs stay apart
+// (PrintCompleteWatch, BridgeOptions::print_job_end).
 class PrinterStationPort : public PrinterSessionPort {
 public:
-    explicit PrinterStationPort(std::unique_ptr<tn5250::PrinterSession> session) : session_(std::move(session)) {}
+    PrinterStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt);
+    ~PrinterStationPort() override;
+
+    // PrinterSessionPort.
     void device_ready(const StationIdentity& id) override;
     void device_lost() override;
     bool next_print_data(std::vector<uint8_t>& scs) override;
+    void data_delivered() override;
     void printer_status(uint8_t byte2) override;
 
-    void pump() { session_->pump(); }
+    static constexpr size_t kMaxBuffered = 64 * 1024;
+    static constexpr uint64_t kQuietNs = 200'000'000;   // emulated
+
+    void pump(uint64_t now_ns);
+    void tick();             // session lifecycle (host/session_cycle.hpp)
+    void terminal_reset();
     bool ready() const { return ready_; }
-    uint8_t last_status() const { return status_; }
+    bool connected() const;  // the host started the printer session
+    std::string describe() const;
+    std::string state_name() const;
+    std::string last_error() const;
+    const Tn5250Config& config() const { return cfg_; }
 
 private:
-    std::unique_ptr<tn5250::PrinterSession> session_;
+    void new_client();
+    SessionPhase phase() const;
+
+    StationConfig station_;
+    Tn5250Config cfg_;
+    const BridgeOptions& opt_;
+    std::unique_ptr<tn5250::PrinterClient> client_;
+    SessionCycle cycle_;
+    void reset_stream();
+
     bool ready_ = false;
-    uint8_t status_ = 0;
+    int status_ = -1;
+    std::vector<uint8_t> buffer_;       // SCS from the host, not yet given to the printer
+    std::deque<uint64_t> job_ends_;     // stream offsets where spooled files end
+    uint64_t received_ = 0;             // stream bytes from the host
+    uint64_t given_ = 0;                // ... handed to the controller
+    size_t in_flight_ = 0;              // handed out, not yet delivered
+    uint64_t last_record_ns_ = 0;
+    uint64_t now_ns_ = 0;
+    bool job_printing_ = false;         // a spooled file's end is delivered; waiting for print complete
+    PrintCompleteWatch watch_;
+    uint64_t records_ = 0, jobs_ = 0;
 };
 
 class Tn5250Bridge : public TwinaxHost {

@@ -271,9 +271,21 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   line positioned with `ESC & a 0 C` / `ESC & a + 0 H` and ended with
   CR CR LF; the page ends with `ESC & a 0 G`, not a form feed. em34xx's
   printer (docs/pcl.md) renders it as the two lines and nothing else.
-- Not yet tried: the other printer types, the 3812-SCS emulation, the
-  Two-Display-Printer mode (the third channel), the 3486 itself, and
-  graphics.
+- **Channel.** In Display-Printer mode the printer's address is on the
+  third channel (observed: the address set in setup appears there; channel
+  1 keeps the power-on value `03` in descriptor `+A`). The third channel's
+  poll program loads descriptor `+A` into `20025` (`43` once on line) and
+  `+D`, the printer status, into `2002A` (`5D 2A`); the engine therefore
+  answers with two frames for bit 6 of `20025` on a three-channel board and
+  takes byte 2 of the third channel from `2002A` (observed). The firmware
+  posts `10` (print complete) when idle and after a job, `00` while
+  printing, `20` while its receive buffers are full (observed).
+- **From IBM i** (TN5250 printer session, OS/400 V4R4; docs/printing.md):
+  the host's SCS for an IBM-3812-1 prints as PCL, two spooled files as two
+  jobs (observed). A `DSPLIB` listing makes the printer report invalid SCS
+  parameter (`40`) and stop (observed; not analysed).
+- Not yet tried: the other printer types, the 3812-SCS emulation choice,
+  the Two-Display-Printer mode, the 3486 itself, and graphics.
 
 ## Display test
 

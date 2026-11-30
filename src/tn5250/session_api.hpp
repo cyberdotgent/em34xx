@@ -307,24 +307,33 @@ public:
 };
 
 // ---------------------------------------------------------------------------
-// Printer stations (not implemented)
+// Printer stations
 //
-// TODO(printer): a TN5250 printer session (RFC 4777 sections 8-10:
-// terminal type IBM-3812-1 etc., the startup response record, SCS data in
-// Print records, and the client's acknowledgement / error records). The
-// shape the controller would consume:
+// A TN5250 printer session (RFC 4777 sections 8-11; tn5250/printer_client.hpp)
+// as the controller sees it. The host sends print records of SCS data and
+// waits for Print Complete before the next one. A spooled file's data
+// arrives as one chain, from a record marked first of chain to a record
+// marked last of chain; setup records and the alignment sample come as
+// chains of one record each (measured, docs/printing.md, "Job boundaries").
+
+struct PrintRecord {
+    std::vector<uint8_t> scs;
+    bool first_of_chain = false;
+    bool last_of_chain = false;
+    // The end of a spooled file: the last record of a longer chain.
+    bool ends_spooled_file() const { return last_of_chain && !first_of_chain; }
+};
+
 class PrinterSession {
 public:
     virtual ~PrinterSession() = default;
     virtual void pump() = 0;
-    // Next chunk of SCS data for the printer; false if none is queued.
-    virtual bool take_scs(std::vector<uint8_t>& out) = 0;
-    // The printer accepted everything handed out so far.
-    virtual void acknowledge() = 0;
-    // The printer reported a problem (intervention required, paper out...);
-    // `code` is the 5250 printer status to forward to the host.
-    virtual void report_status(uint16_t code) = 0;
-    virtual void set_device_ready(bool ready) = 0;
+    // The next print record, once the one taken before is complete(); false
+    // while there is none.
+    virtual bool take(PrintRecord& out) = 0;
+    // The printer has taken the record taken last: Print Complete goes to
+    // the host, which then sends the next.
+    virtual void complete() = 0;
 };
 
 } // namespace tn5250

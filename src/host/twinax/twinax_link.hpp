@@ -65,7 +65,11 @@ private:
 using Tn5250HostFactory = std::function<std::unique_ptr<TwinaxHost>(const TwinaxConfig&, const Tn5250Config&,
                                                                     std::string& error)>;
 
+// Told, on the emulation thread, that a printer station has printed a job.
+using PrintJobEnd = std::function<void(unsigned station)>;
+
 std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
-                                             std::string& error, const Tn5250HostFactory& tn5250_factory = nullptr);
+                                             std::string& error, const Tn5250HostFactory& tn5250_factory = nullptr,
+                                             PrintJobEnd print_job_end = nullptr);
 
 } // namespace em34xx

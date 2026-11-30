@@ -278,6 +278,7 @@ bool Application::build_machine() {
     if (page_sink_ || !cfg_.printer_capture.empty()) {
         auto printer = std::make_unique<HostPrinter>(page_sink_.get());
         if (!cfg_.printer_capture.empty() && !printer->capture_to(cfg_.printer_capture, error)) return fail(error);
+        host_printer_ = printer.get();
         printer_ = std::move(printer);
     }
     std::unique_ptr<Machine> machine = make_machine(*model_, cfg_.terminal, error);
@@ -292,10 +293,16 @@ bool Application::build_machine() {
     // The front end's TLS trust handler (HostLink::set_tls_trust_handler)
     // reaches each new bridge through the broker.
     auto trust = std::make_shared<TlsTrustBroker>();
-    Tn5250HostFactory bridge = [bridge_variant, trust](const TwinaxConfig& tw, const Tn5250Config& tn, std::string& err) {
+    // A controller says when a printer station has printed a host's job.
+    PrintJobEnd job_end = [this](unsigned) {
+        if (host_printer_) host_printer_->end_of_job();
+    };
+    Tn5250HostFactory bridge = [bridge_variant, trust, job_end](const TwinaxConfig& tw, const Tn5250Config& tn,
+                                                                std::string& err) {
         wsc::BridgeOptions bo;
         bo.terminal_type = bridge_variant->load()->tn5250_type;
         bo.tls_trust = trust->for_new_bridge();
+        bo.print_job_end = job_end;
         return wsc::make_tn5250_bridge(tw, tn, std::move(bo), err);
     };
     CoaxHostFactory coax = [bridge_variant, trust](const Tn5250Config& tn,
@@ -322,7 +329,7 @@ bool Application::build_machine() {
     // The controller for the model's line.
     std::unique_ptr<LineHost> host;
     if (info.line == LineKind::Twinax) {
-        host = make_twinax_host(local_controller_stations(cfg_.twinax, info), cfg_.tn5250, error, bridge);
+        host = make_twinax_host(local_controller_stations(cfg_.twinax, info), cfg_.tn5250, error, bridge, job_end);
         if (!host) return fail(error);
     } else if (info.line == LineKind::Coax && cfg_.twinax.host == TwinaxHostKind::Tn5250) {
         // A host given at start-up: the CUT controller with a TN3270 session.

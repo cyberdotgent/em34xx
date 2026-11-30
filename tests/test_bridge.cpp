@@ -6,6 +6,7 @@
 #include "tn5250_test_util.hpp"
 
 #include "host/twinax/wsc/tn5250_bridge.hpp"
+#include "tn5250/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "tn5250/telnet.hpp"
 #include "tn5250/transport.hpp"
@@ -93,6 +94,15 @@ private:
 Bytes negotiation() {
     return {IAC, DO, OPT_TTYPE, IAC, SB, OPT_TTYPE, TT_SEND, IAC, SE, IAC, DO, OPT_EOR, IAC, WILL, OPT_EOR,
             IAC, DO, OPT_BINARY, IAC, WILL, OPT_BINARY};
+}
+
+// A printer session's negotiation: the host also asks for the environment
+// (NEW-ENVIRON SEND, RFC 4777 section 9).
+Bytes printer_negotiation() {
+    Bytes b = {IAC, DO, 39, IAC, SB, 39, 1, IAC, SE};
+    const Bytes n = negotiation();
+    b.insert(b.end(), n.begin(), n.end());
+    return b;
 }
 
 Bytes framed_record(const Bytes& data, uint8_t opcode = em34xx::tn5250::kOpPutGet) {
@@ -197,12 +207,14 @@ TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the 
     tn.port = 2323;
 
     auto server = std::make_shared<ServerScript>();
+    auto printer_server = std::make_shared<ServerScript>();   // the printer's own session
     int connects = 0;
     std::vector<std::string> station_devnames;
     BridgeOptions opt;
     opt.terminal_type = "IBM-3477-FG";
     opt.reconnect_min_ms = 400;
     opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        if (st.type == StationType::Printer) return std::make_unique<ScriptTransport>(printer_server);
         ++connects;
         station_devnames.push_back(st.device_name);
         return std::make_unique<ScriptTransport>(server);
@@ -252,10 +264,15 @@ TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the 
     const Bytes neg = server->sent();
     CHECK(contains(neg, "IBM-3477-FG"));
 
-    // The printer is identified and polled; its placeholder takes no data.
+    // The printer is identified and polled, and opens its own printer
+    // session (RFC 4777: IBM-3812-1, its DEVNAME); nothing is printed yet.
     REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+    printer_server->push(printer_negotiation());
+    REQUIRE(b.run_until([&] {
+        const Bytes ps = printer_server->sent();
+        return contains(ps, "IBM-3812-1") && contains(ps, "EM34XXP");
+    }));
     CHECK(p.printed().empty());
-    CHECK(bridge.describe().find("session not implemented (placeholder), on line") != std::string::npos);
 
     // Type 'a' (monocase field: A) and Enter on the station's keyboard.
     REQUIRE(b.run_until([&] { return (f.indicators() & 0x02) == 0; }));   // keyboard unlocked
@@ -636,4 +653,133 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
         CHECK(st[1].address == 1);
         CHECK(st[1].printer == printer);
     }
+}
+
+namespace {
+// RFC 4777 section 10: a startup response record with code `code`.
+Bytes startup_response(const char* code) {
+    Bytes r = {0x00, 0x49, 0x12, 0xA0, 0x90, 0x00, 0x05, 0x60, 0x06, 0x00, 0x20, 0xC0, 0x00, 0x3D, 0x00, 0x00};
+    const em34xx::tn5250::CodePage* cp = em34xx::tn5250::CodePage::find("37");
+    auto put = [&](const std::string& s, size_t n) {
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t e = 0x40;
+            if (i < s.size()) cp->from_unicode(char32_t(s[i]), e);
+            r.push_back(e);
+        }
+    };
+    put(code, 4);
+    put("TESTSYS", 8);
+    put("EM34XXP", 10);
+    r.resize(0x49, 0x00);
+    return em34xx::tn5250::TelnetCodec::frame(r);
+}
+
+// RFC 4777 section 11: a print record (flow 0101, header length 0A).
+Bytes print_record(const Bytes& scs, uint8_t flags) {
+    Bytes r = {0, 0, 0x12, 0xA0, 0x01, 0x01, 0x0A, flags, 0x00, 0x01, 0, 0, 0, 0, 0, 0};
+    r.insert(r.end(), scs.begin(), scs.end());
+    r[0] = uint8_t(r.size() >> 8);
+    r[1] = uint8_t(r.size());
+    return em34xx::tn5250::TelnetCodec::frame(r);
+}
+
+size_t print_completes(const Bytes& sent) {
+    const Bytes pc = {0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, 0x01};
+    size_t n = 0;
+    for (auto it = sent.begin(); (it = std::search(it, sent.end(), pc.begin(), pc.end())) != sent.end(); ++it) ++n;
+    return n;
+}
+} // namespace
+
+TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledges what is printed") {
+    TwinaxConfig tw;
+    tw.host = TwinaxHostKind::Tn5250;
+    tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
+    Tn5250Config tn;
+    tn.host = "ibmi.example";
+
+    auto server = std::make_shared<ServerScript>();
+    auto printer_server = std::make_shared<ServerScript>();
+    std::vector<unsigned> jobs;
+    BridgeOptions opt;
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
+    };
+    opt.print_job_end = [&](unsigned station) { jobs.push_back(station); };
+    std::string err;
+    auto host = make_tn5250_bridge(tw, tn, opt, err);
+    REQUIRE(host);
+    auto& bridge = static_cast<Tn5250Bridge&>(*host);
+
+    Bench b(bridge);
+    FakeStation f(0);
+    FakeStationOptions popt;
+    popt.type = StationType::Printer;
+    FakeStation p(1, popt);
+    p.printer_status = 0x10;   // print complete: an idle printer
+    b.plug(f);
+    b.plug(p);
+    server->push(negotiation());
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+
+    printer_server->push(printer_negotiation());
+    printer_server->push(startup_response("I902"));
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->connected(); }));
+
+    // A setup record, a chain of its own (first and last of chain): not a
+    // spooled file. Then one spooled file: data (first of chain), then the
+    // null record (last).
+    const Bytes setup = {0x2B, 0xD2, 0x03, 0x45, 0xFF};
+    printer_server->push(print_record(setup, 0x18));
+    const Bytes data = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6, 0x15, 0x0C};   // HELLO NL FF
+    printer_server->push(print_record(data, 0x10));
+    REQUIRE(b.run_until([&] { return p.printed().size() >= setup.size() + data.size(); }));
+    CHECK(std::equal(setup.begin(), setup.end(), p.printed().begin()));
+    CHECK(std::equal(data.begin(), data.end(), p.printed().begin() + long(setup.size())));
+    // Acknowledged once the controller has it buffered, printed or not: a
+    // printer holds a partial page until more data arrives.
+    p.printer_status = 0x00;   // printing
+    REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 2; }));
+    CHECK(jobs.empty());
+    printer_server->push(print_record({0x00}, 0x08));
+    REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 3; }));
+    // The spooled file ends when the printer has printed everything.
+    b.run_for_emulated(2'000'000'000);
+    CHECK(jobs.empty());
+    p.printer_status = 0x10;
+    REQUIRE(b.run_until([&] { return jobs.size() == 1; }));
+    CHECK(jobs == std::vector<unsigned>{1});
+    CHECK(bridge.describe().find("1 spooled file(s)") != std::string::npos);
+}
+
+TEST_CASE("tn5250 bridge: a printer session the host refuses fails with its code") {
+    TwinaxConfig tw;
+    tw.host = TwinaxHostKind::Tn5250;
+    tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
+    Tn5250Config tn;
+    tn.host = "ibmi.example";
+    auto server = std::make_shared<ServerScript>();
+    auto printer_server = std::make_shared<ServerScript>();
+    BridgeOptions opt;
+    opt.reconnect = false;
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
+    };
+    std::string err;
+    auto host = make_tn5250_bridge(tw, tn, opt, err);
+    REQUIRE(host);
+    auto& bridge = static_cast<Tn5250Bridge&>(*host);
+    Bench b(bridge);
+    FakeStation f(0);
+    FakeStationOptions popt;
+    popt.type = StationType::Printer;
+    FakeStation p(1, popt);
+    b.plug(f);
+    b.plug(p);
+    server->push(negotiation());
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+    printer_server->push(printer_negotiation());
+    printer_server->push(startup_response("8902"));   // device not available
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->last_error().find("8902") != std::string::npos; }));
+    CHECK_FALSE(bridge.printer(1)->connected());
 }

@@ -485,3 +485,32 @@ TEST_CASE("twinax engine: 3477 loopback test registers") {
     regs.twinax_write(0x15, 0x0C);
     CHECK(r.desc16(0, 6) == 0x2100);
 }
+
+TEST_CASE("twinax engine: the third channel answers with two frames for bit 6") {
+    Rig r(3);
+    // The third channel's poll program as the 3487 installs it
+    // (kLinkLayout3486.third_programs, class 80 = program 2): byte 2 in
+    // register 0A [observed]; its descriptor follows the first two.
+    const uint8_t prog[] = {0x5A, 0x25, 0x5D, 0x2A, 0x5C, 0x26, 0x58, 0x24, 0xC0, 0x5F, 0x3B, 0x84};
+    for (size_t i = 0; i < sizeof prog; ++i) r.bus.poke8(uint32_t(0x200 + 32 * 2 + i), prog[i]);
+    r.eng->set_station_address(2, 1);
+    r.eng->set_channel_enabled(2, true);
+    r.desc(2, 0x0C, 0x00);
+    r.desc(2, 0x0D, 0x10);   // a printer's status: print complete
+    // 03: one frame, as before Set Mode.
+    r.desc(2, 0x0A, 0x03);
+    CHECK(r.send(poll(1)).size() == 1);
+    // 43, a 3487's printer on line [observed]: two frames.
+    r.desc(2, 0x0A, 0x43);
+    const TwinaxMessage resp = r.send(poll(1));
+    REQUIRE(resp.size() == 2);
+    CHECK(resp[0].address == 1);
+    CHECK(resp[1].data == 0x10);
+}
+
+TEST_CASE("twinax engine: bit 6 is not a two-frame bit on a two-channel board") {
+    Rig r;
+    r.desc(0, 0x0C, 0x00);
+    r.desc(0, 0x0A, 0x42);
+    CHECK(r.send(poll(2)).size() == 1);
+}

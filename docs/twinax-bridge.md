@@ -130,8 +130,8 @@ it for a session the terminal can run as a display or as its printer
 profile does not repeat it. The bridge gives such a station both a display
 session and a printer port. Because the session is the cable, its display
 session opens before the device has answered. A printer found there leaves
-that display session unused (a known gap until printer sessions exist,
-v0.5) and is reported as a printer in the session status.
+that display session unused, gets its printer session (docs/printing.md)
+and is reported as a printer in the session status.
 
 ### Per-station state machine
 
@@ -186,14 +186,11 @@ as a 4214-2 or a 5256 [doc PAI 14.0, 3.12]. The 3477 reports 5256, 4214-2
 or 5219, as set up [obs].
 
 In em34xx, printer stations are discovered, identified, and polled for
-status. Their data path is the extension point `PrinterSessionPort`
-(`next_print_data` -> Write Data + Activate Write). The size of one transfer
-is a [hyp] (256 bytes) until a printer session engine exists. The bridge
-gives each printer station a placeholder `tn5250::PrinterSession`
-(`wsc::NullPrinterSession`) through `wsc::PrinterStationPort`: it accepts
-no data, opens no connection, and logs once, when the printer first comes
-online, that printer sessions are not implemented. A TN5250 printer
-session (RFC 4777 sections 8-10) replaces it behind the same interface.
+status. Their data path is `PrinterSessionPort` (`next_print_data` ->
+Write Data + Activate Write, 256 bytes a transfer [hyp], only while poll
+byte 2 does not report receive buffers full [doc PAI 3.5.1.1.2.3]). The
+bridge gives each printer station a TN5250 printer session through
+`wsc::PrinterStationPort` (docs/printing.md, "TN5250 printer sessions").
 A model's `ModelInfo::sessions` limits printer stations: one on the 3477
 (display + printer on its two addresses), the 3486 and the 3489.
 
@@ -323,7 +320,8 @@ does not depend on the TN5250 client. The bridge holds the
   the station's `profile`, else `--tn5250-type`, else derived from model and
   display: IBM-3477-FC / -FG). Host, port, code page, environment and all
   TLS settings are copied unchanged from `[tn5250]` into every session.
-- per **printer** station, the placeholder printer session above.
+- per **printer** station, a TN5250 printer session (IBM-3812-1, the
+  station's device name; docs/printing.md).
 
 Threads: each client runs its socket and telnet negotiation on its own I/O
 thread and queues whole records. All controller and engine work runs on
@@ -478,5 +476,5 @@ boot pass; see docs/bringup-3477.md) and a saved setup (`--nvram`), then
   Enhanced keyboard map, the `tn5250::DisplaySession` adapter, a fake
   station for unit tests, and the bridge wired into `--twinax-host tn5250`.
 - Next: the 122-key keyboard table; extended attributes (colour, ECB) on
-  the 3477; a printer session engine; the emulated 3477 going on line so the
+  the 3477; the emulated 3477 going on line so the
   bridge drives the real firmware.

@@ -84,6 +84,7 @@ bool HostPrinter::capture_to(const std::string& path, std::string& error) {
         error = "printer capture " + path + ": " + std::strerror(errno);
         return false;
     }
+    std::setvbuf(capture_, nullptr, _IONBF, 0);   // a debugging aid: as it arrives
     LOG_INFO("printer", "capturing the printer port to %s", path.c_str());
     return true;
 }
@@ -93,6 +94,11 @@ void HostPrinter::strobe(uint8_t data) {
     ++bytes_;
     if (capture_) std::fputc(data, capture_);
     printer_.write(data);
+}
+
+void HostPrinter::end_of_job() {
+    LOG_DEBUG("printer", "end of job after %llu bytes", bytes_);
+    printer_.flush();
 }
 
 void HostPrinter::init() {

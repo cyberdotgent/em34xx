@@ -45,25 +45,33 @@ private:
     static ScreenState blank_screen();
 };
 
-// A local printer session: prints the SCS data queued with queue()
-// (the monitor's `twinax print`), and logs the printer's status.
+// A local printer session: prints the SCS data queued with queue() (the
+// monitor's `twinax print`), each queued file as one job, and logs the
+// printer's status changes.
 class LocalPrinterPort : public PrinterSessionPort {
 public:
+    LocalPrinterPort(unsigned address, PrintJobEnd job_end) : address_(address), job_end_(std::move(job_end)) {}
     void queue(std::vector<uint8_t> scs) { queue_.push_back(std::move(scs)); }
     void device_ready(const StationIdentity& id) override;
-    void device_lost() override {}
+    void device_lost() override { watch_.reset(); }
     bool next_print_data(std::vector<uint8_t>& scs) override;
+    void data_delivered() override { watch_.delivered(); }
     void printer_status(uint8_t byte2) override;
 
 private:
+    unsigned address_;
+    PrintJobEnd job_end_;
     std::deque<std::vector<uint8_t>> queue_;
+    PrintCompleteWatch watch_;
+    int status_ = -1;
 };
 
 // LinkScheduler that owns a LocalDisplayPort for each display station and
 // a LocalPrinterPort for each printer station.
 class LocalController : public LinkScheduler {
 public:
-    LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing = WscTiming());
+    LocalController(const std::vector<StationConfig>& stations, const WscTiming& timing = WscTiming(),
+                    PrintJobEnd print_job_end = nullptr);
     std::string describe() const override;
     // Queue SCS data for the printer station at `address`; false if there is none.
     bool queue_print(uint8_t address, std::vector<uint8_t> scs);
@@ -73,7 +81,8 @@ private:
     std::vector<std::pair<uint8_t, std::unique_ptr<LocalPrinterPort>>> printers_;
 };
 
-std::unique_ptr<TwinaxHost> make_local_controller(const TwinaxConfig& twinax, std::string& error);
+std::unique_ptr<TwinaxHost> make_local_controller(const TwinaxConfig& twinax, std::string& error,
+                                                  PrintJobEnd print_job_end = nullptr);
 
 } // namespace wsc
 } // namespace em34xx

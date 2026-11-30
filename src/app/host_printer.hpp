@@ -60,6 +60,10 @@ public:
     // Also append every byte to `path`, raw (--printer-capture).
     bool capture_to(const std::string& path, std::string& error);
 
+    // The host's job has been printed (its controller says so): a page
+    // still in the printer comes out, so no job shares a sheet with the next.
+    void end_of_job();
+
     void strobe(uint8_t data) override;
     void init() override;
     ParallelStatus status() const override;

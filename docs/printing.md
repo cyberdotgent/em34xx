@@ -69,9 +69,51 @@ that logged every record and answered each with Print Complete (observed):
   alignment" (CPA4002) for the first file; a printer session receives
   nothing meanwhile (507 s here, until the reply).
 
-So the TN5250 printer session marks the end of each job when its
-last-of-chain record has been printed; an idle time-out is only the
-fallback where nothing marks jobs (the local controller's `twinax print`).
+- Setup records and the alignment sample (three records, before the
+  writer asks to verify alignment) are chains of one record each (first
+  and last of chain). A spooled file's data is the chain whose last record
+  is not also its first.
+
+So a spooled file ends with a last-of-chain record that is not also first
+of chain (`tn5250::PrintRecord::ends_spooled_file`). Timing is no use; the
+local controller's `twinax print` treats each queued file as one job.
+
+## TN5250 printer sessions
+
+A printer station of the TN5250 bridge (`--twinax-host tn5250`, or a
+profile's printer session) has its own printer session to the host
+(`tn5250/printer_client.hpp`, RFC 4777 sections 8-11): terminal type
+IBM-3812-1, the station's device name (DEVNAME), message queue QSYSOPR,
+no host print transform (the terminal formats SCS itself), font 11,
+continuous forms. It opens once the controller has found the printer on
+the cable. The host answers with a startup response: `I902` started, or
+an error code (e.g. `8902` device not available), which ends the session.
+A device name the host still holds for an earlier session is refused by
+closing the connection.
+
+The controller (`wsc::PrinterStationPort`) works as a real one does:
+
+- A print record is acknowledged (Print Complete) once it is in the
+  controller's buffer (up to 64 KB); the host then sends the next.
+- The printer gets the buffered stream in full chunks (256 bytes per
+  Write Data / Activate Write), only while its receive buffers are not full
+  (poll byte 2 bit `20`). Record boundaries mean nothing to it, and a short
+  transfer of its own can upset it (observed: a 3487 stops after the host's
+  13-byte setup record sent alone). A short chunk goes only at the end of a
+  spooled file or after 200 ms (emulated) without new records.
+- Nothing past the end of a spooled file goes to the printer before the
+  printer reports it printed (print complete, bit `10`, after being off).
+  Then the bridge tells the application (`BridgeOptions::print_job_end`),
+  which ends the job at the printer: a partly printed page comes out, so no
+  job shares a sheet with the next.
+
+On the host the writer waits for operator replies ("Load form type",
+"Verify alignment") before the first file; start it with
+`STRPRTWTR DEV(...) FORMTYPE(*ALL *NOMSG)`.
+
+Observed on OS/400 V4R4 (2026-11-30): a 3487 set up for LaserJet III printed
+two held spooled files (`DSPSYSVAL QDATE`, `QTIME`) as separate jobs, each
+on its own page, with the host's SCS formatted by the terminal as PCL.
 
 ## Status per terminal
 
@@ -79,11 +121,22 @@ fallback where nothing marks jobs (the local controller's `twinax print`).
 | --- | --- | --- |
 | 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed) |
 | 3477-FC | same | not tried |
-| 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed); the other 15 types not tried |
+| 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other 15 types not tried |
 | 3486 | same | not tried |
 | 3483, 3472 | not found | no |
 
-Not yet: printer sessions to a host (TN5250, TN3270E), the printer's
-status other than ready (busy, paper out, off line), host fonts (the
-printer uses its built-in fallback font until a front end passes a
-`pcl::FontProvider`).
+Open:
+
+- A printer that reports invalid SCS (poll byte 2 bits `80`/`40`) stops,
+  and the controller waits for print complete forever. Seen on the 3487
+  with OS/400's `DSPLIB` listing. The controller should report the error
+  to the host and clear the printer; how a real controller does it is not
+  known yet.
+- The 3477 set to 5219 stops after the host's 117-byte setup record (also
+  when replayed locally), and set to 4214 reports invalid parameter on it.
+- The Proprinter form length: the 3477 sets a one-line form and ends every
+  line with CR FF; the printer ejects a sheet per FF instead of advancing
+  to the next form (docs/pcl.md).
+- TN3270E printer sessions; the printer's status other than ready (busy,
+  paper out, off line); host fonts (the printer uses its built-in fallback
+  font until a front end passes a `pcl::FontProvider`).

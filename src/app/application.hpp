@@ -29,6 +29,7 @@ namespace em34xx {
 class Application;
 class Emulator;
 class HostLink;
+class HostPrinter;
 class PageSink;
 class ParallelDevice;
 class Model;
@@ -159,6 +160,7 @@ private:
     // printer hands its pages to page_sink_, which outlives it.
     std::unique_ptr<PageSink> page_sink_;
     std::unique_ptr<ParallelDevice> printer_;
+    HostPrinter* host_printer_ = nullptr;   // printer_, when it is em34xx's printer
     std::unique_ptr<Emulator> emu_;
     std::unique_ptr<HostLink> host_link_;
     // The variant new TN5250 bridges announce (its terminal type); the

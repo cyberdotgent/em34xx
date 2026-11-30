@@ -57,7 +57,8 @@ std::string Tn5250TwinaxHost::describe() const {
 }
 
 std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
-                                             std::string& error, const Tn5250HostFactory& tn5250_factory) {
+                                             std::string& error, const Tn5250HostFactory& tn5250_factory,
+                                             PrintJobEnd print_job_end) {
     error = twinax.validate();
     if (!error.empty()) return nullptr;
     switch (twinax.host) {
@@ -76,7 +77,7 @@ std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const T
         LOG_WARN("tn5250", "the TN5250 bridge is not linked in; the line will stay idle");
         return std::make_unique<Tn5250TwinaxHost>(tn5250);
     case TwinaxHostKind::Wsc:
-        return wsc::make_local_controller(twinax, error);
+        return wsc::make_local_controller(twinax, error, std::move(print_job_end));
     }
     error = "unknown twinax host kind";
     return nullptr;
