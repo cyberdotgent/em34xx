@@ -165,6 +165,14 @@ add_executable(em34xx_pcl_tests
 target_link_libraries(em34xx_pcl_tests PRIVATE em34xx_pcl em34xx_warnings doctest::doctest)
 add_test(NAME pcl COMMAND em34xx_pcl_tests)
 
+# Output tray (src/tray): links em34xx_tray alone.
+add_executable(em34xx_tray_tests
+  unit_main.cpp
+  test_tray.cpp
+)
+target_link_libraries(em34xx_tray_tests PRIVATE em34xx_tray em34xx_warnings doctest::doctest)
+add_test(NAME tray COMMAND em34xx_tray_tests)
+
 # Library layering (docs/architecture.md): includes must follow the
 # dependency direction of the CMake libraries.
 add_test(NAME layering COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}

@@ -226,7 +226,8 @@ endif()
 #   em34xx_tn5250    TN5250 client (TLS)                       -> host, net
 #   em34xx_bridge    TN5250 bridge (controller + sessions)     -> host, tn5250
 #   em34xx_present   CRT rendering, display profiles           -> emu
-#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present
+#   em34xx_tray      output tray: stored printer jobs            -> emu (util), pcl
+#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray
 #   em34xx_devtools  monitor, console (replxx), GDB stub, probes -> runtime, net
 #   em34xx_frontend_sdl  SDL3 front end                        -> runtime
 #   em34xx_frontend_qt   Qt 6 front end (Linux, BSD)           -> runtime
@@ -382,6 +383,17 @@ em34xx_library(em34xx_pcl
   src/pcl/symbol_set.cpp
 )
 
+# --- Output tray (src/tray): stored printer output, front-end neutral -------
+# Jobs cut from the printer port's bytes, kept per profile, rendered with
+# em34xx_pcl for previews and printing (docs/output-tray.md).
+em34xx_library(em34xx_tray
+  src/tray/job_recorder.cpp
+  src/tray/output_tray.cpp
+  src/tray/tray_render.cpp
+  src/tray/tray_view.cpp
+)
+target_link_libraries(em34xx_tray PUBLIC em34xx_emu em34xx_pcl PRIVATE em34xx_tomlplusplus)
+
 # --- Application runtime: what every executable links, GUIs included ------
 # Version header (generated/em34xx_version.h): project version plus the git
 # short hash, regenerated at every build so it follows HEAD (cmake/version.cmake).
@@ -412,7 +424,8 @@ em34xx_library(em34xx_runtime
 )
 target_link_libraries(em34xx_runtime PRIVATE em34xx_version_header)
 target_link_libraries(em34xx_runtime
-  PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_pcl em34xx_tomlplusplus)
+  PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_pcl em34xx_tray
+    em34xx_tomlplusplus)
 
 # --- Developer tooling: SDL and headless executables only ------------------
 em34xx_library(em34xx_devtools

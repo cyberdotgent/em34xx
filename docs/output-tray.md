@@ -1,0 +1,71 @@
+# Output tray
+
+A host prints in bursts: a writer releases a queue of spooled files, a
+program prints a listing per run. Sending each straight to the host's
+printer would spam it, so em34xx keeps what the printer on the terminal's
+port printed in an output tray. The user looks at the jobs, prints the ones
+they want through the host's print dialog (or saves them as PDF there), and
+deletes the rest.
+
+```
+terminal ──port bytes──> JobRecorder ──jobs──> OutputTray ──> front end: list, preview, print, delete
+                         (src/tray)            <user dir>/output/...
+```
+
+## What is kept
+
+The raw bytes the terminal sent to the port, not pages: the tray renders
+them again when a job is shown or printed, with the host's fonts of the
+day. Per job, in its own folder:
+
+| File | Holds |
+| --- | --- |
+| `output.prn` | the printer setup (below), then the job's bytes |
+| `job.toml` | `created` (Unix time), `source` ("Session 2"), `title`, `pages`, `setup_bytes`, `unread` |
+
+Job ids sort by time (`20261201-102233-001`, UTC). A folder without
+`job.toml` (a job still being written) or with one that cannot be read is
+skipped, never deleted.
+
+One tray per profile: `<user dir>/output/profiles/<profile>/`, and
+`<user dir>/output/unsaved/` for a session without a saved profile (two
+folders, so no profile name can collide with it).
+
+## Jobs
+
+`JobRecorder` (`src/tray/job_recorder.hpp`) gets every byte strobed to the
+port and cuts the stream into jobs. A job ends when
+
+- the controller says the host's job is printed: a TN5250 printer
+  session's spooled file ends with a last-of-chain record, and the terminal
+  then reports print complete ([printing.md](printing.md), "Job
+  boundaries"); the bridge calls `BridgeOptions::print_job_end`;
+- the printer is reset (nINIT);
+- the port has been quiet for 30 s: output the terminal makes on its own
+  (a local screen print) has no other end.
+
+Every job is replayed on the recorder's thread to count its pages and take
+a title (the first line of its text with three letters, printer commands
+skipped; a heuristic). Output that prints nothing is not a job: the setup a
+terminal sends when it goes on line (the 3477's Proprinter commands, a
+one-line form) is kept and stored in front of every later job, until the
+next nINIT, so a job replays in the printer state it was printed in. The
+setup is capped at 256 KB, a job at 64 MB (a longer one is cut).
+
+## Front ends
+
+`src/tray` has no UI and no machine: the Win32, Cocoa and Qt windows and the
+SDL/headless builds share it.
+
+- `OutputTray` (`output_tray.hpp`): the jobs, newest first; read/unread,
+  delete (several at once), clear, `unread_count()`, and `generation()`,
+  which changes with every change, for a front end that polls.
+- `tray_rows()` (`tray_view.hpp`): the list's text per job (time, title,
+  source, pages, size, unread for bold), `tray_status_text()` for the
+  status bar ("3 new printouts").
+- `TrayPreview`: renders the selected job on its own thread into 300 dpi
+  pages (`pcl::Page`); `scale_page()` makes a picture of a page for the
+  screen. For printing, a front end draws the 300 dpi pages to the host
+  printer's pages (`page_width_inches()`).
+- The host's fonts: the front end passes its `pcl::FontProvider` to
+  `TrayPreview`; without one the printer's built-in fallback is used.
