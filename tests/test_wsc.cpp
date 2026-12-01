@@ -781,6 +781,60 @@ TEST_CASE("exception and line parity recovery repaint the screen") {
     CHECK(p.back() == 0x30);
 }
 
+// A key whose response the controller throws away (exception, line parity
+// error) or never receives arrives once all the same: the next poll does not
+// acknowledge that response, so the station sends the key again.
+namespace {
+struct KeyBench {
+    Bench b{{display_at(0)}};
+    FakeStation f{0};
+    TestDisplay d;
+    KeyBench() {
+        b.plug(f);
+        b.host->station(0)->attach_display(&d);
+        REQUIRE(b.run_until([&] { return d.ready_count == 1; }));
+        d.set_cursor(3 * 80 + 5);
+        d.put(4, 4, "DATA");
+        REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
+        b.run_for(100 * kMs);
+    }
+    void check_one_a() {
+        REQUIRE(b.run_until([&] {
+            return b.host->station(0)->state() == StationState::Online && screen_matches(f, d.screen);
+        }));
+        b.run_for(500 * kMs);
+        CHECK(b.host->station(0)->counters().keys == 1);
+        REQUIRE(d.actions.size() == 1);
+        CHECK(d.actions[0].ebcdic == 0x81);   // a
+    }
+};
+}   // namespace
+
+TEST_CASE("a key in a response with an exception arrives once") {
+    KeyBench k;
+    k.f.press(0x1C);
+    k.f.latch_exception(0x0A);   // the poll that shows the key reports it too
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().exceptions >= 1; }));
+    k.check_one_a();
+}
+
+TEST_CASE("a key in a response after a line parity error arrives once") {
+    KeyBench k;
+    k.f.inject_parity_error();   // the next queue load is lost on the wire
+    k.d.put(8, 0, "LPE");
+    k.f.press(0x1C);
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().parity_errors >= 1; }));
+    k.check_one_a();
+}
+
+TEST_CASE("a key in a response lost on the line arrives once") {
+    KeyBench k;
+    k.f.press(0x1C);
+    k.f.lose_poll_responses(1);   // the poll that shows the key gets no answer
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().no_responses >= 1; }));
+    k.check_one_a();
+}
+
 TEST_CASE("a station reset while online is rediscovered") {
     Bench b({display_at(0)});
     FakeStation f(0);

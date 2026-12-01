@@ -43,6 +43,7 @@ public:
     void power_on();                       // as after power-up or a Reset
     void set_powered(bool on);             // off: silent; on: power-on status
     void drop_responses(unsigned n) { drop_ = n; }
+    void lose_poll_responses(unsigned n) { lose_ = n; }   // polls run, their responses are lost on the line
     void inject_parity_error() { lpe_next_ = true; }   // the next queue load arrives corrupted
     void latch_exception(uint8_t code);    // e.g. 0x0A overrun
     void press(uint8_t scan);              // into the 7-key queue
@@ -80,6 +81,7 @@ private:
     FakeStationOptions opt_;
     bool powered_ = true;
     unsigned drop_ = 0;
+    unsigned lose_ = 0;
     bool lpe_next_ = false;
     bool lpe_ = false;
 

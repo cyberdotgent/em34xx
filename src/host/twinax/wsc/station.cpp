@@ -326,7 +326,13 @@ void Station::handle_byte2(uint8_t level, uint8_t byte2) {
     const bool fresh = level_ < 0 || int(level) != level_;
     level_ = level;
     if (!fresh || byte2 == 0) return;
-    if (state_ != StationState::Online) return;   // keys before Init are dropped
+    // Keys before Init are dropped. A recovery from an exception or a line
+    // parity error on line takes them: the response that carried the key
+    // was thrown away and not acknowledged, so the key comes again in the
+    // first clean response, and its ACK takes it from the station.
+    const bool on_line = state_ == StationState::Online ||
+                         (state_ == StationState::Recover && resume_state_ == StationState::Online);
+    if (!on_line) return;
     ++counters_.keys;
     poll_soon_ = true;   // the terminal may hold more keys: drain them quickly
     OperatorAction a;
