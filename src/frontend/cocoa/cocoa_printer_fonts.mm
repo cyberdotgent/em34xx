@@ -70,7 +70,7 @@ public:
         std::vector<uint8_t> bits(size_t(w) * h, 0);
         CGColorSpaceRef grey = CGColorSpaceCreateDeviceGray();
         CGContextRef ctx = CGBitmapContextCreate(bits.data(), size_t(w), size_t(h), 8, size_t(w), grey,
-                                                 uint32_t(kCGImageAlphaNone));
+                                                 CGBitmapInfo(kCGImageAlphaNone));
         CGColorSpaceRelease(grey);
         if (!ctx) return false;
         CGContextSetShouldAntialias(ctx, true);
