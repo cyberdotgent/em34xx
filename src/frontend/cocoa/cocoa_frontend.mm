@@ -183,6 +183,7 @@ struct Launch {
     steady::time_point tube_saved = steady::now();
     std::string keymap_path;    // the global keymap file, or "" for the built-in Mac map
     std::string log_file;       // the process's log
+    bool mouse = false;         // --mouse: a PS/2 mouse on a 3486/3487 (experimental)
 };
 
 // Text from a profile file, for an alert: no control characters (a host
@@ -366,6 +367,10 @@ private:
 - (void)keyEvent:(NSEvent*)e down:(bool)down;
 - (void)flagsEvent:(NSEvent*)e;
 - (void)releaseKeys;
+// The terminal's own pointing device (--mouse), from the view's mouse events.
+- (void)mouseMovedTo:(NSEvent*)e;
+- (void)mouseButton:(NSEvent*)e bit:(unsigned)bit down:(bool)down;
+- (void)mouseLeft;
 - (void)viewResized;
 - (void)drawPicture:(NSRect)dirty inView:(NSView*)view;
 @property bool quitting;
@@ -402,10 +407,55 @@ private:
     [super viewDidChangeBackingProperties];
     [self.controller viewResized];
 }
-// Clicks focus the terminal; nothing else happens on a click.
-- (void)mouseDown:(NSEvent*)e {
+// Clicks focus the terminal. With a mouse plugged in (--mouse) the
+// terminal's pointer follows the host's over the picture, and the buttons
+// go to it; a double click arrives as two presses, as the terminal times
+// its own.
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea* a in self.trackingAreas) [self removeTrackingArea:a];
+    [self addTrackingArea:[[NSTrackingArea alloc]
+                              initWithRect:NSZeroRect
+                                   options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                           NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                     owner:self
+                                  userInfo:nil]];
+}
+- (void)mouseMoved:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)mouseDragged:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)rightMouseDragged:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)otherMouseDragged:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)mouseExited:(NSEvent*)e {
     (void)e;
+    [self.controller mouseLeft];
+}
+- (void)mouseDown:(NSEvent*)e {
     [self.window makeFirstResponder:self];
+    [self.controller mouseButton:e bit:1 down:true];
+}
+- (void)mouseUp:(NSEvent*)e {
+    [self.controller mouseButton:e bit:1 down:false];
+}
+- (void)rightMouseDown:(NSEvent*)e {
+    [self.window makeFirstResponder:self];
+    [self.controller mouseButton:e bit:2 down:true];
+}
+- (void)rightMouseUp:(NSEvent*)e {
+    [self.controller mouseButton:e bit:2 down:false];
+}
+- (void)otherMouseDown:(NSEvent*)e {
+    if (e.buttonNumber == 2) [self.controller mouseButton:e bit:4 down:true];   // middle
+}
+- (void)otherMouseUp:(NSEvent*)e {
+    if (e.buttonNumber == 2) [self.controller mouseButton:e bit:4 down:false];
 }
 @end
 
@@ -451,6 +501,8 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     std::shared_ptr<std::atomic<bool>> _displayPending;
 
     std::set<uint32_t> _held;
+    unsigned _mouseButtons;   // 1 left, 2 right, 4 middle, as sent
+    bool _overPicture;        // the host's pointer, as last seen
     std::shared_ptr<TrustQueue> _trust;
     bool _showingTrust;
     unsigned _trustStation;
@@ -900,7 +952,68 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     });
 }
 
+// A view point as fractions of the display raster: the picture is drawn in
+// _imgRect (view points, y up), the raster inside the tube's border
+// (Framebuffer::border_x/y). False outside the raster.
+- (bool)rasterPoint:(NSEvent*)e fx:(double*)fx fy:(double*)fy {
+    if (_imgRect.size.width <= 0 || _imgRect.size.height <= 0 || _fb.width <= 0 || _fb.height <= 0) return false;
+    const NSPoint p = [_view convertPoint:e.locationInWindow fromView:nil];
+    const double ox = (p.x - _imgRect.origin.x) / _imgRect.size.width;
+    const double oy = (NSMaxY(_imgRect) - p.y) / _imgRect.size.height;   // from the top
+    *fx = (ox - _fb.border_x) / (1.0 - 2.0 * _fb.border_x);
+    *fy = (oy - _fb.border_y) / (1.0 - 2.0 * _fb.border_y);
+    return *fx >= 0.0 && *fx < 1.0 && *fy >= 0.0 && *fy < 1.0;
+}
+
+- (void)mouseLeft {
+    if (!_overPicture || !_emu) return;
+    _overPicture = false;
+    _emu->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_left();
+    });
+}
+
+- (void)mouseMovedTo:(NSEvent*)e {
+    if (!_emu) return;
+    double fx = 0.0, fy = 0.0;
+    if (![self rasterPoint:e fx:&fx fy:&fy]) {
+        [self mouseLeft];   // onto the border, or past the picture's edge
+        return;
+    }
+    _overPicture = true;
+    const unsigned buttons = _mouseButtons;
+    _emu->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+    });
+}
+
+// A press outside the picture is not passed on; a release always is.
+- (void)mouseButton:(NSEvent*)e bit:(unsigned)bit down:(bool)down {
+    if (!_emu) return;
+    double fx = 0.0, fy = 0.0;
+    const bool inside = [self rasterPoint:e fx:&fx fy:&fy];
+    if (down && !inside) return;
+    if (!down && !(_mouseButtons & bit)) return;
+    if (down) _mouseButtons |= bit;
+    else _mouseButtons &= ~bit;
+    const unsigned buttons = _mouseButtons;
+    _emu->with_machine([&](Machine& m) {
+        PointerSink* p = m.pointer();
+        if (!p) return;
+        if (inside) p->pointer_at(fx, fy, buttons);
+        else p->pointer_event(0, 0, buttons);
+    });
+}
+
 - (void)releaseKeys {
+    if (_mouseButtons && _emu) {
+        // The view lost the focus with buttons down: they must not stay
+        // pressed in the terminal.
+        _mouseButtons = 0;
+        _emu->with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
+        });
+    }
     if (_held.empty() || !_emu) return;
     const std::set<uint32_t> held = _held;
     _held.clear();
@@ -1975,6 +2088,9 @@ void CocoaFrontend::changed() {
     // Profiles from Finder, else from the command line (em34xx.app/Contents/
     // MacOS/em34xx PROFILE.em34xx ...). Arguments starting with '-' are left
     // to AppKit (-NSDocumentRevisionsDebugMode and the like).
+    // --mouse: a PS/2 mouse on a 3486/3487 (docs/frontend-cocoa.md, "Mouse").
+    for (size_t i = 1; i < _argv.size(); ++i)
+        if (_argv[i] == "--mouse") L.mouse = true;
     if (_pendingProfiles.empty()) {
         for (size_t i = 1; i < _argv.size(); ++i) {
             const std::string& a = _argv[i];
@@ -2113,6 +2229,7 @@ void CocoaFrontend::changed() {
         args.push_back(log_file);
     }
     if (!start.crt) args.push_back("--no-crt");
+    if (L.mouse) args.push_back("--mouse");   // kept across model switches
     if (start.model == model->info().name && !start.phosphor.empty() && variant->phosphor(start.phosphor)) {
         args.push_back("--phosphor");
         args.push_back(start.phosphor);
