@@ -210,7 +210,7 @@ TEST_CASE("tn5250 editing: mandatory enter and mandatory fill") {
     h.e.key_function(Key::FieldAdvance);
     h.type("A");
     CHECK(h.e.key_aid(Aid::Enter) == KeyResult::Error);
-    CHECK(h.e.indicators().error_code == kErrMandatoryEnter);
+    CHECK(h.e.indicators().error_code == kErrMandatoryEnterAid);   // UG 0007
     CHECK(h.e.cursor_row() == 0);              // moved to the field that needs data
     CHECK(h.out.empty());
 
@@ -218,7 +218,7 @@ TEST_CASE("tn5250 editing: mandatory enter and mandatory fill") {
     f.write(one_field(1, 1, 0x4007, 4));
     f.type("AB");
     CHECK(f.e.key_function(Key::FieldExit) == KeyResult::Error);
-    CHECK(f.e.indicators().error_code == kErrMandatoryFill);
+    CHECK(f.e.indicators().error_code == kErrMandatoryFillExit);   // UG 0017
     f.e.key_function(Key::Reset);
     f.type("CD");
     CHECK(field_text(f) == "ABCD");

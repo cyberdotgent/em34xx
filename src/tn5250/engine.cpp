@@ -1298,11 +1298,13 @@ KeyResult Engine::key_data(uint8_t c) {
             return post_error(kErrNumericOnly);
         break;
     case 5:  // digits only
-    case 7:  // signed numeric
         if (!is_digit(ch)) return post_error(kErrDigitsOnly);
         break;
+    case 7:  // signed numeric
+        if (!is_digit(ch)) return post_error(kErrSignedNumeric);
+        break;
     case 6:  // I/O: only MSR or light pen may enter data
-        return post_error(kErrProtected);
+        return post_error(kErrDataNotAllowed);
     default: break;
     }
     const int last = f.last_enterable();
@@ -1327,7 +1329,9 @@ KeyResult Engine::field_exit(Key how) {
     const int fi = field_index_at(cursor_);
     if (fi < 0 || fields_[size_t(fi)].bypass()) return post_error(kErrProtected);
     Field& f = fields_[size_t(fi)];
-    const bool numeric = f.shift() == 3 || f.signed_numeric();
+    // Field- is valid in numeric-only, digits-only and signed numeric fields
+    // (UG 0016).
+    const bool numeric = f.shift() == 3 || f.shift() == 5 || f.signed_numeric();
     if (how == Key::FieldMinus && !numeric) return post_error(kErrFieldMinus);
     const int last = f.last_enterable();
     const int null_from = fer_wait_ ? last + 1 : cursor_;
@@ -1337,14 +1341,15 @@ KeyResult Engine::field_exit(Key how) {
         int filled = 0;
         for (int a = f.start; a < null_from && a <= last; ++a)
             if (cells_[size_t(a)].ch != kNull) ++filled;
-        if (filled != 0 && filled != last - f.start + 1) return post_error(kErrMandatoryFill);
+        if (filled != 0 && filled != last - f.start + 1) return post_error(kErrMandatoryFillExit);
     }
-    if (how == Key::FieldMinus && f.shift() == 3) {
+    const bool zone_d = how == Key::FieldMinus && (f.shift() == 3 || f.shift() == 5);
+    if (zone_d) {
         // Field- on numeric-only: zone D on the low-order position, which
-        // must be a digit (FR Table 48).
+        // must be a digit (FR 15-20; UG 0026). Digits-only the same [hyp].
         int a = std::min(null_from, last + 1) - 1;
         while (a >= f.start && cells_[size_t(a)].ch == kNull) --a;
-        if (a < f.start || !is_digit(cells_[size_t(a)].ch)) return post_error(kErrFieldMinus);
+        if (a < f.start || !is_digit(cells_[size_t(a)].ch)) return post_error(kErrFieldMinusDigit);
     }
     for (int a = null_from; a <= last; ++a) set_ch(a, kNull);
     set_mdt(f);
@@ -1352,7 +1357,7 @@ KeyResult Engine::field_exit(Key how) {
     if (adj == 5 || adj == 6 || f.signed_numeric())
         right_adjust(f, adj == 5 ? 0xF0 : adj == 6 ? kBlank : kNull);
     if (f.signed_numeric()) set_ch(f.end() - 1, how == Key::FieldMinus ? kMinus : kBlank);
-    if (how == Key::FieldMinus && f.shift() == 3) {
+    if (zone_d) {
         int a = last;
         while (a >= f.start && cells_[size_t(a)].ch == kNull) --a;
         if (a >= f.start) set_ch(a, uint8_t(0xD0 | (cells_[size_t(a)].ch & 0x0F)));
@@ -1401,7 +1406,7 @@ KeyResult Engine::key_aid(Aid aid) {
             for (const Field& f : fields_)
                 if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
                     set_cursor(f.start);
-                    return post_error(kErrMandatoryEnter);
+                    return post_error(kErrMandatoryEnterAid);
                 }
     }
     return send_aid(aid);

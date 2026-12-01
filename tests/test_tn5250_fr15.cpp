@@ -6,6 +6,8 @@
 
 #include <doctest/doctest.h>
 
+#include <functional>
+
 using namespace tn5250_test;
 
 namespace {
@@ -153,4 +155,30 @@ TEST_CASE("FR 15-102: in WRITE ERROR CODE only a leading 13 is an IC order") {
     CHECK(h.e.cell(23, 4).ch == 0xC2);
     CHECK(h.e.cursor_row() == row);
     CHECK(h.e.cursor_col() == col);
+}
+
+TEST_CASE("UG 9-5 to 9-9: operator error codes the 5494 User's Guide gives") {
+    auto code_after = [](uint16_t ffw, const std::function<void(Host&)>& act) {
+        Host h;
+        h.write(unlocked_field_screen(ffw));
+        act(h);
+        return h.e.indicators().error_code;
+    };
+    // Digits-only field, a letter: 0024; signed numeric: 0010; I/O field: 0004.
+    CHECK(code_after(0x4500, [](Host& h) { h.e.key_data(0xC1); }) == 0x0024);
+    CHECK(code_after(0x4700, [](Host& h) { h.e.key_data(0xC1); }) == 0x0010);
+    CHECK(code_after(0x4600, [](Host& h) { h.e.key_data(0xF1); }) == 0x0004);
+    // Field- on an alpha field: 0016; on numeric-only ending in a symbol: 0026.
+    CHECK(code_after(0x4000, [](Host& h) { h.e.key_function(Key::FieldMinus); }) == 0x0016);
+    CHECK(code_after(0x4300, [](Host& h) { h.type("1+"); h.e.key_function(Key::FieldMinus); }) == 0x0026);
+    // Mandatory fill left with Field Exit: 0017.
+    CHECK(code_after(0x4007, [](Host& h) { h.type("AB"); h.e.key_function(Key::FieldExit); }) == 0x0017);
+}
+
+TEST_CASE("UG 0016: Field- is valid in a digits-only field and sets the D zone") {
+    Host h;
+    h.write(unlocked_field_screen(0x4500));
+    h.type("42");
+    CHECK(h.e.key_function(Key::FieldMinus) == KeyResult::Accepted);
+    CHECK(h.e.cell(1, 2).ch == 0xD2);
 }

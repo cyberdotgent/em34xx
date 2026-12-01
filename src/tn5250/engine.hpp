@@ -20,22 +20,27 @@
 namespace em34xx {
 namespace tn5250 {
 
-// Operator error codes the engine posts. FR SC30-3533-04 names only some of
-// them (0005, 0012, 0019, 0034, 0037); the rest follow the IBM 5250
-// operator error code numbering as we recall it from IBM operator
-// documentation [hypothesis: verify against the 5494 User's Guide].
+// Operator error codes the engine posts, as the 5494 User's Guide
+// (GA27-3960-03) lists them, pages 9-5 to 9-9 ("UG"); FR names a few.
 enum OperatorError : uint16_t {
-    kErrProtected = 0x0005,         // cursor in protected area [doc FR 16.3.3.1]
-    kErrAlphaOnly = 0x0008,         // alphabetic-only field [hyp]
-    kErrNumericOnly = 0x0009,       // numeric-only field [hyp]
-    kErrDigitsOnly = 0x0010,        // only 0-9 allowed [hyp]
-    kErrSignPosition = 0x0011,      // key not valid in the sign position [hyp]
-    kErrInsertFull = 0x0012,        // no room to insert [doc FR 15.6.12.2]
-    kErrMandatoryFill = 0x0014,     // mandatory-fill field must be filled [hyp]
-    kErrFieldMinus = 0x0016,        // Field- not allowed here [hyp]
-    kErrExitKey = 0x0018,           // key used to exit field not valid [hyp]
-    kErrDupNotAllowed = 0x0019,     // Dup / Field Mark not allowed [doc FR 16.3.3.2]
-    kErrMandatoryEnter = 0x0021,    // mandatory-enter field must be entered [hyp]
+    kErrDataNotAllowed = 0x0004,    // keyboard data in an MSR / light pen (I/O) field [doc UG]
+    kErrProtected = 0x0005,         // cursor in protected area [doc UG, FR 16]
+    kErrMandatoryEnterAid = 0x0007, // AID with a mandatory entry field unentered [doc UG]
+    kErrAlphaOnly = 0x0008,         // alphabetic-only field [doc UG]
+    kErrNumericOnly = 0x0009,       // numeric-only field [doc UG]
+    kErrSignedNumeric = 0x0010,     // signed numeric field: 0-9 and Dup only [doc UG]
+    kErrSignPosition = 0x0011,      // data keyed into the sign position [doc UG]
+    kErrInsertFull = 0x0012,        // no room to insert [doc UG]
+    kErrMandatoryFill = 0x0014,     // a key that leaves an unfilled mandatory-fill field [doc UG]
+    kErrSelfCheck = 0x0015,         // modulus 10 / 11 check digit error [doc UG]
+    kErrFieldMinus = 0x0016,        // Field- not in a numeric, digits or signed field [doc UG]
+    kErrMandatoryFillExit = 0x0017, // Field Exit/+/- from an unfilled mandatory-fill field [doc UG]
+    kErrExitKey = 0x0018,           // data key where a field exit key is needed [doc UG]
+    kErrDupNotAllowed = 0x0019,     // Dup / Field Mark not allowed [doc UG, FR 16]
+    kErrRightAdjustKey = 0x0020,    // AID key in an active right-adjust field [doc UG]
+    kErrMandatoryEnter = 0x0021,    // exiting a mandatory entry field with no data [doc UG]
+    kErrDigitsOnly = 0x0024,        // digits-only ("decimal") field [doc UG]
+    kErrFieldMinusDigit = 0x0026,   // Field- on numeric-only, last position not a digit [doc UG]
 };
 
 // Negative-response sense codes (FR 13.4, chapter 15).
