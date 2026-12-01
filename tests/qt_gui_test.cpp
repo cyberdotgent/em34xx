@@ -1043,7 +1043,11 @@ int main(int argc, char** argv) {
              [tray_window, tray_note] {
                  QWidget* t = tray_window();
                  QTreeWidget* list = t ? t->findChild<QTreeWidget*>() : nullptr;
-                 return list && list->topLevelItemCount() == 0 && tray_note().empty() && click(t, "Close");
+                 if (!list || list->topLevelItemCount() != 0 || !tray_note().empty()) return false;
+                 for (QLabel* l : t->findChildren<QLabel*>())
+                     if (l->text().startsWith(QStringLiteral("Page")) || (l->pixmap().isNull() == false))
+                         fail("the preview still shows a deleted job");
+                 return click(t, "Close");
              }},
             {"exit", [] { return trigger("File", "Exit"); }},
         };

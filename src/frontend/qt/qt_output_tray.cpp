@@ -182,8 +182,11 @@ private:
         }
         for (int c : {0, 2, 3}) list_->resizeColumnToContents(c);
         update_buttons();
-        // A job shown in the preview that is gone (deleted): show nothing.
-        if (!preview_.id().empty() && !selected.count(preview_.id())) selection_changed();
+        // A job shown in the preview that is no longer selected (deleted):
+        // show nothing. The selection after the reload, not before it.
+        const std::vector<std::string> now = selected_ids();
+        if (!preview_.id().empty() && std::find(now.begin(), now.end(), preview_.id()) == now.end())
+            selection_changed();
     }
 
     void selection_changed() {
