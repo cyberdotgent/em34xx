@@ -155,11 +155,11 @@ endif()
 set(EM34XX_HAVE_QT OFF)
 if(UNIX AND NOT APPLE)
   if(_em34xx_qt STREQUAL "ON")
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets PrintSupport)
     set(EM34XX_HAVE_QT ON)
   elseif(_em34xx_qt STREQUAL "AUTO")
-    find_package(Qt6 6.4 QUIET COMPONENTS Widgets)
-    if(Qt6Widgets_FOUND)
+    find_package(Qt6 6.4 QUIET COMPONENTS Widgets PrintSupport)
+    if(Qt6Widgets_FOUND AND Qt6PrintSupport_FOUND)
       set(EM34XX_HAVE_QT ON)
     endif()
   endif()
@@ -464,11 +464,12 @@ if(EM34XX_HAVE_QT)
   em34xx_library(em34xx_frontend_qt
     src/frontend/qt/qt_frontend.cpp
     src/frontend/qt/qt_dialogs.cpp
+    src/frontend/qt/qt_output_tray.cpp
     src/frontend/qt/qt_util.cpp
     src/frontend/qt/qt_keys.cpp
   )
   target_link_libraries(em34xx_frontend_qt PUBLIC em34xx_runtime
-    PRIVATE em34xx_version_header Qt6::Widgets)
+    PRIVATE em34xx_version_header Qt6::Widgets Qt6::PrintSupport)
   target_compile_definitions(em34xx_frontend_qt PRIVATE QT_NO_KEYWORDS QT_NO_CAST_FROM_ASCII)
   # Debug builds check the standard library's preconditions (std::clamp's
   # range, indices...), as distributions' package builds do.

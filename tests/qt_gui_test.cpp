@@ -7,13 +7,15 @@
 //
 //   em34xx_qt_gui_test SCENARIO ROM_DIR [SHOT_DIR]
 //
-// Scenarios: first-start, profiles, foreign, trust, placement, burn-in (trust needs
+// Scenarios: first-start, profiles, foreign, trust, placement, burn-in,
+// output-tray (trust needs
 // the openssl command; without it the test is skipped, exit code 77). ROM_DIR holds the ROM
 // images (roms/, never committed); the test makes its own user folder
 // (EM34XX_USER_DIR) in a temporary directory. SHOT_DIR, when given, gets a
 // PNG of every screen a step names. See docs/frontend-qt.md, "Testing".
 #include "app/application.hpp"
 #include "frontend/qt/qt_frontend.hpp"
+#include "tray/output_tray.hpp"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -960,6 +962,94 @@ int main(int argc, char** argv) {
             if (settings.find("burn_in = \"off\"") == std::string::npos &&
                 settings.find("burn_in = 'off'") == std::string::npos)
                 fail("View > Burn-in > Off was not saved:\n" + settings);
+        };
+    } else if (scenario == "output-tray") {
+        // Two printouts in the unsaved session's tray: the status bar says so,
+        // View > Output Tray lists them, a selected one is previewed and
+        // turns read, Delete removes both after asking.
+        copy_roms(roms, user / "roms", rom3477);
+        {
+            em34xx::OutputTray tray(em34xx::output_tray_dir(user.string(), ""));
+            std::string error, id;
+            if (!tray.open(error)) fail(error);
+            for (int i = 0; i < 2; ++i) {
+                em34xx::TrayJobData job;
+                const std::string text = i ? "SECOND LISTING\r\nline two\f" : "FIRST LISTING\f";
+                job.data.assign(text.begin(), text.end());
+                job.created = 1764580000 + i;
+                job.title = i ? "SECOND LISTING" : "FIRST LISTING";
+                job.pages = 1;
+                job.source = "Session 2";
+                if (!tray.add(job, id, error)) fail(error);
+            }
+        }
+        auto tray_window = [] () -> QWidget* {
+            for (QWidget* w : QApplication::topLevelWidgets())
+                if (w->isVisible() && w->windowTitle().startsWith(QStringLiteral("Output Tray"))) return w;
+            return nullptr;
+        };
+        auto tray_note = [] {
+            QMainWindow* w = main_window();
+            if (!w) return std::string();
+            for (QPushButton* b : w->statusBar()->findChildren<QPushButton*>())
+                if (b->isVisibleTo(w)) return b->text().toStdString();
+            return std::string();
+        };
+        steps = {
+            {"profile manager", [] {
+                 QWidget* d = window_titled("Connect to Profile");
+                 return d && click(d, "Close");
+             }},
+            {"status bar note", [tray_note] { return tray_note() == "2 new printouts"; }},
+            {"open the tray", [] { return trigger("View", "Output Tray..."); }},
+            {"two jobs listed",
+             [tray_window] {
+                 QWidget* t = tray_window();
+                 QTreeWidget* list = t ? t->findChild<QTreeWidget*>() : nullptr;
+                 if (!list || list->topLevelItemCount() != 2) return false;
+                 if (list->topLevelItem(0)->text(1) != QStringLiteral("SECOND LISTING"))
+                     fail("newest job not first: " + list->topLevelItem(0)->text(1).toStdString());
+                 if (!list->topLevelItem(0)->font(1).bold()) fail("an unread job is not bold");
+                 list->setCurrentItem(list->topLevelItem(0));
+                 return true;
+             }},
+            {"preview",
+             [tray_window] {
+                 QWidget* t = tray_window();
+                 if (!t) return false;
+                 bool page = false;
+                 for (QLabel* l : t->findChildren<QLabel*>()) page = page || l->text() == QStringLiteral("Page 1 of 1");
+                 if (!page) return false;
+                 shot(t, "output-tray");
+                 return true;
+             }},
+            {"read once shown", [tray_note] { return tray_note() == "1 new printout"; }},
+            {"select both and delete",
+             [tray_window] {
+                 QWidget* t = tray_window();
+                 QTreeWidget* list = t ? t->findChild<QTreeWidget*>() : nullptr;
+                 if (!list) return false;
+                 list->selectAll();
+                 return click(t, "Delete");
+             }},
+            {"delete asks",
+             [] {
+                 QMessageBox* b = message_box("Delete the 2 selected printouts");
+                 if (!b) return false;
+                 press(b, QMessageBox::Yes);
+                 return true;
+             }},
+            {"tray empty",
+             [tray_window, tray_note] {
+                 QWidget* t = tray_window();
+                 QTreeWidget* list = t ? t->findChild<QTreeWidget*>() : nullptr;
+                 return list && list->topLevelItemCount() == 0 && tray_note().empty() && click(t, "Close");
+             }},
+            {"exit", [] { return trigger("File", "Exit"); }},
+        };
+        after = [user] {
+            const fs::path dir = em34xx::output_tray_dir(user.string(), "");
+            if (fs::exists(dir) && !fs::is_empty(dir)) fail("the deleted jobs' folders are still there");
         };
     } else {
         std::fprintf(stderr, "unknown scenario %s\n", scenario.c_str());

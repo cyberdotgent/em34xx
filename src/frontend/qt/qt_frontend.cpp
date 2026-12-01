@@ -6,12 +6,15 @@
 #include "config/profile.hpp"
 #include "em34xx_version.h"
 #include "frontend/qt/qt_dialogs.hpp"
+#include "frontend/qt/qt_output_tray.hpp"
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
 #include "present/display_profile.hpp"
+#include "tray/output_tray.hpp"
+#include "tray/tray_view.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -31,6 +34,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
+#include <QPushButton>
 #include <QScreen>
 #include <QStatusBar>
 #include <QStyle>
@@ -528,6 +532,9 @@ private:
 
     void update_title();
     void update_status();
+    // Point the printer's output tray at the open profile's (or the unsaved
+    // session's) tray (docs/output-tray.md).
+    void follow_tray();
     void update_ui_state();
     std::string profile_display_name() const;
     unsigned session_count() const;
@@ -583,6 +590,7 @@ private:
     std::set<QKeySequence> shortcuts_;
 
     QLabel* profile_label_ = nullptr;
+    QPushButton* tray_button_ = nullptr;   // "3 new printouts": opens the output tray
     QWidget* session_icons_[Profile::kMaxSessions] = {};   // a session's orb and lock
     QLabel* orb_[Profile::kMaxSessions] = {};
     QLabel* lock_[Profile::kMaxSessions] = {};
@@ -662,6 +670,7 @@ MainWindow::MainWindow(Application& app, QtLaunch& launch, const FrontendOptions
     });
     status_timer_.start(kStatusMs);
 
+    follow_tray();   // the unsaved session's tray until a profile opens
     restore_placement();
     update_ui_state();
 }
@@ -755,6 +764,9 @@ void MainWindow::build_menus() {
     };
     zoom_in_ = add_action(zoom, QStringLiteral("Zoom &In"), [step] { step(true); });
     zoom_out_ = add_action(zoom, QStringLiteral("Zoom &Out"), [step] { step(false); });
+    view->addSeparator();
+    a = add_action(view, QStringLiteral("Output &Tray..."), [this] { show_output_tray(this, app_); }, cs(Qt::Key_T));
+    view->addSeparator();
     QMenu* burn = view->addMenu(QStringLiteral("&Burn-in"));
     auto* burn_group = new QActionGroup(this);
     int speed = 0;
@@ -843,6 +855,13 @@ void MainWindow::build_toolbar() {
 void MainWindow::build_status_bar() {
     profile_label_ = plain_label(this);
     statusBar()->addWidget(profile_label_, 1);
+    tray_button_ = new QPushButton(this);
+    tray_button_->setFlat(true);
+    tray_button_->setFocusPolicy(Qt::NoFocus);
+    tray_button_->setToolTip(QStringLiteral("Open the output tray"));
+    tray_button_->setVisible(false);
+    QObject::connect(tray_button_, &QPushButton::clicked, this, [this] { show_output_tray(this, app_); });
+    statusBar()->addPermanentWidget(tray_button_);
     auto* icons = new QWidget(this);
     auto* row = new QHBoxLayout(icons);
     row->setContentsMargins(0, 0, 4, 0);
@@ -1019,9 +1038,22 @@ SessionIndicator MainWindow::session_indicator(unsigned i, const std::vector<Twi
     return ind;
 }
 
+void MainWindow::follow_tray() {
+    const std::string name = cur_.active && !cur_.untitled ? cur_.name : std::string();
+    std::string error;
+    if (!app_.set_output_tray(output_tray_dir(dirs().root(), name), error))
+        LOG_WARN("qt", "output tray: %s", error.c_str());
+}
+
 void MainWindow::update_status() {
     const std::vector<TwinaxSessionStatus> sessions = app_.host_link().sessions();
     profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("no profile"));
+    {
+        const std::shared_ptr<OutputTray> tray = app_.output_tray();
+        const std::string note = tray ? tray_status_text(tray->unread_count()) : std::string();
+        tray_button_->setText(qs(note));
+        tray_button_->setVisible(!note.empty());
+    }
     // The glyphs follow the text height (16 px at the usual font size).
     const int size = std::clamp(profile_label_->fontMetrics().height(), 16, 32);
     const unsigned shown = session_count();
@@ -1182,6 +1214,7 @@ void MainWindow::new_connection() {
     cur_.p = p;
     cur_.untitled = true;
     cur_.modified = true;   // never saved
+    follow_tray();
     connect_profile(cur_.p);
 }
 
@@ -1278,6 +1311,7 @@ void MainWindow::open_profile_file(const std::string& path, bool confirm_foreign
     cur_.p = p;
     cur_.name = file_stem(path);
     cur_.path = path;
+    follow_tray();
     connect_profile(cur_.p);
 }
 
@@ -1300,9 +1334,16 @@ bool MainWindow::save_current(bool save_as) {
             error_box(this, error);
             return false;
         }
+        const bool was_untitled = cur_.untitled;
+        const std::shared_ptr<OutputTray> before = app_.output_tray();
         cur_.name = name;
         cur_.path = dirs().profile_path(name);
         cur_.untitled = false;
+        follow_tray();
+        // A session saved for the first time takes its printouts along.
+        const std::shared_ptr<OutputTray> after = app_.output_tray();
+        if (was_untitled && before && after && before != after && !before->move_all_to(*after, error))
+            error_box(this, error);
     } else {
         std::string error;
         if (!save_profile(cur_.path, cur_.p, error)) {
@@ -1874,6 +1915,7 @@ int qt_run(Application& app, QtLaunch& launch) {
     std::vector<char*> argv;
     for (std::string& a : launch.args) argv.push_back(&a[0]);
     argv.push_back(nullptr);
+    app.enable_output_tray();   // the printer on the port, its jobs in the profile's tray
     if (!app.start(int(launch.args.size()), argv.data())) {
         if (!app.last_error().empty()) error_box(nullptr, app.last_error());
         return app.exit_code();

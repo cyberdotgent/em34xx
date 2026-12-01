@@ -26,7 +26,9 @@ Sources: `src/main_qt.cpp`, `src/frontend/qt/`:
 `EM34XX_FRONTEND_QT` = `AUTO` (default: built on Linux and the BSDs when Qt
 6.4 or later is found), `ON` or `OFF`. Qt is the system's (`qt6-qtbase-devel`
 on Fedora, `qt6-base-dev` on Debian and Ubuntu), found with
-`find_package(Qt6 COMPONENTS Widgets)`; it is not a vcpkg dependency.
+`find_package(Qt6 COMPONENTS Widgets PrintSupport)` (PrintSupport for the
+output tray's printing; part of the same packages); it is not a vcpkg
+dependency.
 
 There is no moc or uic step: the front end declares no signals or slots
 (no `Q_OBJECT`), connects to lambdas and overrides event virtuals. rcc
@@ -103,6 +105,7 @@ keymaps can be copied between them unchanged.
   keymap.toml          the global keymap (only once edited; else PCOMM)
   roms/                ROM images
   profiles/*.em34xx    connection profiles
+  output/              output trays: profiles/<name>/, unsaved/ (docs/output-tray.md)
   3477.nvram           battery-backed RAM of the terminal (its setup)
   tube.burn            the wear of the tube (docs/burn-in.md)
   em34xx-qt.log        the log of the last run
@@ -118,7 +121,7 @@ em34xxw's, item for item ("Menus and toolbar" in
 [frontend-win32.md](frontend-win32.md)): File (New Connection, Connect to
 Profile, Save, Save As, Disconnect / Reconnect, Exit), Edit (Connection
 Settings, Keymap, Settings), View (Zoom 1x / 1.5x / 2x, Zoom In, Zoom Out;
-Burn-in Off / Slow / Fast / Hyper, Replace CRT), Terminal (Attn, SysRq,
+Output Tray (Ctrl+Shift+T); Burn-in Off / Slow / Fast / Hyper, Replace CRT), Terminal (Attn, SysRq,
 Reset, Setup, Reboot), Help (Show Log File, Open User Folder, About). The
 accelerators are em34xxw's Ctrl+Shift chords (N, O, S, D, E); every other
 key belongs to the terminal.
@@ -132,7 +135,18 @@ key belongs to the terminal.
   a lock per session of the terminal (`ModelInfo::sessions`: one on the
   3483 and 3472, two on the 3477, three on the 3486/3487; more while a
   session past them is used), with em34xxw's colours, states and tooltips.
-  A session the terminal uses as its printer port is grey.
+  A session the terminal uses as its printer port is grey. "3 new
+  printouts" (a flat button) when the output tray has unread jobs; it
+  opens the tray.
+- **Output tray** ([output-tray.md](output-tray.md)): the printer on the
+  terminal's port keeps its jobs in the open profile's tray (an unsaved
+  session's, until it is saved: its printouts move along). View > Output
+  Tray is a window beside the terminal: the jobs, newest first and unread
+  in bold, several selectable; the selected job's pages (rendered on a
+  worker thread; a job is read once shown); Print (the system's print
+  dialog, which also prints to PDF; each page fitted to the paper), Save
+  Raw (the job's bytes), Mark Read / Unread, Delete (Delete key; asked),
+  Clear Tray (asked). It follows the open profile.
 - **Zoom** sizes the picture area to the presented frame times the zoom in
   logical pixels (the desktop's scale factor applies, as DPI/96 does on
   Windows), shrunk to the screen when it does not fit.
@@ -255,6 +269,7 @@ screenshot of each screen.
 | `trust` | two local `openssl s_server`s: a self-signed certificate brings Untrusted Certificate (the orb orange meanwhile), Trust Permanently pins it in the saved profile; an expired one brings Certificate Not Valid with Connect Anyway disabled, and Cancel holds the session (no second prompt). Skipped without the `openssl` command |
 | `placement` | a saved window exactly as wide as the screen's available area is restored at its size, at the screen's edge (an inverted `std::clamp` range aborted every start under `_GLIBCXX_ASSERTIONS`) |
 | `burn-in` | hyper burn-in for some seconds, Replace CRT (asked), Burn-in Off saved; `tube.burn` written |
+| `output-tray` | two jobs in the unsaved tray: "2 new printouts" in the status bar; View > Output Tray lists them newest first, unread bold; the selected one is previewed ("Page 1 of 1") and turns read; Delete on both (asked) empties the tray and its folder |
 | `tn3270` | the 3483 against a TN3270 host in the test (TERMINAL-TYPE, BINARY, EOR; an Erase/Write with one unprotected field): one session orb, green, "TLS off (plain telnet)"; the first boot's POST stops at its setup check and the toolbar's Reset continues; "a" and Right Ctrl (Enter under `pcomm3270`) send the field and the Enter AID; Attn and SysRq from the toolbar send `IAC IP` and `IAC AO`; the host closes the session and the terminal reconnects; Connection Settings shows one session tab and the terminal types with their protocols, 3270 and monochrome first |
 
 Facts and their standing:
