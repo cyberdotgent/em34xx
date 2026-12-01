@@ -5,6 +5,7 @@
 #include "util/log.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace em34xx {
 namespace tn5250 {
@@ -1330,6 +1331,37 @@ int Engine::progression_source(int fi) const {
     return -1;
 }
 
+bool Engine::input_capable(int addr) const {
+    const int fi = field_index_at(addr);
+    return fi >= 0 && !fields_[size_t(fi)].bypass();
+}
+
+// Where a cursor key moves the cursor: one position or row, wrapping. With
+// SOH flag bit 3 the cursor may move only to input-capable positions (FR
+// 15-13): left and right go on to the next such position; up and down go
+// row by row to the input position nearest the column [design: FR does not
+// say how]. With no input position the cursor stays.
+int Engine::cursor_key_target(int delta) const {
+    const int sz = size();
+    const int plain = ((cursor_ + delta) % sz + sz) % sz;
+    if (!(soh_flags_ & 0x10)) return plain;
+    if (delta == 1 || delta == -1) {
+        for (int k = 1, a = plain; k <= sz; ++k, a = ((a + delta) % sz + sz) % sz)
+            if (input_capable(a)) return a;
+        return cursor_;
+    }
+    const int col = cursor_ % cols_;
+    const int step = delta > 0 ? 1 : -1;
+    for (int k = 1; k <= rows_; ++k) {
+        const int row = ((cursor_ / cols_ + step * k) % rows_ + rows_) % rows_;
+        int best = -1;
+        for (int c = 0; c < cols_; ++c)
+            if (input_capable(row * cols_ + c) && (best < 0 || std::abs(c - col) < std::abs(best - col))) best = c;
+        if (best >= 0) return row * cols_ + best;
+    }
+    return cursor_;
+}
+
 std::vector<uint8_t> Engine::field_contents(const Field& f) const {
     std::vector<uint8_t> v;
     for (int a = f.start; a <= f.last_enterable(); ++a) v.push_back(cells_[size_t(a)].ch);
@@ -1584,17 +1616,17 @@ KeyResult Engine::key_function(Key key) {
     };
     switch (key) {
     case Key::CursorUp:
-        if (move_to((cursor_ - cols_ + sz) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        if (move_to(cursor_key_target(-cols_)) != KeyResult::Accepted) return KeyResult::Error;
         break;
     case Key::CursorDown:
-        if (move_to((cursor_ + cols_) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        if (move_to(cursor_key_target(cols_)) != KeyResult::Accepted) return KeyResult::Error;
         break;
     case Key::CursorLeft:
     case Key::Backspace:
-        if (move_to((cursor_ - 1 + sz) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        if (move_to(cursor_key_target(-1)) != KeyResult::Accepted) return KeyResult::Error;
         break;
     case Key::CursorRight:
-        if (move_to((cursor_ + 1) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        if (move_to(cursor_key_target(1)) != KeyResult::Accepted) return KeyResult::Error;
         break;
     case Key::Home: {
         const int h = home_address();

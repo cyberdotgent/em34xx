@@ -298,3 +298,26 @@ TEST_CASE("FR 15-27, 15-30/31: cursor progression for Field Advance and backward
     CHECK(h.e.key_function(Key::FieldBackspace) == KeyResult::Accepted);
     CHECK(h.e.cursor_row() == 1);                 // no progression to it: previous field
 }
+
+TEST_CASE("FR 15-13: SOH flag bit 3 keeps the cursor keys on input-capable positions") {
+    auto screen = [](uint8_t flags) {
+        return Bytes{0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+                     0x01, 0x07, flags, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                     0x11, 0x02, 0x0A, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03,     // row 2 cols 11-13
+                     0x11, 0x05, 0x14, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03};    // row 5 cols 21-23
+    };
+    Host h;
+    h.write(screen(0x10));
+    REQUIRE(h.e.cursor_row() == 1);
+    REQUIRE(h.e.cursor_col() == 10);
+    for (int k = 0; k < 3; ++k) h.e.key_function(Key::CursorRight);
+    CHECK(h.e.cursor_row() == 4);                 // past the field's end: the next input position
+    CHECK(h.e.cursor_col() == 20);
+    h.e.key_function(Key::CursorUp);
+    CHECK(h.e.cursor_row() == 1);                 // rows without input are passed over
+    CHECK(h.e.cursor_col() == 12);                // nearest input column on that row
+    Host free;
+    free.write(screen(0x00));
+    free.e.key_function(Key::CursorUp);
+    CHECK(free.e.cursor_row() == 0);              // without the flag: anywhere
+}
