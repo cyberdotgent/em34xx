@@ -5,6 +5,7 @@
 #include "config/settings.hpp"
 #include "config/user_dirs.hpp"
 #include "models/model.hpp"
+#include "tray/output_tray.hpp"
 #include "util/fingerprint.hpp"
 #include "util/sha256.hpp"
 
@@ -100,6 +101,24 @@ TEST_CASE("user folder: profile files") {
     CHECK_FALSE(UserDirs::valid_profile_name("name.", why));
     CHECK_FALSE(UserDirs::valid_profile_name("CON", why));
     CHECK_FALSE(UserDirs::valid_profile_name("nul.txt", why));
+}
+
+TEST_CASE("user folder: a profile's output tray follows a rename and goes with a delete") {
+    TempRoot tmp;
+    UserDirs dirs(user_dirs_root(tmp.str()));
+    std::string err;
+    REQUIRE(dirs.ensure(err));
+    Profile p;
+    p.session(0).host = "pub400.com";
+    REQUIRE(save_profile(dirs.profile_path("work"), p, err));
+    fs::create_directories(fs::u8path(output_tray_dir(dirs.root(), "work")) / "20261201-102233-001");
+    REQUIRE(dirs.rename_profile("work", "Work", err));   // case only
+    CHECK(fs::exists(fs::u8path(output_tray_dir(dirs.root(), "Work")) / "20261201-102233-001"));
+    REQUIRE(dirs.rename_profile("Work", "office", err));
+    CHECK(fs::exists(fs::u8path(output_tray_dir(dirs.root(), "office")) / "20261201-102233-001"));
+    CHECK_FALSE(fs::exists(fs::u8path(output_tray_dir(dirs.root(), "Work"))));
+    REQUIRE(dirs.delete_profile("office", err));
+    CHECK_FALSE(fs::exists(fs::u8path(output_tray_dir(dirs.root(), "office"))));
 }
 
 TEST_CASE("user folder: which model a front end starts as") {

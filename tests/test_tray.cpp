@@ -124,6 +124,23 @@ TEST_CASE("tray: read and unread, delete several, clear") {
     CHECK(tray.jobs().empty());
 }
 
+TEST_CASE("tray: an unsaved session's jobs move to the profile it is saved as") {
+    TempDir dir;
+    OutputTray unsaved((dir.path / "unsaved").string()), work((dir.path / "work").string());
+    std::string error, a, b, c;
+    REQUIRE(unsaved.open(error));
+    REQUIRE(work.open(error));
+    REQUIRE(unsaved.add(job("A\f", 1764580001), a, error));
+    REQUIRE(unsaved.add(job("B\f", 1764580002), b, error));
+    REQUIRE(work.add(job("C\f", 1764580001), c, error));   // same id as A
+    REQUIRE(unsaved.move_all_to(work, error));
+    CHECK(unsaved.jobs().empty());
+    REQUIRE(work.jobs().size() == 3);
+    OutputTray again((dir.path / "work").string());
+    REQUIRE(again.open(error));
+    CHECK(again.jobs().size() == 3);
+}
+
 TEST_CASE("tray: a folder without job.toml or with a broken one is skipped, not deleted") {
     TempDir dir;
     fs::create_directories(dir.path / "half-written");

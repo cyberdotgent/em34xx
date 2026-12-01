@@ -2,6 +2,8 @@
 #include "config/user_dirs.hpp"
 
 #include "models/model.hpp"
+#include "tray/output_tray.hpp"
+#include "util/log.hpp"
 #include "util/file_io.hpp"
 #include "util/strings.hpp"
 
@@ -144,6 +146,15 @@ bool UserDirs::rename_profile(const std::string& from, const std::string& to, st
         error = "cannot rename \"" + from + "\": " + ec.message();
         return false;
     }
+    // The profile's output tray goes with it (docs/output-tray.md); the
+    // profile is renamed even when that fails.
+    const fs::path tray_from = upath(output_tray_dir(root_, from)), tray_to = upath(output_tray_dir(root_, to));
+    if (from != to && fs::exists(tray_from, ec)) {
+        const fs::path tmp = upath(output_tray_dir(root_, from + ".renaming"));
+        fs::rename(tray_from, tmp, ec);
+        if (!ec) fs::rename(tmp, tray_to, ec);
+        if (ec) LOG_WARN("config", "output tray of \"%s\" not renamed: %s", from.c_str(), ec.message().c_str());
+    }
     return true;
 }
 
@@ -172,6 +183,9 @@ bool UserDirs::delete_profile(const std::string& name, std::string& error) const
         error = "cannot delete \"" + name + "\"" + (ec ? ": " + ec.message() : std::string(": not found"));
         return false;
     }
+    // Its output tray too.
+    fs::remove_all(upath(output_tray_dir(root_, name)), ec);
+    if (ec) LOG_WARN("config", "output tray of \"%s\" not deleted: %s", name.c_str(), ec.message().c_str());
     return true;
 }
 

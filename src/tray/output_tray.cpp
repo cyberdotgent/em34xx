@@ -276,4 +276,33 @@ bool OutputTray::clear(std::string& error) {
     return remove(ids, error);
 }
 
+bool OutputTray::move_all_to(OutputTray& dest, std::string& error) {
+    if (&dest == this || dest.dir_ == dir_) return true;
+    std::scoped_lock g(mu_, dest.mu_);
+    bool ok = true;
+    for (auto it = jobs_.begin(); it != jobs_.end();) {
+        TrayJob job = *it;
+        std::error_code ec;
+        for (unsigned n = 1; n < 1000; ++n) {
+            if (std::none_of(dest.jobs_.begin(), dest.jobs_.end(), [&](const TrayJob& j) { return j.id == job.id; }) &&
+                !fs::exists(path_from_utf8(dest.job_dir(job.id)), ec))
+                break;
+            job.id = id_for(job.created, n + 1);
+        }
+        fs::create_directories(path_from_utf8(dest.dir_), ec);
+        fs::rename(path_from_utf8(job_dir(it->id)), path_from_utf8(dest.job_dir(job.id)), ec);
+        if (ec) {
+            error = "cannot move " + job_dir(it->id) + ": " + ec.message();
+            ok = false;
+            ++it;
+            continue;
+        }
+        dest.jobs_.insert(std::upper_bound(dest.jobs_.begin(), dest.jobs_.end(), job, newer), job);
+        it = jobs_.erase(it);
+    }
+    bump();
+    dest.bump();
+    return ok;
+}
+
 } // namespace em34xx

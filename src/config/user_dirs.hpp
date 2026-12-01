@@ -8,6 +8,9 @@
 //   <root>/keymap.toml       the global host keymap (docs/keyboard.md)
 //   <root>/roms/             ROM images, verified by SHA-256 (roms/ROMS.md)
 //   <root>/profiles/*.em34xx connection profiles (config/profile.hpp)
+//   <root>/output/           output trays: profiles/<name>/ per profile,
+//                            unsaved/ (tray/output_tray.hpp); renaming or
+//                            deleting a profile renames or deletes its tray
 //   <root>/<model>.nvram     battery-backed RAM image per model
 //
 // Paths are UTF-8 std::strings; std::filesystem::u8path makes them wide on

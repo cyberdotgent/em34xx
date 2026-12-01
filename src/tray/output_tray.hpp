@@ -84,6 +84,9 @@ public:
     bool set_unread(const std::vector<std::string>& ids, bool unread, std::string& error);
     bool remove(const std::vector<std::string>& ids, std::string& error);
     bool clear(std::string& error);
+    // Move every job to `dest` (a session saved as a profile takes its
+    // printouts along). A job whose id `dest` has gets a new one.
+    bool move_all_to(OutputTray& dest, std::string& error);
 
 private:
     bool write_meta(const TrayJob& job, std::string& error) const;
