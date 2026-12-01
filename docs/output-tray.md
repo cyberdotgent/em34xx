@@ -88,4 +88,48 @@ SDL/headless builds share it.
   screen. For printing, a front end draws the 300 dpi pages to the host
   printer's pages (`page_width_inches()`).
 - The host's fonts: the front end passes its `pcl::FontProvider` to
-  `TrayPreview`; without one the printer's built-in fallback is used.
+  `TrayPreview` and to printing; without one the printer's built-in
+  fallback is used (below).
+
+## Fonts
+
+The library ships no fonts ([pcl.md](pcl.md), "Fonts and text"). Every
+font request resolves to one of the LaserJet III's four internal fonts,
+and `tray/host_fonts.hpp` names the host family that stands in for each:
+one its platform's oldest supported release installs by default, so a
+printout looks the same on every machine of that platform.
+
+| LaserJet III | Windows 7 and later | macOS 11 and later | Linux |
+| --- | --- | --- | --- |
+| Courier | Courier New | Courier New | Liberation Mono |
+| Line Printer | Lucida Console | Menlo | DejaVu Sans Mono |
+| CG Times | Times New Roman | Times New Roman | Liberation Serif |
+| Univers | Arial | Arial | Liberation Sans |
+
+- Windows: all four are in Microsoft's Windows 7 font list (documented).
+- macOS: all four are in Apple's "Fonts included with macOS Big Sur" among
+  the fonts installed and enabled automatically, not the downloadable ones
+  (documented, support.apple.com HT211240).
+- Linux has no standard set. Liberation (`fonts-liberation`,
+  `liberation-fonts`) and DejaVu (`fonts-dejavu-core`,
+  `dejavu-sans-mono-fonts`) are libre and installed on most desktops
+  (hypothesis: distribution defaults, and LibreOffice and browsers depend
+  on them). Liberation is metric-compatible with Courier New, Times New
+  Roman and Arial, so proportional text sets alike on all three platforms;
+  DejaVu Sans Mono is the design Menlo derives from. Liberation Mono's
+  letters are sans-serif, though; Nimbus Mono PS (URW, with Ghostscript) is
+  the Courier look-alike, on fewer systems.
+
+A monospaced face wider than the pitch asked for (Line Printer: 16.67
+characters an inch at 8.5 points) is narrowed to it, never widened.
+
+em34xx-qt (`frontend/qt/qt_printer_fonts.hpp`) says once on stderr when the
+system substitutes another family, for example:
+
+```
+em34xx-qt: the printer's Courier font is drawn with "Liberation Mono", which is not installed; using "Noto Sans Mono" instead. Install fonts-liberation (Debian, Ubuntu) or liberation-fonts (Fedora) for the intended look.
+```
+
+No dialog: the defaults are on almost every desktop, and whoever runs a
+pared-down one can install the package. The Win32 and Cocoa providers are
+still to come (their tray windows render with the fallback until then).

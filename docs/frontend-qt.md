@@ -146,7 +146,10 @@ key belongs to the terminal.
   worker thread; a job is read once shown); Print (the system's print
   dialog, which also prints to PDF; each page fitted to the paper), Save
   Raw (the job's bytes), Mark Read / Unread, Delete (Delete key; asked),
-  Clear Tray (asked). It follows the open profile.
+  Clear Tray (asked). It follows the open profile. The printer draws with
+  the host's Liberation Mono / Serif / Sans and DejaVu Sans Mono
+  ([output-tray.md](output-tray.md), "Fonts"); a missing one is named once
+  on stderr with what was used instead.
 - **Zoom** sizes the picture area to the presented frame times the zoom in
   logical pixels (the desktop's scale factor applies, as DPI/96 does on
   Windows), shrunk to the screen when it does not fit.

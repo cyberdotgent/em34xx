@@ -2,6 +2,7 @@
 #include "frontend/qt/qt_output_tray.hpp"
 
 #include "app/application.hpp"
+#include "frontend/qt/qt_printer_fonts.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "tray/output_tray.hpp"
 #include "tray/tray_render.hpp"
@@ -51,7 +52,7 @@ QImage page_image(const pcl::Page& page) {
 
 class OutputTrayWindow : public QDialog {
 public:
-    OutputTrayWindow(QWidget* owner, Application& app) : QDialog(owner), app_(app) {
+    OutputTrayWindow(QWidget* owner, Application& app) : QDialog(owner), app_(app), preview_(&fonts_) {
         setWindowTitle(QStringLiteral("Output Tray"));
         setAttribute(Qt::WA_DeleteOnClose);
         resize(1000, 640);
@@ -318,7 +319,7 @@ private:
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
             std::string error;
-            if (!TrayPreview::render(*tray_, *it, nullptr, pages, error)) {
+            if (!TrayPreview::render(*tray_, *it, &fonts_, pages, error)) {
                 error_box(this, error);
                 break;
             }
@@ -338,6 +339,7 @@ private:
     Application& app_;
     std::shared_ptr<OutputTray> tray_;
     uint64_t seen_ = 0;
+    QtPrinterFonts fonts_;   // the host's faces (tray/host_fonts.hpp); before preview_, which uses them
     TrayPreview preview_;
     uint64_t preview_seen_ = 0;
     int page_ = 0;

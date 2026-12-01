@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The output tray: jobs stored per folder, cut from the printer port's
 // bytes, replayed into pages, and shown as list rows.
+#include "pcl/font.hpp"
+#include "tray/host_fonts.hpp"
 #include "tray/job_recorder.hpp"
 #include "tray/output_tray.hpp"
 #include "tray/tray_render.hpp"
@@ -337,4 +339,16 @@ TEST_CASE("tray preview: renders on its own thread and can be moved on") {
     CHECK_FALSE(preview.error().empty());
     preview.show(nullptr, "");
     CHECK(preview.state() == TrayPreview::State::Empty);
+}
+
+TEST_CASE("tray: the host's stand-ins for the LaserJet III's fonts, per platform") {
+    using P = FontPlatform;
+    CHECK(std::string(default_host_family(pcl::kCourier, P::Windows)) == "Courier New");
+    CHECK(std::string(default_host_family(pcl::kLinePrinter, P::Windows)) == "Lucida Console");
+    CHECK(std::string(default_host_family(pcl::kCgTimes, P::MacOS)) == "Times New Roman");
+    CHECK(std::string(default_host_family(pcl::kLinePrinter, P::MacOS)) == "Menlo");
+    CHECK(std::string(default_host_family(pcl::kUnivers, P::Linux)) == "Liberation Sans");
+    CHECK(std::string(default_host_family(pcl::kLinePrinter, P::Linux)) == "DejaVu Sans Mono");
+    CHECK(std::string(default_host_family(999, P::Linux)) == "Liberation Mono");   // anything else: Courier
+    CHECK(std::string(laserjet_font_name(pcl::kUnivers)) == "Univers");
 }

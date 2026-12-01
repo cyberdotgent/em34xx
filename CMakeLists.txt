@@ -387,6 +387,7 @@ em34xx_library(em34xx_pcl
 # Jobs cut from the printer port's bytes, kept per profile, rendered with
 # em34xx_pcl for previews and printing (docs/output-tray.md).
 em34xx_library(em34xx_tray
+  src/tray/host_fonts.cpp
   src/tray/job_recorder.cpp
   src/tray/output_tray.cpp
   src/tray/tray_render.cpp
@@ -465,6 +466,7 @@ if(EM34XX_HAVE_QT)
     src/frontend/qt/qt_frontend.cpp
     src/frontend/qt/qt_dialogs.cpp
     src/frontend/qt/qt_output_tray.cpp
+    src/frontend/qt/qt_printer_fonts.cpp
     src/frontend/qt/qt_util.cpp
     src/frontend/qt/qt_keys.cpp
   )
@@ -510,6 +512,7 @@ if(WIN32)
   em34xx_library(em34xx_frontend_win32
     src/frontend/win32/win32_frontend.cpp
     src/frontend/win32/win32_dialogs.cpp
+    src/frontend/win32/win32_output_tray.cpp
     src/frontend/win32/win32_util.cpp
   )
   target_link_libraries(em34xx_frontend_win32 PUBLIC em34xx_runtime
