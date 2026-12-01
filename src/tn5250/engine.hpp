@@ -66,6 +66,11 @@ enum SenseCode : uint32_t {
     kSenseFieldAttr = 0x10050130,
     kSenseNoEscape = 0x10050131,
     kSenseWecwRowCol = 0x10050132,
+    kSenseAfterSavePartial = 0x10050134,
+    kSenseExtAttr = 0x1005012F,
+    kSenseFaxNotSupported = 0x10050148,
+    kSenseSfParameter = 0x10050112,
+    kSenseLsidNotAssigned = 0x10050180,
 };
 
 struct EngineOptions {
@@ -147,7 +152,8 @@ public:
     std::vector<uint8_t> query_reply() const;
     // Opaque Save Screen image (without the leading 04 12).
     std::vector<uint8_t> save_image() const;
-    bool restore_image(const uint8_t* p, size_t n, size_t& used);
+    // dry_run: validate and measure only, changing nothing.
+    bool restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_run = false);
 
 private:
     struct Error { uint32_t sense; };

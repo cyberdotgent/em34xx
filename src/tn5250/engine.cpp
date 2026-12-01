@@ -370,12 +370,25 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
     auto need = [&](size_t n) {
         if (i + n > d.size()) throw Error{kSensePrematureEnd};
     };
+    // Read Screen, the immediate reads and Save Screen must be the last
+    // command in the chain (FR 15-107, 15-112, 15-113); a TN5250 record is
+    // the chain. FR gives no sense code: command not valid [design].
+    auto must_be_last = [&]() {
+        if (i < d.size()) throw Error{kSenseInvalidCommand};
+    };
+    // SAVE PARTIAL SCREEN's data goes back once the rest of the stream is
+    // processed, and no SAVE, SAVE PARTIAL or immediate read may follow it
+    // (FR 15-114).
+    std::vector<uint8_t> save_partial;
+    bool saved_partial = false;
     try {
         while (i < d.size()) {
             if (d[i] != 0x04) throw Error{kSenseNoEscape};
             need(2);
             const uint8_t cmd = d[i + 1];
             i += 2;
+            if (saved_partial && (cmd == 0x02 || cmd == 0x03 || cmd == 0x72 || cmd == 0x83))
+                throw Error{kSenseAfterSavePartial};
             switch (cmd) {
             case 0x40: cmd_clear_unit(24, 80); break;
             case 0x20: {  // Clear Unit Alternate (FR 15.4)
@@ -404,10 +417,12 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 break;
             case 0x72:
             case 0x83:
+                must_be_last();
                 count_reply();
                 answer_read(kOpNoOp, cmd, 0x00, true);
                 break;
             case 0x62: {  // Read Screen (FR 15.13): the buffer, raw
+                must_be_last();
                 count_reply();
                 std::vector<uint8_t> out;
                 out.reserve(cells_.size());
@@ -416,6 +431,7 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 break;
             }
             case 0x02: {  // Save Screen (FR 15.21): reply starts 04 12
+                must_be_last();
                 count_reply();
                 std::vector<uint8_t> out{0x04, 0x12};
                 const auto img = save_image();
@@ -430,16 +446,23 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 count_reply();
                 const auto img = save_image();
                 if (img.size() > kMaxImageSize) throw Error{kSenseFormatOverflow};
-                std::vector<uint8_t> out{0x04, 0x13};
-                put16(out, unsigned(img.size() + 2));
-                out.insert(out.end(), img.begin(), img.end());
-                send(kOpSaveScreen, 0, std::move(out));
+                save_partial = {0x04, 0x13};
+                put16(save_partial, unsigned(img.size() + 2));
+                save_partial.insert(save_partial.end(), img.begin(), img.end());
+                saved_partial = true;   // sent after the rest of the stream
                 break;
             }
             case 0x12: {  // Restore Screen (FR 15.23)
                 size_t used = 0;
                 count_cells(size_t(size()));
-                if (!restore_image(d.data() + i, d.size() - i, used)) throw Error{kSenseRestoreData};
+                // Nothing may follow the restore data (FR 15-116).
+                if (!restore_image(d.data() + i, d.size() - i, used, true)) throw Error{kSenseRestoreData};
+                if (i + used < d.size()) {
+                    // Checked before anything is restored: restore_image only
+                    // measured (dry run), so the screen is untouched.
+                    throw Error{kSenseInvalidCommand};
+                }
+                restore_image(d.data() + i, d.size() - i, used);
                 i += used;
                 break;
             }
@@ -459,20 +482,30 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 i += 3;
                 break;
             case 0xF3: cmd_write_structured_field(d, i); break;
-            case 0xF4: {  // Write Single Structured Field: nothing we support
+            case 0xF4: {  // Write Single Structured Field (FR 15-118): none claimed
                 need(2);
                 const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
                 if (ll < 4) throw Error{kSenseSfLength};
                 need(ll);
-                TN_LOG("tn5250", Info, "WSSF class %02X type %02X ignored", d[i + 2], d[i + 3]);
-                i += ll;
-                break;
+                const uint8_t cls = d[i + 2], type = d[i + 3];
+                TN_LOG("tn5250", Info, "WSSF class %02X type %02X refused", cls, type);
+                // Image/fax (D9 66, 67) on a display without it: 10050148 (FR
+                // 13-33); anything else (WSC customization, video, ...) is
+                // not claimed in the Query reply: class/type not valid.
+                if (cls == 0xD9 && (type == 0x66 || type == 0x67)) throw Error{kSenseFaxNotSupported};
+                throw Error{kSenseSfClassType};
+            }
+            case 0x16: {  // COPY-TO-PRINTER (FR 15-154): no printer assigned to this display
+                need(2);
+                i += 2;
+                throw Error{kSenseLsidNotAssigned};
             }
             default:
                 TN_LOG("tn5250", Warn, "unsupported command %02X", cmd);
                 throw Error{kSenseInvalidCommand};
             }
         }
+        if (saved_partial) send(kOpSaveScreen, 0, std::move(save_partial));
     } catch (const Error& e) {
         send_negative(e.sense);
     }
@@ -896,10 +929,17 @@ void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i
         if (i + ll > d.size()) throw Error{kSensePrematureEnd};
         const uint8_t cls = d[i + 2], type = d[i + 3];
         if (cls == 0xD9 && type == 0x70) {
+            // 5250 QUERY: LL 0005, F1 00 (FR 15-133, Table 15-46).
+            if (ll != 5) throw Error{kSenseSfLength};
+            if (d[i + 4] != 0x00) throw Error{kSenseSfParameter};
             count_reply();
             send(kOpNoOp, 0, query_reply());
         } else {
-            TN_LOG("tn5250", Info, "structured field class %02X type %02X ignored", cls, type);
+            // Query Station State, text support, pass-through and the rest
+            // are not claimed in the Query reply: class/type not valid
+            // (FR 13-32), so a host waiting for an answer gets one.
+            TN_LOG("tn5250", Info, "structured field class %02X type %02X refused", cls, type);
+            throw Error{kSenseSfClassType};
         }
         i += ll;
     }
@@ -1127,7 +1167,7 @@ std::vector<uint8_t> Engine::save_image() const {
     return v;
 }
 
-bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
+bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_run) {
     if (n < 7 || p[0] != 'T' || p[1] != '3' || p[2] != '4' || p[3] != 'S' || p[4] != kImageVersion) return false;
     const size_t len = (size_t(p[5]) << 8) | p[6];
     if (len > n || len < 7) return false;
@@ -1189,6 +1229,10 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     if (!rd.ok() || (ns != 0 && ns != unsigned(c))) return false;
     if (ns && !planes(saved, ns)) return false;
     if (!rd.ok()) return false;
+    if (dry_run) {
+        used = len;
+        return true;
+    }
 
     rows_ = r;
     cols_ = c;

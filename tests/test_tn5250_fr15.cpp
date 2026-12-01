@@ -380,3 +380,67 @@ TEST_CASE("FR 15-23: a resequencing loop is an error, not a short read") {
     REQUIRE(h.out.size() == 1);
     CHECK(sense_of(h.take()) == kSenseResequence);
 }
+
+TEST_CASE("FR 15-107/112/113: Read Screen, the immediate reads and Save Screen must be last") {
+    for (const uint8_t cmd : {uint8_t(0x62), uint8_t(0x72), uint8_t(0x83), uint8_t(0x02)}) {
+        Host h;
+        h.write(signon_stream());
+        h.write({0x04, cmd, 0x04, 0x11, 0x00, 0x00});
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseInvalidCommand);
+        h.write({0x04, cmd});                     // alone it is fine
+        REQUIRE(h.out.size() == 1);
+        CHECK((h.take().flags & kFlagErr) == 0);
+    }
+}
+
+TEST_CASE("FR 15-114: SAVE PARTIAL SCREEN answers after the stream; no save or immediate read may follow") {
+    Host h;
+    h.write(signon_stream());
+    // Save partial, then a WTD that writes on row 1: the data goes back
+    // after the WTD, and holds the screen as it was before it.
+    h.write(cat({{0x04, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00}, {0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01}, eb("NEW")}));
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.row(0).substr(0, 3) == "NEW");
+    const Record saved = h.take();
+    CHECK(saved.opcode == kOpSaveScreen);
+    h.write(cat({{0x04, 0x13}, Bytes(saved.data.begin() + 2, saved.data.end())}));
+    CHECK(h.row(0).substr(0, 3) == "   ");      // restored: before the WTD
+    for (const uint8_t next : {uint8_t(0x02), uint8_t(0x03), uint8_t(0x72), uint8_t(0x83)}) {
+        h.out.clear();
+        Bytes d{0x04, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, next};
+        if (next == 0x03) d.insert(d.end(), {0x00, 0x00, 0x00, 0x00, 0x00});
+        h.write(d);
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseAfterSavePartial);
+    }
+}
+
+TEST_CASE("FR 15-116: RESTORE SCREEN with commands after its data is rejected, screen untouched") {
+    Host h;
+    h.write(signon_stream());
+    h.write({0x04, 0x02});
+    const Bytes img(h.out.front().data.begin() + 2, h.out.front().data.end());
+    h.out.clear();
+    h.write(cat({{0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01}, eb("CHANGED")}));
+    h.write(cat({{0x04, 0x12}, img, {0x04, 0x11, 0x00, 0x00}}));
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseInvalidCommand);
+    CHECK(h.row(0).substr(0, 7) == "CHANGED");
+}
+
+TEST_CASE("FR 15-118 to 15-154: structured fields and commands this display does not have are refused") {
+    Host h;
+    auto sense_after = [&](const Bytes& d) {
+        h.out.clear();
+        h.write(d);
+        REQUIRE(h.out.size() == 1);
+        return sense_of(h.take());
+    };
+    CHECK(sense_after({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x72, 0x00}) == kSenseSfClassType);   // Query Station State
+    CHECK(sense_after({0x04, 0xF3, 0x00, 0x06, 0xD9, 0x70, 0x00, 0x00}) == kSenseSfLength); // QUERY, LL 6
+    CHECK(sense_after({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x01}) == kSenseSfParameter);    // QUERY, F1 01
+    CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x66}) == kSenseFaxNotSupported);      // image/fax
+    CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x71}) == kSenseSfClassType);          // WSC customization
+    CHECK(sense_after({0x04, 0x16, 0x01, 0x00}) == kSenseLsidNotAssigned);                  // copy to printer
+}

@@ -434,20 +434,24 @@ TEST_CASE("tn5250 datastream: a redefined field drops the fields its new length 
 TEST_CASE("tn5250 datastream: one record gets at most a few replies") {
     Host h;
     h.write(signon_stream());
-    Bytes many;
-    for (int k = 0; k < 1000; ++k) many.insert(many.end(), {0x04, 0x62});
-    h.write(many, kOpReadScreen);
-    REQUIRE(h.out.size() == 5);              // four screens, then the negative response
-    for (int k = 0; k < 4; ++k) CHECK(h.take().data.size() == 24 * 80);
+    // A thousand 5250 QUERY structured fields in one WSF. (Read Screen and
+    // the immediate reads must each be the last command, FR 15-107.)
+    Bytes many{0x04, 0xF3};
+    for (int k = 0; k < 1000; ++k) many.insert(many.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
+    h.write(many);
+    REQUIRE(h.out.size() == 5);              // four replies, then the negative response
+    for (int k = 0; k < 4; ++k) CHECK(h.take().data == h.e.query_reply());
     const Record neg = h.take();
     CHECK((neg.flags & kFlagErr) != 0);
     CHECK(sense_of(neg) == kSenseInvalidCommand);
 
-    // Every reply-generating command counts, and each record starts afresh.
-    Bytes mixed{0x04, 0x72, 0x04, 0x83, 0x04, 0x02, 0x04, 0xF3};
+    // Every reply-generating command counts (here a SAVE PARTIAL SCREEN, whose
+    // data would go after the stream and is dropped with it), and each record
+    // starts afresh.
+    Bytes mixed{0x04, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xF3};
     for (int k = 0; k < 10; ++k) mixed.insert(mixed.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
     h.write(mixed);
-    REQUIRE(h.out.size() == 5);
+    REQUIRE(h.out.size() == 4);              // three QUERY replies, then the negative response
     CHECK(sense_of(h.out.back()) == kSenseInvalidCommand);
     h.out.clear();
     h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
