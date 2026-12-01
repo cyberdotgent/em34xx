@@ -100,3 +100,57 @@ TEST_CASE("FR 15-10 note 3: an unlock deferred by an error moves the cursor on R
     CHECK(h.e.cursor_row() == 4);
     CHECK(h.e.cursor_col() == 4);
 }
+
+TEST_CASE("FR 15-103: Help after WRITE ERROR CODE stops the message blinking") {
+    Host h;
+    h.write(signon_stream());
+    // High intensity blink attribute, text, non-display attribute.
+    h.write(cat({{0x04, 0x21, 0x2A}, eb("BAD"), {0x27}}));
+    CHECK(h.e.cell(23, 0).ch == 0x2A);
+    CHECK(h.e.key_function(Key::Help) == KeyResult::Accepted);
+    CHECK(h.e.cell(23, 0).ch == 0x22);          // high intensity, not blinking
+    CHECK(h.e.cell(23, 2).attr == 0x22);
+}
+
+TEST_CASE("FR 15-103: Help after an operator error leaves the error line as it is") {
+    Host h;
+    h.write(unlocked_field_screen());
+    h.e.key_function(Key::FieldMinus);
+    const uint8_t col1 = h.e.cell(23, 0).ch;
+    h.e.key_function(Key::Help);
+    CHECK(h.e.cell(23, 0).ch == col1);
+}
+
+TEST_CASE("FR 15-103 step 1: WRITE ERROR CODE to a locked station unlocks it for after Reset") {
+    Host h;
+    h.write(signon_stream());
+    h.type("X");
+    h.e.key_aid(Aid::Enter);                    // answered; the keyboard locks
+    REQUIRE(h.e.indicators().keyboard_locked);
+    h.out.clear();
+    h.write(cat({{0x04, 0x21}, eb("BAD")}));
+    h.e.key_function(Key::Reset);
+    CHECK_FALSE(h.e.indicators().keyboard_locked);
+}
+
+TEST_CASE("FR 15-103 step 3: WRITE ERROR CODE clears the error line's extended attributes") {
+    Host h;
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x18, 0x05, 0xC1, 0x11, 0x18, 0x05, 0x12, 0x01, 0x84});
+    REQUIRE(h.e.cell(23, 4).ext_primary == 0x84);
+    h.write(cat({{0x04, 0x21}, eb("X")}));
+    CHECK(h.e.cell(23, 4).ext_primary == 0x00);
+    h.e.key_function(Key::Reset);
+    CHECK(h.e.cell(23, 4).ext_primary == 0x84);   // restored with the line
+}
+
+TEST_CASE("FR 15-102: in WRITE ERROR CODE only a leading 13 is an IC order") {
+    Host h;
+    h.write(signon_stream());
+    const int row = h.e.cursor_row(), col = h.e.cursor_col();
+    h.write({0x04, 0x21, 0xC1, 0x13, 0x02, 0x02, 0xC2});
+    CHECK(h.e.cell(23, 0).ch == 0xC1);
+    CHECK(h.e.cell(23, 1).ch == 0x13);          // data, not an order
+    CHECK(h.e.cell(23, 4).ch == 0xC2);
+    CHECK(h.e.cursor_row() == row);
+    CHECK(h.e.cursor_col() == col);
+}

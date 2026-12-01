@@ -217,6 +217,7 @@ private:
     bool unlock_after_reset_ = false;      // CC1 unlock deferred (FR 15-10 note 3)
     bool unlock_after_reset_move_ = true;  // ... and its cursor move (CC1 bit 1 off)
     int active_error_row_ = -1;            // row the error is shown on, -1 none
+    int host_error_col_ = -1;              // WRITE ERROR CODE (TO WINDOW) start column, -1 none
     std::vector<Cell> saved_error_line_;
     bool host_writing_ = false;            // in WTD or Roll: error-row writes are redirected
     bool fer_wait_ = false;           // Field Exit required at the last position

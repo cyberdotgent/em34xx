@@ -457,6 +457,7 @@ void Engine::cmd_clear_unit(int r, int c) {
     error_code_ = 0;
     unlock_after_reset_ = false;
     active_error_row_ = -1;
+    host_error_col_ = -1;
     saved_error_line_.clear();
     fer_wait_ = false;
     read_cmd_ = 0;
@@ -746,7 +747,7 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
 
 void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool window) {
     int sc = 0, ec = cols_ - 1;
-    if (window) {  // FR 15.9
+    if (window) {  // FR 15-104
         if (i + 2 > d.size()) throw Error{kSensePrematureEnd};
         sc = d[i] - 1;
         ec = d[i + 1] - 1;
@@ -754,28 +755,43 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
         if (sc < 0 || ec <= sc || ec >= cols_) throw Error{kSenseWecwRowCol};
     }
     count_cells(size_t(cols_));
+    // Step 1 (FR 15-103): pre-help error state; the lock state is cleared
+    // if the station is locked and not in post-help error state, so after
+    // Reset the operator can key again.
+    const bool post_help = error_ == ErrorState::PostHelp;
+    const bool was_locked = locked_;
     enter_error_state();
+    if (was_locked && !post_help) locked_before_error_ = false;
     const int row = error_row();
     error_code_ = 0;
     insert_ = false;
-    pending_aid_ = 0;
-    for (int c = sc; c <= ec; ++c) set_ch(row * cols_ + c, kNull);
-    int col = sc;
+    pending_aid_ = 0;                        // step 4
+    host_error_col_ = sc;
+    // Step 3: the line (or the window's part of it) is cleared, extended
+    // attributes included: column 1 gets a normal one.
+    for (int c = sc; c <= ec; ++c) {
+        set_ch(row * cols_ + c, kNull);
+        set_ext(row * cols_ + c, 0, 0);
+    }
     bool any = false;
+    // Step 2: an optional IC order, only right after the command byte. It
+    // moves the cursor only, not the system IC address.
+    if (i < d.size() && d[i] == 0x13) {
+        if (i + 3 > d.size()) throw Error{kSensePrematureEnd};
+        const uint8_t r = d[i + 1], c = d[i + 2];
+        if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
+        set_cursor((r - 1) * cols_ + (c - 1));
+        i += 3;
+        any = true;
+    }
+    int col = sc;
     while (i < d.size() && d[i] != 0x04) {
-        if (d[i] == 0x13) {  // IC: moves the cursor only (FR 15.8)
-            if (i + 3 > d.size()) throw Error{kSensePrematureEnd};
-            const uint8_t r = d[i + 1], c = d[i + 2];
-            if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
-            set_cursor((r - 1) * cols_ + (c - 1));
-            i += 3;
-            any = true;
-            continue;
-        }
         const uint8_t b = d[i++];
         if (col <= ec) set_ch(row * cols_ + col++, b);
         any = true;
     }
+    // "A parameter error negative response results if either an IC order or
+    // data does not follow" (FR 15-103); the code is not given there.
     if (!any) throw Error{kSensePrematureEnd};
     changed();
 }
@@ -965,7 +981,7 @@ std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool imm
 //   'T' '3' '4' 'S' version length(2, whole image)
 //   rows cols(2) cursor(2) ic(2, FFFF none)
 //   locked insert blink error error_code(2) locked_before_error unlock_after_reset
-//   unlock_after_reset_move active_error_row(FF none)
+//   unlock_after_reset_move active_error_row(FF none) host_error_col(FF none)
 //   soh_flags resequence error_row pf_no_data(3) read_cmd pending_aid aid_cursor(2)
 //   field count(2) { start(2) length(2) ffw(2) attr fcw_count fcw(2)... }
 //   RLE(ch plane) RLE(ext primary) RLE(ext colour)
@@ -988,6 +1004,7 @@ std::vector<uint8_t> Engine::save_image() const {
     v.push_back(unlock_after_reset_);
     v.push_back(unlock_after_reset_move_);
     v.push_back(active_error_row_ < 0 ? 0xFF : uint8_t(active_error_row_));
+    v.push_back(host_error_col_ < 0 ? 0xFF : uint8_t(host_error_col_));
     v.push_back(soh_flags_);
     v.push_back(resequence_);
     v.push_back(uint8_t(error_row_header_));
@@ -1046,6 +1063,7 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const bool uar = rd.u8() != 0;
     const bool uarm = rd.u8() != 0;
     const uint8_t aer = rd.u8();
+    const uint8_t hec = rd.u8();
     const uint8_t sohf = rd.u8();
     const uint8_t reseq = rd.u8();
     const int erow = rd.u8();
@@ -1056,7 +1074,7 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const uint8_t paid = rd.u8();
     const int pcur = int(rd.u16());
     const unsigned nf = rd.u16();
-    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2 || (aer != 0xFF && aer >= r)) return false;
+    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2 || (aer != 0xFF && aer >= r) || (hec != 0xFF && hec >= c)) return false;
     std::vector<Field> fields;
     for (unsigned k = 0; k < nf; ++k) {
         Field f;
@@ -1102,6 +1120,7 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     unlock_after_reset_ = uar;
     unlock_after_reset_move_ = uarm;
     active_error_row_ = aer == 0xFF ? -1 : int(aer);
+    host_error_col_ = hec == 0xFF ? -1 : int(hec);
     soh_flags_ = sohf;
     resequence_ = reseq;
     error_row_header_ = erow;
@@ -1202,6 +1221,7 @@ void Engine::restore_error_line() {
     error_ = ErrorState::None;
     error_code_ = 0;
     active_error_row_ = -1;
+    host_error_col_ = -1;
     if (int(saved.size()) == cols_)
         for (int c = 0; c < cols_; ++c) {
             const Cell& s = saved[size_t(c)];
@@ -1411,6 +1431,13 @@ KeyResult Engine::key_function(Key key) {
             uint8_t nib[4];
             for (int k = 0; k < 4; ++k) nib[k] = uint8_t(cells_[size_t(base + 1 + k)].ch & 0x0F);
             send(kOpNoOp, kFlagHlp, {uint8_t(nib[0] << 4 | nib[1]), uint8_t(nib[2] << 4 | nib[3])});
+            // After WRITE ERROR CODE, Help puts a high intensity non-blink
+            // attribute in column 1 of the error line whatever was there
+            // (FR 15-103); after the window form, in its start column [design].
+            if (host_error_col_ >= 0) {
+                set_ch(base + host_error_col_, 0x22);
+                refresh_attrs();
+            }
             error_ = ErrorState::PostHelp;
             changed();
             return KeyResult::Accepted;
