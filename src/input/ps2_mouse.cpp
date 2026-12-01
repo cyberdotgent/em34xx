@@ -29,7 +29,7 @@ void Ps2Mouse::power_on() {
     out_.clear();
     pending_cmd_ = 0;
     defaults();
-    buttons_ = 0;
+    buttons_ = reported_buttons_ = 0;
     // Power-on self test passed, then the device ID.
     reply(kSelfTestOk);
     reply(kMouseId);
@@ -52,17 +52,35 @@ void Ps2Mouse::queue_packet() {
     out_.push_back(b0);
     out_.push_back(uint8_t(dx));
     out_.push_back(uint8_t(dy));
+    reported_buttons_ = buttons_;
     ++packets_;
 }
 
 void Ps2Mouse::move(int dx, int dy, unsigned buttons) {
-    const bool changed = dx || dy || (buttons & 7) != buttons_;
+    buttons &= 7;
+    // A second button change before the next report: the first goes out now,
+    // so that a click shorter than a sample period is not lost [design].
+    if (buttons != buttons_ && buttons_ != reported_buttons_ && reporting() && out_.size() + 3 <= kMaxQueue)
+        queue_packet();
     acc_x_ += dx;
     acc_y_ -= dy;   // the protocol counts upwards movement as positive
-    buttons_ = buttons & 7;
-    if (!changed || !reporting()) return;
-    if (out_.size() + 3 > kMaxQueue) return;   // movement stays accumulated
+    buttons_ = buttons;
+}
+
+void Ps2Mouse::jump(int dx, int dy) {
+    // Movement not yet reported is dropped: this one replaces it.
+    acc_x_ = dx;
+    acc_y_ = -dy;
+    if (!reporting()) return;
+    while ((acc_x_ || acc_y_) && out_.size() + 3 <= kMaxQueue) queue_packet();
+}
+
+bool Ps2Mouse::sample() {
+    if (!reporting()) return false;
+    if (!acc_x_ && !acc_y_ && buttons_ == reported_buttons_) return false;
+    if (out_.size() + 3 > kMaxQueue) return false;   // movement stays accumulated
     queue_packet();
+    return true;
 }
 
 void Ps2Mouse::host_write(uint8_t b) {

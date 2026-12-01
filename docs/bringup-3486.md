@@ -651,9 +651,9 @@ Consequences for the emulator:
 **Experimental.** The mouse is off unless `--mouse` is given, and no menu or
 configuration file turns it on. What works: the firmware finds the mouse,
 sets it up and moves its pointer, and the controller acts on its button
-events (below). What does not: only the SDL and Qt front ends forward the
-host's mouse, and they neither hide nor confine the host pointer. The
-option is there for bring-up work and may change.
+events (below). What does not: only the Qt front end (absolutely) and the
+SDL front end (relatively) forward the host's mouse. The option is there
+for bring-up work and may change.
 
 A standard two-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
 second port makes the firmware's pointer work (observed, 3487 mono, on
@@ -678,16 +678,47 @@ line with `--twinax-host wsc`):
   screen) and draws the pointer itself in display memory, at the cell under
   it; no display register is involved. In the emulator it shows as a solid
   block; what a real tube shows there is not known.
+- The position is kept in counts from the top left: **6 counts a column and
+  9 a row**, clamped at **474 and 207**, the first count of column 79 and of
+  row 23, so the status row is out of reach (observed, 80x24 with a status
+  row: pushed to the top left, moved by a known number of counts, clicked
+  under `--twinax-host wsc`, cursor read with `dev display`; column 0 for
+  0-5 counts, 1 for 6-11, and so on; past the edge and one count back gives
+  column 78). Not checked: 132 columns or 27 rows (the follower below
+  assumes the same counts per cell there, a hypothesis).
+- The model reports as a real mouse in stream mode does: at most once per
+  sample period (the rate the firmware sets, 40 a second), with the
+  movement since the last report. Before, every host event became a packet
+  at once, a fast movement piled up to 16 of them in front of the firmware,
+  and the pointer trailed the host's. One deviation [design]: a second
+  button change before the next report sends the first one at once, so a
+  click shorter than a period is not lost.
+- **Absolute pointing** (`PointerSink::pointer_at`, `src/input/
+  pointer_follow.*`): the front end says where over the picture the host's
+  pointer is, and the host side works out the movement that puts the
+  terminal's pointer in that cell. It homes the pointer first (a movement
+  past the top left clamp, by more than one packet so a packet the
+  firmware takes only to wake the screen does not matter), then sends the
+  difference to its estimate. It homes again each time the host's pointer
+  comes back onto the picture, after a relative movement and when the
+  screen size changes. The terminal still sees only PS/2 movement.
+  Checked against the firmware with `mouse at`: every cell tried (corners,
+  middle, last column and row) is hit exactly, also after leaving and
+  coming back and after a fast sweep of 150 positions in a second.
 - What the terminal reports to the controller, and how the built-in
   controller switches button events on, is in `docs/twinax-bridge.md`,
   "Pointing device". With `--twinax-host wsc` a left press moves the local
   screen's cursor to the pointer; with the TN5250 bridge the click is
   processed as in `docs/tn5250.md`, "Pointing device".
 
-`mouse DX DY [BUTTONS]` in the monitor moves it. The SDL front end and
-`em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forward the host's
-mouse (relative movement and three buttons) without hiding or confining
-the host pointer; the Win32 and Cocoa front ends do not forward it yet.
+`mouse DX DY [BUTTONS]` in the monitor moves it by counts, `mouse at FX FY
+[BUTTONS]` puts it over a point of the raster (fractions 0-1, as a front
+end does) and `mouse leave` says the host's pointer left the screen.
+`em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forwards the host's
+mouse absolutely: the terminal's pointer follows the host's while it is
+over the picture, without hiding or confining it. The SDL front end still
+forwards relative movement (the two pointers drift apart); the Win32 and
+Cocoa front ends do not forward the mouse yet.
 
 ## Checklist for the complete dump
 

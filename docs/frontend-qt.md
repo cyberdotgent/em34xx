@@ -313,14 +313,23 @@ Facts and their standing:
 
 `em34xx-qt --mouse` plugs a PS/2 mouse into a 3486/3487's pointing-device
 port (as `em34xx --mouse`; docs/bringup-3486.md) and the screen forwards
-the host's mouse to it, as the SDL front end does: movement over the
-screen as relative counts (one logical pixel, one count; fractions carry
-over), and the left, right and middle buttons. A double click is passed on
-as two presses: the terminal times its own double click. Leaving the
-screen and coming back elsewhere is not a movement. The host's pointer is
-neither hidden nor confined, so it and the terminal's pointer drift apart;
-pointing that feels absolute is still to come. The option is kept across a
-switch to another model; other models have no port and ignore it.
+the host's mouse to it. While the host's pointer is over the picture (the
+raster, not the tube's border or the black around it) the terminal's
+pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
+emulated mouse still sends only relative movement, worked out from where
+the terminal's pointer is); elsewhere it stays put. The mapping goes
+through the letterboxing, the device pixel ratio and the tube's border, so
+it is meant to hold at any window size, zoom and scale factor. Leaving the screen
+widget homes the terminal's pointer again on the way back, which corrects
+any drift. The left, right and middle buttons are passed on; a press
+outside the picture is not, a release always is. A double click is passed
+on as two presses: the terminal times its own double click. The host's
+pointer is neither hidden nor confined. The option is kept across a switch
+to another model; other models have no port and ignore it.
+
+Not yet tried: touch screens and tablets (Qt turns a touch into mouse
+events, so they should take the same path), HiDPI scale factors other
+than 1.
 
 ## Known gaps
 

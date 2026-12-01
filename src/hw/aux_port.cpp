@@ -34,6 +34,8 @@ void AuxPort::reset() {
     rx_active_ = false;
     if (ic_) ic_->lower(GateArrayInterrupts::Source::Aux);
     if (has_mouse_) mouse_.power_on();
+    follower_.lost();
+    sample_left_ = 0;
 }
 
 uint8_t AuxPort::read(unsigned reg) const {
@@ -95,8 +97,33 @@ void AuxPort::write(unsigned reg, uint8_t v) {
     }
 }
 
+void AuxPort::pointer_event(int dx, int dy, unsigned buttons) {
+    if (!has_mouse_) return;
+    if (dx || dy) follower_.lost();   // moved by other means: home next time
+    mouse_.move(dx, dy, buttons);
+}
+
+void AuxPort::pointer_at(double fx, double fy, unsigned buttons) {
+    if (!has_mouse_) return;
+    PointerFollower::Step step;
+    if (!screen_cells_ || !follower_.follow(fx, fy, screen_cells_(), step)) {
+        mouse_.move(0, 0, buttons);
+        return;
+    }
+    if (step.home) mouse_.jump(step.home_dx, step.home_dy);
+    mouse_.move(step.dx, step.dy, buttons);
+}
+
 void AuxPort::tick(uint64_t cycles) {
     if (!has_mouse_) return;
+    // The mouse's sample clock: a report a period at most (stream mode).
+    const uint64_t period = clock_hz_ / mouse_.sample_rate();
+    if (cycles >= sample_left_) {
+        mouse_.sample();
+        sample_left_ = period;
+    } else {
+        sample_left_ -= cycles;
+    }
     if (tx_left_) {
         if (cycles < tx_left_) {
             tx_left_ -= cycles;

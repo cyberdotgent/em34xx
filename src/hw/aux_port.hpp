@@ -24,10 +24,12 @@
 #pragma once
 
 #include "bus/device.hpp"
+#include "input/pointer_follow.hpp"
 #include "input/ps2_mouse.hpp"
 #include "machine/peripherals.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace em34xx {
@@ -40,15 +42,19 @@ public:
     static constexpr unsigned kByteTimeUs = 1000;
 
     explicit AuxPort(uint64_t clock_hz = 7500000)
-        : Device("aux-port"), byte_cycles_((clock_hz ? clock_hz : 1000000) * kByteTimeUs / 1000000) {}
+        : Device("aux-port"),
+          clock_hz_(clock_hz ? clock_hz : 1000000),
+          byte_cycles_(clock_hz_ * kByteTimeUs / 1000000) {}
 
     // Plug a mouse in (before power-on) or leave the jack empty.
     void attach_mouse(bool on) { has_mouse_ = on; }
     bool has_mouse() const { return has_mouse_; }
     Ps2Mouse& mouse() { return mouse_; }
-    void pointer_event(int dx, int dy, unsigned buttons) override {
-        if (has_mouse_) mouse_.move(dx, dy, buttons);
-    }
+    void pointer_event(int dx, int dy, unsigned buttons) override;
+    void pointer_at(double fx, double fy, unsigned buttons) override;
+    void pointer_left() override { follower_.lost(); }
+    // The screen's size in cells, for pointer_at (the display's geometry).
+    void set_screen_cells(std::function<ScreenCells()> f) { screen_cells_ = std::move(f); }
 
     void connect(GateArrayInterrupts* ic) { ic_ = ic; }
 
@@ -73,7 +79,11 @@ private:
 
     bool has_mouse_ = false;
     Ps2Mouse mouse_;
+    PointerFollower follower_;
+    std::function<ScreenCells()> screen_cells_;
+    uint64_t clock_hz_;
     uint64_t byte_cycles_;
+    uint64_t sample_left_ = 0;   // cycles until the mouse's next report
     uint64_t tx_left_ = 0;     // cycles until the byte reaches the device
     bool tx_done_ = false;     // transmit-complete interrupt pending
     uint64_t rx_left_ = 0;     // cycles until the device's next byte arrives
