@@ -280,3 +280,21 @@ TEST_CASE("FR 16-6 step 3: auto-enter checks mandatory entry fields like Enter")
     CHECK(h.e.indicators().error_code == kErrMandatoryEnterAid);
     CHECK(h.e.cursor_row() == 2);                 // on the field that needs data
 }
+
+TEST_CASE("FR 15-27, 15-30/31: cursor progression for Field Advance and backward field exit") {
+    Host h;
+    // Fields 1, 2, 3 on rows 2, 3, 4; field 1 progresses to field 3.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x88, 0x03, 0x20, 0x00, 0x03,
+             0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03,
+             0x11, 0x04, 0x01, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03});
+    REQUIRE(h.e.cursor_row() == 1);
+    CHECK(h.e.key_function(Key::FieldAdvance) == KeyResult::Accepted);
+    CHECK(h.e.cursor_row() == 3);                 // to field 3, not field 2
+    CHECK(h.e.key_function(Key::FieldBackspace) == KeyResult::Accepted);
+    CHECK(h.e.cursor_row() == 1);                 // back to the field that targets it
+    h.e.key_function(Key::CursorDown);            // field 2
+    CHECK(h.e.key_function(Key::FieldBackspace) == KeyResult::Accepted);
+    CHECK(h.e.cursor_row() == 1);                 // no progression to it: previous field
+}

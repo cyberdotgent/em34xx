@@ -1309,6 +1309,27 @@ bool Engine::right_adjust(Field& f, uint8_t fill) {
     return true;
 }
 
+// Cursor progression (FCW 88nn, FR 15-30/31): the field a forward field
+// exit from field fi goes to, -1 for the next field as usual. Fields are
+// numbered from 1 in screen order, bypass fields included. Ignored when
+// resequencing is on, for nn = 00 and for an undefined field; a bypass
+// target is skipped too [design].
+int Engine::progression_target(int fi) const {
+    if (resequence_ != 0 || fi < 0) return -1;
+    const int cp = fields_[size_t(fi)].fcw(0x88);
+    if (cp < 1 || cp > int(fields_.size()) || fields_[size_t(cp - 1)].bypass()) return -1;
+    return cp - 1;
+}
+
+// The reverse (FR 15-31): a backward field exit from field fi goes to the
+// field whose cursor progression FCW targets fi, -1 if none.
+int Engine::progression_source(int fi) const {
+    if (resequence_ != 0 || fi < 0) return -1;
+    for (size_t k = 0; k < fields_.size(); ++k)
+        if (fields_[k].fcw(0x88) == fi + 1 && !fields_[k].bypass()) return int(k);
+    return -1;
+}
+
 std::vector<uint8_t> Engine::field_contents(const Field& f) const {
     std::vector<uint8_t> v;
     for (int a = f.start; a <= f.last_enterable(); ++a) v.push_back(cells_[size_t(a)].ch);
@@ -1373,10 +1394,9 @@ KeyResult Engine::advance_after_field(int fi) {
     active_field_ = -1;   // exited
     if (f.auto_enter()) return aid_checks(Aid::Enter);   // as if Enter were pressed
     if (f.fcw(0x85) == 0x01) return send_aid(Aid::ForwardEdgeTrigger);
-    // Cursor progression FCW 88nn, ignored when resequencing is on.
-    const int cp = resequence_ == 0 ? f.fcw(0x88) : -1;
-    if (cp >= 1 && cp <= int(fields_.size()) && !fields_[size_t(cp - 1)].bypass()) {
-        set_cursor(fields_[size_t(cp - 1)].start);
+    const int cp = progression_target(fi);
+    if (cp >= 0) {
+        set_cursor(fields_[size_t(cp)].start);
         return KeyResult::Accepted;
     }
     const int nf = next_input_field(f.start, true);
@@ -1583,7 +1603,9 @@ KeyResult Engine::key_function(Key key) {
         break;
     }
     case Key::FieldAdvance: {
-        const int n = next_input_field(cursor_, true);
+        // Forward field exit (FR 15-27): cursor progression applies.
+        const int cp = in_input ? progression_target(fi) : -1;
+        const int n = cp >= 0 ? cp : next_input_field(cursor_, true);
         if (move_to(n >= 0 ? fields_[size_t(n)].start : 0) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
@@ -1592,7 +1614,10 @@ KeyResult Engine::key_function(Key key) {
         if (in_input && cursor_ > fields_[size_t(fi)].start) {
             to = fields_[size_t(fi)].start;
         } else {
-            const int n = next_input_field(fi >= 0 ? fields_[size_t(fi)].start : cursor_, false);
+            // Backward field exit: to the field whose cursor progression
+            // targets this one, if any (FR 15-31), else the previous field.
+            const int src = in_input ? progression_source(fi) : -1;
+            const int n = src >= 0 ? src : next_input_field(fi >= 0 ? fields_[size_t(fi)].start : cursor_, false);
             to = n >= 0 ? fields_[size_t(n)].start : 0;
         }
         if (move_to(to) != KeyResult::Accepted) return KeyResult::Error;

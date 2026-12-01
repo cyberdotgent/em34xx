@@ -190,6 +190,8 @@ private:
     std::vector<uint8_t> field_contents(const Field& f) const;   // its data positions
     KeyResult leave_active_field(int to);   // a cursor move to `to`; Accepted if it may go
     KeyResult aid_checks(Aid aid);          // the checks an AID key makes, then send_aid
+    int progression_target(int fi) const;   // cursor progression (FCW 88nn) forward
+    int progression_source(int fi) const;   // ... and backward
     bool right_adjust(Field& f, uint8_t fill);
     KeyResult send_aid(Aid aid);
     std::vector<uint8_t> build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const;
