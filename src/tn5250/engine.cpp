@@ -886,19 +886,23 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
         set_ch(row * cols_ + c, kNull);
         set_ext(row * cols_ + c, 0, 0);
     }
-    bool any = false;
-    // Step 2: an optional IC order, only right after the command byte. It
-    // moves the cursor only, not the system IC address.
-    if (i < d.size() && d[i] == 0x13) {
-        if (i + 3 > d.size()) throw Error{kSensePrematureEnd};
-        const uint8_t r = d[i + 1], c = d[i + 2];
-        if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
-        set_cursor((r - 1) * cols_ + (c - 1));
-        i += 3;
-        any = true;
-    }
+    bool any = false, ic = false;
     int col = sc;
     while (i < d.size() && d[i] != 0x04) {
+        // Step 2: an optional IC order. The syntax diagram shows it first,
+        // but step 3 puts on the error line all the data "other than the
+        // 3-byte IC order", and OS/400 (V4R5, DDS ERRMSG) sends it after
+        // the 80-column message. One IC order, wherever it comes; it moves
+        // the cursor only, not the system IC address.
+        if (d[i] == 0x13 && !ic) {
+            if (i + 3 > d.size()) throw Error{kSensePrematureEnd};
+            const uint8_t r = d[i + 1], c = d[i + 2];
+            if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
+            set_cursor((r - 1) * cols_ + (c - 1));
+            i += 3;
+            ic = any = true;
+            continue;
+        }
         const uint8_t b = d[i++];
         if (col <= ec) set_ch(row * cols_ + col++, b);
         any = true;
