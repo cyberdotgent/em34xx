@@ -168,11 +168,38 @@ Open:
   most of the line fits (observed, 2026-12-01). Whether "System" makes it
   follow the host's CPI is not tried. The 3477 prints double width
   condensed (8.57 an inch), wrapped; its setup is not looked at yet.
-- Columns of that listing do not line up: the host places them with
-  absolute moves (`34 C0 nn`), and in the 3487's PCL the gap after a field
-  does not depend on how long the field was (15 spaces after both `QBASE`
-  and `QBATCH`, with 12 characters an inch). Whether the firmware or the
-  emulation is wrong is not known.
+- Columns of that listing do not line up on the 3487, and this is the
+  firmware's own behaviour, not an emulation fault (2026-12-01). The host
+  places columns with absolute moves (`34 C0 nn`). The 3487 (LaserJet III,
+  printer emulation left at its default) turns them into one of two things:
+  - **Spaces** (observed with the local controller at 8.5 and at 12
+    characters an inch, and with the host's `DSPLIB` at 12): it always sends
+    `nn - 1` spaces, wherever the line already is. Test jobs: `A`, `AAAAA`
+    and `AAAAAAAAA` each followed by `34 C0 15` and `X` all get 20 spaces;
+    `7A`, move to 11, `BBB`, move to 21 gets 10 spaces and then 20. The NUL
+    after a field changes nothing (same output with and without it; a NUL
+    inside text is dropped), a relative move (`34 C8 05`) gives 5 spaces,
+    and literal spaces pass through. Traced in the emulated firmware
+    (observed): the absolute move is handled by the routine that moves to
+    the next tab stop, with the target column put in as a temporary stop.
+    That routine works out the right distance from the current position,
+    but in this mode it ignores it and emits spaces counting from column 1
+    to the target. The count depends only on the move's parameter, which
+    arrives correctly, so no hardware or timing the emulation provides can
+    change it. Traced in `54g0010` (the 3487 image); whether other
+    firmware levels behave the same way is not known.
+  - **Relative PCL moves** `ESC &a+nH` (observed with `DSPLIB` from OS/400,
+    which also selected page orientation 3): another firmware mode, chosen
+    by the job's page setup. It does count from the current position
+    (`QBASE` + 378, `QBATCH` + 324 decipoints, 7 and 6 columns to column
+    16), but at 54 decipoints a column (13.3 an inch) while the text is
+    printed at the setup's pitch (`ESC &k14H`, 84 decipoints), so columns
+    still drift. The 54 comes from the firmware's own pitch value for that
+    mode (hypothesis: a reduced-print pitch; not traced further).
+
+  The 3477 (Proprinter output, 5219 emulation) places the same test jobs
+  correctly: relative moves `ESC d` of 216, 168 and 120 (1/120 inch, 10 an
+  inch) for the three field lengths above (observed).
 - The 3477 set to 4214 reports invalid parameter on the host's 117-byte
   setup record; the controller clears it, but the host is told the file
   failed. Which command it rejects is not known yet; set to 5219 it prints.
