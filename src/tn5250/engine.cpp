@@ -759,16 +759,19 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
 }
 
 void Engine::cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1) {
-    apply_cc0(cc0);
-    read_cmd_ = cmd;
+    // The control characters act after the read is serviced (FR 15-105,
+    // 15-106): an AID held while no read was outstanding (FR 16.2.1) is
+    // answered first, with the fields as the operator left them, and then
+    // CC0 and CC1 take effect, both of them.
     if (pending_aid_) {
-        // An AID was held while no read was outstanding (FR 16.2.1).
         count_reply();
         send(kOpPutGet, 0, build_read_reply(cmd, pending_aid_, false));
         pending_aid_ = 0;
         read_cmd_ = 0;
-        return;
+    } else {
+        read_cmd_ = cmd;
     }
+    apply_cc0(cc0);
     apply_cc1(cc1, -1);
 }
 
