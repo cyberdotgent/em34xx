@@ -51,9 +51,10 @@ enlargements, so no size is smoothed), the toolbar and status glyphs at 16,
 
 As em34xxw's ("Start-up" in [frontend-win32.md](frontend-win32.md)):
 
-1. The command line: `em34xx-qt [PROFILE.em34xx]`, plus `--help` and
-   `--version` (the emulator's own options are not taken: they belong to
-   the developer build, `em34xx`). Anything else is an error, exit code 2.
+1. The command line: `em34xx-qt [PROFILE.em34xx]`, plus `--help`,
+   `--version` and, experimental, `--mouse` (below, "Mouse"); the
+   emulator's other options are not taken: they belong to the developer
+   build, `em34xx`. Anything else is an error, exit code 2.
    Qt gets the program name only: its own options (`-platform`, `-style`)
    are set through the environment (`QT_QPA_PLATFORM`, `QT_STYLE_OVERRIDE`).
 2. **The display.** Without a usable platform plugin (a display that
@@ -307,6 +308,19 @@ Facts and their standing:
 - open: the compositor keeps its own shortcuts (Super, Alt+Tab, Alt+F4...).
   Whether Qt can ask a Wayland compositor to give them up has not been
   established.
+
+## Mouse (experimental)
+
+`em34xx-qt --mouse` plugs a PS/2 mouse into a 3486/3487's pointing-device
+port (as `em34xx --mouse`; docs/bringup-3486.md) and the screen forwards
+the host's mouse to it, as the SDL front end does: movement over the
+screen as relative counts (one logical pixel, one count; fractions carry
+over), and the left, right and middle buttons. A double click is passed on
+as two presses: the terminal times its own double click. Leaving the
+screen and coming back elsewhere is not a movement. The host's pointer is
+neither hidden nor confined, so it and the terminal's pointer drift apart;
+pointing that feels absolute is still to come. The option is kept across a
+switch to another model; other models have no port and ignore it.
 
 ## Known gaps
 
