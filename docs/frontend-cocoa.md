@@ -15,7 +15,7 @@ ARC, AppKit, everything built in code: no nib or storyboard):
 | File | What |
 | --- | --- |
 | `cocoa_frontend.*` | the app delegate (menus, launch, Finder's open requests, the Dock, quitting), one window controller per terminal (picture, keyboard, toolbar, status bar, profiles and connections, the TLS trust queue) |
-| `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written, not yet built or validated on macOS) |
+| `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written without a Mac, compiled by CI, not yet run) |
 | `cocoa_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, the trust prompt, the invalid-certificate prompt, Keymap, About |
 | `cocoa_util.*` | UTF-8/NSString, sheets run to completion, alerts, Auto Layout helpers, the key code -> HID table, folders, the exception guard |
 | `Info.plist.in` | bundle identity `gent.cyber.em34xx`, the `.em34xx` document type, the local-network usage text, minimum macOS |
@@ -235,8 +235,8 @@ Commands are disabled while a sheet or dialog is up.
 
 ## Output tray
 
-**Status: written without a Mac (2026-12-01), not yet built or validated
-on macOS.** It mirrors em34xx-qt's window (`src/frontend/qt/qt_output_tray.cpp`)
+**Status: written without a Mac (2026-12-01); compiled by CI (macos-15,
+universal, no warnings), not yet run or validated on a Mac.** It mirrors em34xx-qt's window (`src/frontend/qt/qt_output_tray.cpp`)
 over the shared core in `src/tray` ([output-tray.md](output-tray.md)).
 
 - Each terminal's `Application` gets `enable_output_tray()` before
@@ -391,8 +391,8 @@ once any sheet or dialog on it has gone.
   variant and tube of the terminal in front, the profile manager after
   declined ROM images at launch, the quit request waiting for a sheet, and
   the exception guards on quitting, drawing and menu validation.
-- The output tray window (above) was written without a Mac: not yet built
-  or validated on macOS.
+- The output tray window (above) was written without a Mac: compiled by
+  CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
 - Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.

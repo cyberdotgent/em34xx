@@ -6,7 +6,7 @@
 // (em34xx-qt's is the reference: src/frontend/qt/qt_output_tray.cpp).
 // Objective-C++ (ARC).
 //
-// Written without a Mac: not yet built or validated on macOS
+// Written without a Mac: compiled by CI, not yet run or validated on a Mac
 // (docs/frontend-cocoa.md, "Output tray").
 #pragma once
 
