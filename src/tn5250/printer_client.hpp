@@ -28,7 +28,7 @@ namespace tn5250 {
 
 // NEW-ENVIRON / TERMINAL-TYPE of a printer session: IBM-3812-1, DEVNAME when
 // configured, the message queue QSYSOPR in *LIBL, no host print transform
-// (the terminal formats SCS itself), font 11, continuous forms; cfg.env
+// (the terminal formats SCS itself), font 11, automatic cut sheet feed; cfg.env
 // overrides or adds variables.
 TelnetSettings printer_telnet_settings(const Tn5250Config& cfg);
 

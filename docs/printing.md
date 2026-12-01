@@ -85,7 +85,13 @@ profile's printer session) has its own printer session to the host
 (`tn5250/printer_client.hpp`, RFC 4777 sections 8-11): terminal type
 IBM-3812-1, the station's device name (DEVNAME), message queue QSYSOPR,
 no host print transform (the terminal formats SCS itself), font 11,
-continuous forms. It opens once the controller has found the printer on
+automatic cut sheet feed (`IBMFORMFEED=A`, what a LaserJet with a paper
+tray is). With continuous forms (`C`) OS/400 starts every spooled file
+with Set Print Setup "tractor feed" (`2B D2 04 4C 00 02`), and a 3477
+emulating a 5219 stops on it for good, as it does for manual feed (`01`);
+"no change" (`00`) and automatic cut sheet (`03`) print (observed, local
+controller). The operator action a real 3477 would wait for there is not
+known. It opens once the controller has found the printer on
 the cable. The host answers with a startup response: `I902` started, or
 an error code (e.g. `8902` device not available), which ends the session.
 A device name the host still holds for an earlier session is refused by
@@ -137,13 +143,15 @@ two held spooled files (`DSPSYSVAL QDATE`, `QTIME`) as separate jobs, each
 on its own page, with the host's SCS formatted by the terminal as PCL. On
 2026-12-01, with the chunk pacing above, `DSPLIB QGPL` (4 sheets, the
 first the writer's alignment sample) printed complete; before, the same
-listing lost data and stopped the printer with invalid SCS.
+listing lost data and stopped the printer with invalid SCS. The same day a
+3477 emulating a 5219 printed `DSPSYSVAL QDATE` over TN5250, with
+automatic cut sheet feed.
 
 ## Status per terminal
 
 | Terminal | Port | Prints |
 | --- | --- | --- |
-| 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed) |
+| 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed); from IBM i over TN5250 as a 5219 |
 | 3477-FC | same | not tried |
 | 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other 15 types not tried |
 | 3486 | same | not tried |
@@ -151,11 +159,15 @@ listing lost data and stopped the printer with invalid SCS.
 
 Open:
 
-- Wide listings are clipped at the right: for a 132-column `DSPLIB`
-  listing the 3487 (LaserJet III) selects landscape but 14/120 inch
-  character spacing (`ESC &k14H`, 8.57 characters an inch).
-- The 3477 set to 5219 stops after the host's 117-byte setup record (also
-  when replayed locally), and set to 4214 reports invalid parameter on it.
+- Wide lines do not fit: for a 132-column `DSPLIB` listing the 3487
+  (LaserJet III) selects landscape but 14/120 inch character spacing
+  (`ESC &k14H`, 8.57 characters an inch), clipped at the right; the 3477
+  prints double width condensed (8.57 an inch too), wrapped. Both may
+  follow the terminal's printer setup ("Characters per inch" on the 3489's
+  panel defaults to 12): to check.
+- The 3477 set to 4214 reports invalid parameter on the host's 117-byte
+  setup record; the controller clears it, but the host is told the file
+  failed. Which command it rejects is not known yet; set to 5219 it prints.
 - TN3270E printer sessions; the printer's status other than ready (busy,
   paper out, off line); host fonts (the printer uses its built-in fallback
   font until a front end passes a `pcl::FontProvider`).

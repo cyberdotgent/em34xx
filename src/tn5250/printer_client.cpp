@@ -54,7 +54,11 @@ TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
     add("IBMMSGQLIB", "*LIBL");
     add("IBMTRANSFORM", "0");
     add("IBMFONT", "11");
-    add("IBMFORMFEED", "C");
+    // Autocut: the printer on the terminal's port is a LaserJet with a paper
+    // tray. With C (continuous) OS/400 sends Set Print Setup "tractor feed",
+    // and a 3477 emulating a 5219 stops on that (manual and tractor feed both
+    // stop it; automatic cut sheet does not) [observed].
+    add("IBMFORMFEED", "A");
     for (const auto& e : env)
         s.environment.push_back(EnvVariable{e.first, std::vector<uint8_t>(e.second.begin(), e.second.end()), true});
     return s;
