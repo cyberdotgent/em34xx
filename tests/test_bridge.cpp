@@ -742,14 +742,77 @@ TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledg
     REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 2; }));
     CHECK(jobs.empty());
     printer_server->push(print_record({0x00}, 0x08));
-    REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 3; }));
-    // The spooled file ends when the printer has printed everything.
+    // The spooled file ends when the printer has printed everything; its
+    // last record is answered then.
     b.run_for_emulated(2'000'000'000);
     CHECK(jobs.empty());
+    CHECK(print_completes(printer_server->sent()) == 2);
     p.printer_status = 0x10;
     REQUIRE(b.run_until([&] { return jobs.size() == 1; }));
     CHECK(jobs == std::vector<unsigned>{1});
+    REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 3; }));
     CHECK(bridge.describe().find("1 spooled file(s)") != std::string::npos);
+}
+
+TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host told") {
+    TwinaxConfig tw;
+    tw.host = TwinaxHostKind::Tn5250;
+    tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
+    Tn5250Config tn;
+    tn.host = "ibmi.example";
+    auto server = std::make_shared<ServerScript>();
+    auto printer_server = std::make_shared<ServerScript>();
+    std::vector<unsigned> jobs;
+    BridgeOptions opt;
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
+    };
+    opt.print_job_end = [&](unsigned station) { jobs.push_back(station); };
+    std::string err;
+    auto host = make_tn5250_bridge(tw, tn, opt, err);
+    REQUIRE(host);
+    auto& bridge = static_cast<Tn5250Bridge&>(*host);
+    Bench b(bridge);
+    FakeStation f(0);
+    FakeStationOptions popt;
+    popt.type = StationType::Printer;
+    FakeStation p(1, popt);
+    p.printer_status = 0x10;
+    b.plug(f);
+    b.plug(p);
+    server->push(negotiation());
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+    printer_server->push(printer_negotiation());
+    printer_server->push(startup_response("I902"));
+    REQUIRE(b.run_until([&] { return bridge.printer(1)->connected(); }));
+
+    // A spooled file of 1000 bytes; the printer rejects the first chunk.
+    printer_server->push(print_record(Bytes(1000, 0x40), 0x10));
+    REQUIRE(b.run_until([&] { return p.printed().size() >= 256; }));
+    REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 1; }));
+    p.printer_status = 0x40;   // invalid SCS parameter
+    REQUIRE(b.run_until([&] { return p.printer_clears() == 1; }));
+    const size_t printed = p.printed().size();
+    CHECK(printed < 1000);
+    // The file's last record is answered with the printer's negative
+    // response, invalid print parameter; the rest of the file is dropped.
+    printer_server->push(print_record({0x00}, 0x08));
+    const Bytes rejected = {0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, 0x01, 0x08, 0x11, 0x02, 0x29};
+    REQUIRE(b.run_until([&] {
+        const Bytes& sent = printer_server->sent();
+        return std::search(sent.begin(), sent.end(), rejected.begin(), rejected.end()) != sent.end();
+    }));
+    REQUIRE(b.run_until([&] { return jobs.size() == 1; }));   // the cleared printer reports print complete
+    b.run_for_emulated(1'000'000'000);
+    CHECK(p.printed().size() == printed);
+    CHECK(print_completes(printer_server->sent()) == 1);
+
+    // The next file prints.
+    const Bytes data = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6};
+    printer_server->push(print_record(data, 0x10));
+    REQUIRE(b.run_until([&] { return p.printed().size() >= printed + data.size(); }));
+    CHECK(std::equal(data.begin(), data.end(), p.printed().begin() + long(printed)));
+    CHECK(bridge.describe().find("1 rejected by the printer") != std::string::npos);
 }
 
 TEST_CASE("tn5250 bridge: a printer session the host refuses fails with its code") {

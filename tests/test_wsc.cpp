@@ -89,6 +89,8 @@ struct TestPrinter : PrinterSessionPort {
         return true;
     }
     void printer_status(uint8_t b) override { statuses.push_back(b); }
+    int errors = 0;
+    void print_error(uint8_t) override { ++errors; }
 };
 
 // The cable and the link device's role: deliver messages in emulated time,
@@ -637,6 +639,47 @@ TEST_CASE("display and printer sessions at the same time") {
     REQUIRE(b.run_until([&] { return fp.printed() == job && screen_matches(fd, d.screen); }));
     fp.printer_status = 0x10;
     REQUIRE(b.run_until([&] { return !p.statuses.empty() && p.statuses.back() == 0x10; }));
+}
+
+TEST_CASE("printer data waits for the printer to show its buffers full") {
+    // A 3487 raises "receive buffers full" well after the chunk that fills
+    // them: the next chunk waits printer_settle_ns, whatever the status.
+    Bench b({printer_at(1)});
+    FakeStationOptions po;
+    po.type = StationType::Printer;
+    FakeStation fp(1, po);
+    TestPrinter p;
+    b.plug(fp);
+    b.host->station(1)->attach_printer(&p);
+    REQUIRE(b.run_until([&] { return p.ready_count == 1; }));
+    p.jobs.push_back(std::vector<uint8_t>(600, 0x40));
+    REQUIRE(b.run_until([&] { return fp.printed().size() >= 256; }));
+    b.run_for(60 * kMs);
+    CHECK(fp.printed().size() == 256);
+    b.run_for(60 * kMs);
+    CHECK(fp.printed().size() == 512);
+}
+
+TEST_CASE("a printer reporting invalid SCS is cleared and the job dropped") {
+    Bench b({printer_at(1)});
+    FakeStationOptions po;
+    po.type = StationType::Printer;
+    FakeStation fp(1, po);
+    TestPrinter p;
+    b.plug(fp);
+    b.host->station(1)->attach_printer(&p);
+    REQUIRE(b.run_until([&] { return p.ready_count == 1; }));
+    p.jobs.push_back(std::vector<uint8_t>(2000, 0x40));
+    REQUIRE(b.run_until([&] { return fp.printed().size() >= 256; }));
+    fp.printer_status = 0x80;   // invalid SCS control code
+    REQUIRE(b.run_until([&] { return fp.printer_clears() == 1; }));
+    CHECK(p.errors == 1);
+    const size_t printed = fp.printed().size();
+    b.run_for(1000 * kMs);
+    CHECK(fp.printed().size() == printed);   // the rest of the job is dropped
+    CHECK(printed < 2000);
+    p.jobs.push_back(std::vector<uint8_t>(10, 0xC1));   // the next job prints
+    REQUIRE(b.run_until([&] { return fp.printed().size() == printed + 10; }));
 }
 
 TEST_CASE("configured type that the device contradicts") {

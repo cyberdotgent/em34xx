@@ -114,6 +114,21 @@ void PrinterClient::complete() {
     send_print_complete();
 }
 
+// Print Complete with the error indicator (flags byte 7 bit 0, 80) and the
+// printer negative response as diagnostic information: invalid print
+// command 08 11 02 28, invalid print parameter 08 11 02 29 (RFC 4777
+// section 11).
+void PrinterClient::reject(PrintError why) {
+    if (!outstanding_) return;
+    outstanding_ = false;
+    const uint8_t code = why == PrintError::InvalidCommand ? 0x28 : 0x29;
+    const std::vector<uint8_t> rec = {0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint,
+                                      0x08, 0x11, 0x02, code};
+    LOG_INFO("tn5250", "printer session: print record rejected (sense 081102%02X)", code);
+    std::lock_guard<std::mutex> g(mu_);
+    outbound_.push_back(TelnetCodec::frame(rec));
+}
+
 // Print Complete, good response: 000A 12A0 0102 04 00 00 01 (RFC 4777
 // section 11.2; flow 0102 = printer record, client to server).
 void PrinterClient::send_print_complete() {

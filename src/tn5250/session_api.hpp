@@ -334,6 +334,10 @@ public:
     // The printer has taken the record taken last: Print Complete goes to
     // the host, which then sends the next.
     virtual void complete() = 0;
+    // The printer rejected the data: the record taken last is answered with
+    // an error (a printer negative response, RFC 4777 section 11) instead.
+    enum class PrintError { InvalidCommand, InvalidParameter };
+    virtual void reject(PrintError why) = 0;
 };
 
 } // namespace tn5250

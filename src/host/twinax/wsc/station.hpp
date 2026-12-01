@@ -38,6 +38,10 @@ struct WscTiming {
     uint64_t busy_timeout_ns = 50'000'000;   // then the station is treated as failed
     unsigned no_response_limit = 3;          // consecutive misses before Absent
     size_t printer_chunk = 256;              // SCS bytes per Activate Write [hyp]
+    // After a chunk, the printer's status is not trusted for this long: a
+    // 3487 raises "receive buffers full" about 47 ms after the chunk that
+    // fills its buffers, and a chunk sent before then is lost [observed].
+    uint64_t printer_settle_ns = 100'000'000;
 };
 
 struct StationCounters {
@@ -134,6 +138,11 @@ private:
     int printer_status_ = -1;
     std::vector<uint8_t> print_data_;   // SCS being sent to the printer
     size_t print_pos_ = 0;
+    uint64_t print_sent_ns_ = 0;   // when the last chunk was queued
+    bool print_sent_ = false;
+    uint64_t print_gen_ = 0;       // bumped when unsent data is dropped
+    bool print_error_ = false;     // the printer reports invalid SCS
+    bool print_clear_ = false;     // a Clear command is to go
     uint64_t flushed_generation_ = ~uint64_t(0);
     bool announced_ = false;         // device_ready() was sent to the session
     bool poll_soon_ = false;         // a key arrived: poll again without waiting

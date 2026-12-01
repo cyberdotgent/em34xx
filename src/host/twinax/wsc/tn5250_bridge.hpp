@@ -165,6 +165,7 @@ public:
     bool next_print_data(std::vector<uint8_t>& scs) override;
     void data_delivered() override;
     void printer_status(uint8_t byte2) override;
+    void print_error(uint8_t byte2) override;
 
     static constexpr size_t kMaxBuffered = 64 * 1024;
     static constexpr uint64_t kQuietNs = 200'000'000;   // emulated
@@ -201,7 +202,13 @@ private:
     uint64_t now_ns_ = 0;
     bool job_printing_ = false;         // a spooled file's end is delivered; waiting for print complete
     PrintCompleteWatch watch_;
-    uint64_t records_ = 0, jobs_ = 0;
+    // The record that ends a spooled file is answered once the file is
+    // printed, so a printer error has a record to answer.
+    bool held_ = false;
+    bool reject_next_ = false;          // a printer error waits for a record to answer
+    tn5250::PrinterSession::PrintError error_ = tn5250::PrinterSession::PrintError::InvalidCommand;
+    bool discarding_ = false;           // dropping the rest of a rejected spooled file
+    uint64_t records_ = 0, jobs_ = 0, errors_ = 0;
 };
 
 class Tn5250Bridge : public TwinaxHost {

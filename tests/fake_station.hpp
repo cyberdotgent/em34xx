@@ -67,6 +67,7 @@ public:
     unsigned activate_writes() const { return activate_writes_; }   // accepted ones
     unsigned device_id_reads() const { return id_reads_; }          // Read Device ID commands
     uint8_t printer_status = 0;    // poll byte 2 of a printer
+    unsigned printer_clears() const { return clears_; }   // Clear commands to a printer
 
 private:
     void run_load(const std::vector<uint8_t>& b);
@@ -104,6 +105,7 @@ private:
     unsigned loads_ = 0;
     unsigned activate_writes_ = 0;
     unsigned id_reads_ = 0;
+    unsigned clears_ = 0;
     std::vector<uint8_t> printed_;
 };
 

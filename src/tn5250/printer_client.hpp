@@ -56,6 +56,7 @@ public:
     void pump() override;
     bool take(PrintRecord& out) override;
     void complete() override;
+    void reject(PrintError why) override;
 
 private:
     void run();

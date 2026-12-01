@@ -94,18 +94,39 @@ closing the connection.
 The controller (`wsc::PrinterStationPort`) works as a real one does:
 
 - A print record is acknowledged (Print Complete) once it is in the
-  controller's buffer (up to 64 KB); the host then sends the next.
+  controller's buffer (up to 64 KB); the host then sends the next. The
+  record that ends a spooled file is acknowledged only once the file is
+  printed, so the host hears about a printer error for that file.
 - The printer gets the buffered stream in full chunks (256 bytes per
   Write Data / Activate Write), only while its receive buffers are not full
   (poll byte 2 bit `20`). Record boundaries mean nothing to it, and a short
   transfer of its own can upset it (observed: a 3487 stops after the host's
   13-byte setup record sent alone). A short chunk goes only at the end of a
   spooled file or after 200 ms (emulated) without new records.
+- A chunk follows the previous one no sooner than 100 ms later (emulated,
+  `WscTiming::printer_settle_ns`). Observed on the 3487: the firmware
+  clears busy at once after each chunk but raises "receive buffers full"
+  about 47 ms after the chunk that fills its two buffers; chunks sent 8 ms
+  apart overwrote each other, and a 11 KB listing lost everything between
+  its second and its last chunk. The printer itself takes seconds per
+  chunk, so the wait costs nothing.
 - Nothing past the end of a spooled file goes to the printer before the
   printer reports it printed (print complete, bit `10`, after being off).
   Then the bridge tells the application (`BridgeOptions::print_job_end`),
   which ends the job at the printer: a partly printed page comes out, so no
   job shares a sheet with the next.
+- A printer that reports invalid SCS (bit `80` invalid control code, `40`
+  invalid parameter) stops until a Clear or Reset [doc PAI 3.5.1.1.2.1].
+  The controller drops what it has not sent, sends Clear, and the rest of
+  the spooled file is dropped. The host is told with a printer negative
+  response in place of Print Complete (error indicator, sense `08110228`
+  invalid print command or `08110229` invalid print parameter; RFC 4777
+  section 11), answering the file's last record, or the next record if
+  that has not come yet. The job ends when the cleared printer reports
+  print complete. Observed on the 3487 (local controller): `34 C0 FF`
+  (horizontal move to column 255) gives `40`, an unknown control or `2B`
+  command gives `80`; Clear resets both and the next job prints. How
+  OS/400 handles the negative response has not been seen yet.
 
 On the host the writer waits for operator replies ("Load form type",
 "Verify alignment") before the first file; start it with
@@ -113,7 +134,10 @@ On the host the writer waits for operator replies ("Load form type",
 
 Observed on OS/400 V4R4 (2026-11-30): a 3487 set up for LaserJet III printed
 two held spooled files (`DSPSYSVAL QDATE`, `QTIME`) as separate jobs, each
-on its own page, with the host's SCS formatted by the terminal as PCL.
+on its own page, with the host's SCS formatted by the terminal as PCL. On
+2026-12-01, with the chunk pacing above, `DSPLIB QGPL` (4 sheets, the
+first the writer's alignment sample) printed complete; before, the same
+listing lost data and stopped the printer with invalid SCS.
 
 ## Status per terminal
 
@@ -127,11 +151,9 @@ on its own page, with the host's SCS formatted by the terminal as PCL.
 
 Open:
 
-- A printer that reports invalid SCS (poll byte 2 bits `80`/`40`) stops,
-  and the controller waits for print complete forever. Seen on the 3487
-  with OS/400's `DSPLIB` listing. The controller should report the error
-  to the host and clear the printer; how a real controller does it is not
-  known yet.
+- Wide listings are clipped at the right: for a 132-column `DSPLIB`
+  listing the 3487 (LaserJet III) selects landscape but 14/120 inch
+  character spacing (`ESC &k14H`, 8.57 characters an inch).
 - The 3477 set to 5219 stops after the host's 117-byte setup record (also
   when replayed locally), and set to 4214 reports invalid parameter on it.
 - TN3270E printer sessions; the printer's status other than ready (busy,

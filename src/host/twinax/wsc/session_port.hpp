@@ -171,6 +171,11 @@ public:
     virtual bool next_print_data(std::vector<uint8_t>& scs) = 0;
     // Everything next_print_data() gave has gone to the printer.
     virtual void data_delivered() {}
+    // The printer rejected the data (invalid SCS: byte2 has InvalidCode or
+    // InvalidParameter). The controller has dropped what next_print_data()
+    // gave and it had not sent, and clears the printer; data_delivered()
+    // does not follow for it.
+    virtual void print_error(uint8_t byte2) { (void)byte2; }
     // The printer's second poll-response byte (printer_status::), from
     // every poll while the printer is on line.
     virtual void printer_status(uint8_t byte2) = 0;

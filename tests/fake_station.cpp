@@ -218,6 +218,9 @@ void FakeStation::run_load(const std::vector<uint8_t>& b) {
             if (display()) {
                 if (rc_ < ac_ || rc_ >= ps_size()) { fail(0x0C); return; }
                 for (unsigned a = ac_; a <= rc_; ++a) ps_[a] = 0;
+            } else {   // a printer's buffers emptied, its SCS errors reset, nothing left to print
+                ++clears_;
+                printer_status = uint8_t((printer_status & ~0xE0) | 0x10);
             }
             break;
         case 0x1E:

@@ -57,6 +57,9 @@ public:
     bool next_print_data(std::vector<uint8_t>& scs) override;
     void data_delivered() override { watch_.delivered(); }
     void printer_status(uint8_t byte2) override;
+    // The rest of the job is dropped; it ends when the cleared printer
+    // reports print complete.
+    void print_error(uint8_t) override { watch_.delivered(); }
 
 private:
     unsigned address_;

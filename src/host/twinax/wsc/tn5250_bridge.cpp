@@ -232,6 +232,7 @@ void PrinterStationPort::reset_stream() {
     in_flight_ = 0;
     job_printing_ = false;
     watch_.reset();
+    held_ = reject_next_ = discarding_ = false;
 }
 
 void PrinterStationPort::pump(uint64_t now_ns) {
@@ -239,12 +240,28 @@ void PrinterStationPort::pump(uint64_t now_ns) {
     if (!client_) return;
     client_->pump();
     tn5250::PrintRecord rec;
-    while (buffer_.size() < kMaxBuffered && client_->take(rec)) {
+    while (!held_ && buffer_.size() < kMaxBuffered && client_->take(rec)) {
         ++records_;
+        last_record_ns_ = now_ns;
+        const bool file_end = rec.ends_spooled_file();
+        if (reject_next_) {   // the printer rejected this spooled file
+            reject_next_ = false;
+            client_->reject(error_);
+            discarding_ = !file_end;
+            continue;
+        }
+        if (discarding_) {
+            discarding_ = !file_end;
+            client_->complete();
+            continue;
+        }
         buffer_.insert(buffer_.end(), rec.scs.begin(), rec.scs.end());
         received_ += rec.scs.size();
-        if (rec.ends_spooled_file()) job_ends_.push_back(received_);
-        last_record_ns_ = now_ns;
+        if (file_end) {
+            job_ends_.push_back(received_);
+            held_ = true;   // answered once printed
+            continue;
+        }
         client_->complete();
     }
 }
@@ -292,9 +309,44 @@ void PrinterStationPort::printer_status(uint8_t byte2) {
     status_ = byte2;
     if (!watch_.status(byte2)) return;
     job_printing_ = false;
+    if (held_ && client_) client_->complete();
+    held_ = false;
     ++jobs_;
     LOG_INFO("wsc", "station %u: spooled file printed", station_.address);
     if (opt_.print_job_end) opt_.print_job_end(station_.address);
+}
+
+// The controller has dropped the data it had not sent and clears the
+// printer. The rest of the spooled file is dropped too, the host is told
+// (the error answers the file's last record, or the next record if that
+// has not come yet), and the job ends once the cleared printer reports
+// print complete.
+void PrinterStationPort::print_error(uint8_t byte2) {
+    using PE = tn5250::PrinterSession::PrintError;
+    ++errors_;
+    error_ = (byte2 & printer_status::InvalidCode) ? PE::InvalidCommand : PE::InvalidParameter;
+    given_ += in_flight_;
+    in_flight_ = 0;
+    if (!job_printing_) {   // the file's end is not at the printer yet
+        if (!job_ends_.empty()) {
+            const size_t n = size_t(job_ends_.front() - given_);
+            buffer_.erase(buffer_.begin(), buffer_.begin() + long(n));
+            given_ += n;
+            job_ends_.pop_front();
+        } else {
+            given_ += buffer_.size();
+            buffer_.clear();
+            discarding_ = true;
+        }
+        job_printing_ = true;
+    }
+    watch_.delivered();
+    if (held_) {
+        if (client_) client_->reject(error_);
+        held_ = false;
+    } else {
+        reject_next_ = true;
+    }
 }
 
 std::string PrinterStationPort::state_name() const {
@@ -307,13 +359,13 @@ std::string PrinterStationPort::last_error() const { return client_ ? client_->l
 
 std::string PrinterStationPort::describe() const {
     std::string out = format("station %u printer: session %s to %s:%u, device %s, status %s, %llu record(s), "
-                             "%llu spooled file(s)%s",
+                             "%llu spooled file(s), %llu rejected by the printer%s",
                              station_.address, state_name().c_str(), cfg_.host.c_str(), cfg_.port,
                              client_ && !client_->device().empty() ? client_->device().c_str()
                              : cfg_.device_name.empty()            ? "(host assigned)"
                                                                    : cfg_.device_name.c_str(),
                              status_ < 0 ? "-" : format("%02X", status_).c_str(), (unsigned long long)records_,
-                             (unsigned long long)jobs_, job_printing_ ? ", printing a spooled file" : "");
+                             (unsigned long long)jobs_, (unsigned long long)errors_, job_printing_ ? ", printing a spooled file" : "");
     const std::string err = last_error();
     if (!err.empty()) out += ", last error: " + err;
     return out + "\n";

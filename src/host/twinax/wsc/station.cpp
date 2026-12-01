@@ -86,6 +86,9 @@ void Station::set_plugged(bool on, uint64_t now) {
     printer_status_ = -1;
     print_data_.clear();
     print_pos_ = 0;
+    print_sent_ = false;
+    ++print_gen_;
+    print_error_ = print_clear_ = false;
     keymap_.reset();
     type_mismatch_ = false;
     poll_soon_ = false;
@@ -293,6 +296,19 @@ bool Station::handle_status(uint8_t st, bool two_frames, uint8_t byte2, uint64_t
 void Station::handle_byte2(uint8_t level, uint8_t byte2) {
     if (id_.type == StationType::Printer && state_ == StationState::Online) {
         printer_status_ = byte2;
+        // Invalid SCS stops the printer until a Clear or Reset [doc PAI
+        // 3.5.1.1.2.1]: drop what is not sent yet and clear it.
+        const bool error = (byte2 & (printer_status::InvalidCode | printer_status::InvalidParameter)) != 0;
+        if (error && !print_error_) {
+            LOG_WARN("wsc", "station %u: the printer rejects the data (status %02X); clearing it", cfg_.address,
+                     byte2);
+            print_data_.clear();
+            print_pos_ = 0;
+            ++print_gen_;
+            print_clear_ = true;
+            if (printer_) printer_->print_error(byte2);
+        }
+        print_error_ = error;
         if (printer_) printer_->printer_status(byte2);
         return;
     }
@@ -325,6 +341,9 @@ void Station::begin_discovery(uint8_t st, bool, uint64_t now) {
     printer_status_ = -1;
     print_data_.clear();
     print_pos_ = 0;
+    print_sent_ = false;
+    ++print_gen_;
+    print_error_ = print_clear_ = false;
     mirror_ = DeviceMirror();
     keymap_.reset();
     type_mismatch_ = false;
@@ -504,7 +523,7 @@ void Station::queue_step(Step step) {
     ops_.push_back(c);
 }
 
-void Station::plan_online_work(uint64_t) {
+void Station::plan_online_work(uint64_t now) {
     if (type_mismatch_) return;
     if (id_.type == StationType::Display) {
         if (!display_) return;
@@ -523,22 +542,33 @@ void Station::plan_online_work(uint64_t) {
     }
     // Printer: SCS data goes as Write Data + Activate Write, one chunk at a
     // time and only while the receive buffers are not full [doc PAI 3.5.3,
-    // 3.5.1.1.2.3].
+    // 3.5.1.1.2.3], judged no sooner than printer_settle_ns after the last.
     if (!printer_) return;
+    if (print_clear_) {
+        print_clear_ = false;
+        Step clear;
+        clear.load = {cmd::Clear};
+        queue_step(std::move(clear));
+        return;
+    }
+    if (print_error_) return;
     if (print_pos_ >= print_data_.size()) {
         print_data_.clear();
         print_pos_ = 0;
         if (!printer_->next_print_data(print_data_) || print_data_.empty()) return;
     }
+    if (print_sent_ && now - print_sent_ns_ < timing_.printer_settle_ns) return;
     if (printer_status_ >= 0 && (printer_status_ & printer_status::BuffersFull)) return;
+    print_sent_ = true;
+    print_sent_ns_ = now;
     Step step;
     step.load = {cmd::WriteData};
     const size_t len = std::min(timing_.printer_chunk, print_data_.size() - print_pos_);
     step.payload.assign(print_data_.begin() + long(print_pos_), print_data_.begin() + long(print_pos_ + len));
     print_pos_ += len;
     const bool last = print_pos_ >= print_data_.size();
-    step.apply = [this, last](DeviceMirror&) {
-        if (last && printer_) printer_->data_delivered();
+    step.apply = [this, last, gen = print_gen_](DeviceMirror&) {
+        if (last && gen == print_gen_ && printer_) printer_->data_delivered();
     };
     queue_step(std::move(step));
 }
