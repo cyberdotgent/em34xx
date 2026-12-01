@@ -122,6 +122,16 @@ void JobRecorder::store(Item& item) {
         std::vector<uint8_t> all(setup_);
         all.insert(all.end(), item.data.begin(), item.data.end());
         const unsigned pages = render_job(all.data(), all.size(), setup_.size(), nullptr, nullptr);
+        if (pages != 0 && head_) {
+            // The first job since nINIT: what comes before its first mark is
+            // printer setup, kept for the jobs after it.
+            const size_t mark = first_mark(item.data.data(), item.data.size(), setup_.data(), setup_.size());
+            if (mark > 0 && mark < item.data.size() && setup_.size() + mark <= opt_.max_setup) {
+                setup_.insert(setup_.end(), item.data.begin(), item.data.begin() + long(mark));
+                item.data.erase(item.data.begin(), item.data.begin() + long(mark));
+            }
+            head_ = false;
+        }
         if (pages == 0) {
             // Printer commands only: part of the state later jobs print in.
             if (setup_.size() + item.data.size() <= opt_.max_setup)
@@ -149,7 +159,10 @@ void JobRecorder::store(Item& item) {
             if (handler) handler(id, error);
         }
     }
-    if (item.reset_after) setup_.clear();
+    if (item.reset_after) {
+        setup_.clear();
+        head_ = true;
+    }
 }
 
 } // namespace em34xx

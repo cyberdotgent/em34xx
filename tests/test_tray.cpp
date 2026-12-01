@@ -177,6 +177,8 @@ TEST_CASE("tray: titles come from the job's text, not its printer commands") {
     const std::string pro = k3477Init + std::string(line, sizeof line - 1);
     CHECK(job_title(reinterpret_cast<const uint8_t*>(pro.data()), pro.size()) == "System Values Page 1");
     CHECK(job_title(reinterpret_cast<const uint8_t*>("\x1b" "E 12 \f"), 6).empty());
+    const char moved[] = "\x1b" "d\x00\x00\x1b" "dd\x02System Values\r";   // ESC d n1 n2, n1 = 'd'
+    CHECK(job_title(reinterpret_cast<const uint8_t*>(moved), sizeof moved - 1) == "System Values");
 }
 
 TEST_CASE("tray: list rows and the status note") {
@@ -237,6 +239,29 @@ TEST_CASE("tray recorder: the controller's job ends cut the stream; setup goes i
     rec.drain();
     REQUIRE(tray->jobs().size() == 3);
     CHECK(tray->jobs()[0].setup_bytes == 0);
+}
+
+TEST_CASE("tray recorder: setup sent right before the first job is kept for the next") {
+    TempDir dir;
+    auto tray = std::make_shared<OutputTray>(dir.str());
+    std::string error;
+    REQUIRE(tray->open(error));
+    JobRecorder rec;
+    rec.set_tray(tray);
+    rec.printer_reset();
+    const std::string one = k3477Init + "First listing\r\r\r\f";   // no gap after the setup
+    rec.bytes(reinterpret_cast<const uint8_t*>(one.data()), one.size());
+    rec.end_of_job("Session 2");
+    const std::string two = "Line one\r\r\r\fLine two\r\r\r\f";
+    rec.bytes(reinterpret_cast<const uint8_t*>(two.data()), two.size());
+    rec.end_of_job("Session 2");
+    rec.drain();
+    const auto jobs = tray->jobs();
+    REQUIRE(jobs.size() == 2);
+    CHECK(jobs[1].setup_bytes >= k3477Init.size());
+    CHECK(jobs[1].title == "First listing");
+    CHECK(jobs[0].setup_bytes == jobs[1].setup_bytes);
+    CHECK(jobs[0].pages == 1);   // one-line forms from the setup: one sheet
 }
 
 TEST_CASE("tray recorder: without a job end, a quiet port ends the job") {

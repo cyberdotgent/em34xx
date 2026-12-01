@@ -32,6 +32,19 @@ std::vector<pcl::Page> render_job(const std::vector<uint8_t>& bytes, size_t setu
     return pages;
 }
 
+size_t first_mark(const uint8_t* bytes, size_t size, const uint8_t* setup, size_t setup_size) {
+    pcl::Printer printer;
+    bool ejected = false;
+    printer.set_page_handler([&](pcl::Page&&) { ejected = true; });
+    if (setup_size) printer.write(setup, setup_size);
+    ejected = false;
+    for (size_t i = 0; i < size; ++i) {
+        printer.write(bytes[i]);
+        if (ejected || printer.page_pending()) return i;
+    }
+    return size;
+}
+
 GreyImage scale_page(const pcl::Page& page, int max_width, int max_height) {
     GreyImage out;
     if (page.width <= 0 || page.height <= 0 || max_width <= 0 || max_height <= 0) return out;
@@ -90,6 +103,30 @@ std::string job_title(const uint8_t* bytes, size_t size) {
                 const size_t n = size_t(bytes[j + 2]) | size_t(bytes[j + 3]) << 8;
                 i = std::min(size, j + 4 + n) - 1;
                 continue;
+            }
+            // Proprinter commands with binary parameters (IBM 4247 guide):
+            // skip them, or a parameter byte that happens to be a letter
+            // ends up in the title.
+            if (j < size) {
+                size_t params = 0;
+                switch (bytes[j]) {
+                case 'A': case 'W': case '-': case 'N': case 'S': case 'J': case '3': case '_': case 'U':
+                case 'I': case 'Q': case 'R':
+                    params = 1;
+                    break;
+                case 'C':
+                    params = (j + 1 < size && bytes[j + 1] == 0) ? 2 : 1;
+                    break;
+                case 'd': case 'X':
+                    params = 2;
+                    break;
+                default:
+                    break;
+                }
+                if (params) {
+                    i = std::min(size, j + 1 + params) - 1;
+                    continue;
+                }
             }
             if (j < size && bytes[j] >= 0x21 && bytes[j] <= 0x2F) {
                 ++j;

@@ -74,6 +74,7 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
         get(*t, "eeprom", cfg.terminal.eeprom_path);
         get(*t, "nvram", cfg.terminal.nvram_path);
         get(*t, "printer_pages", cfg.printer_pages);
+        get(*t, "printer_tray", cfg.printer_tray);
         get(*t, "printer_capture", cfg.printer_capture);
         // The models' switches: the two older keys, and any in [emulator.options].
         bool on = true;
@@ -239,6 +240,8 @@ Unit options:
       --printer-pages DIR   a printer on the parallel port (a LaserJet III
                             that also takes IBM Proprinter commands): each
                             printed page goes to DIR as page-NNNN.bmp
+      --printer-tray DIR    the printer, its jobs kept in an output tray in DIR
+                            (raw bytes and job.toml per job; docs/output-tray.md)
       --printer-capture FILE
                             also append the raw bytes the terminal sends the
                             printer to FILE
@@ -388,6 +391,7 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
         } else if (a == "--eeprom") { if (!need(cfg.terminal.eeprom_path)) return false; }
         else if (a == "--nvram") { if (!need(cfg.terminal.nvram_path)) return false; }
         else if (a == "--printer-pages") { if (!need(cfg.printer_pages)) return false; }
+        else if (a == "--printer-tray") { if (!need(cfg.printer_tray)) return false; }
         else if (a == "--printer-capture") { if (!need(cfg.printer_capture)) return false; }
         else if (a == "--no-vdo-shim") cfg.terminal.switches["vdo-shim"] = false;
         else if (a == "--no-alignment-shim") cfg.terminal.switches["alignment-shim"] = false;
@@ -497,6 +501,7 @@ std::string config_to_toml(const AppConfig& cfg) {
             {"eeprom", cfg.terminal.eeprom_path},
             {"nvram", cfg.terminal.nvram_path},
             {"printer_pages", cfg.printer_pages},
+            {"printer_tray", cfg.printer_tray},
             {"printer_capture", cfg.printer_capture},
         }},
         {"display", toml::table{{"phosphor", cfg.terminal.phosphor},

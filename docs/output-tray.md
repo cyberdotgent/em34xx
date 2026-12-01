@@ -50,7 +50,27 @@ skipped; a heuristic). Output that prints nothing is not a job: the setup a
 terminal sends when it goes on line (the 3477's Proprinter commands, a
 one-line form) is kept and stored in front of every later job, until the
 next nINIT, so a job replays in the printer state it was printed in. The
+setup often arrives right before the first job, with no gap to tell them
+apart, so in the first job after an nINIT the bytes before its first mark
+on paper are setup too (found by replaying it byte by byte). The
 setup is capped at 256 KB, a job at 64 MB (a longer one is cut).
+
+## Wiring
+
+`HostPrinter` (`src/app/host_printer.hpp`) hands every byte strobed to the
+port, nINIT and the controller's job ends to the recorder; it renders pages
+itself only when `--printer-pages` wants them now.
+
+- Developer builds (SDL, headless): `--printer-tray DIR` (or `[emulator]
+  printer_tray`) keeps the jobs in DIR, alone or with `--printer-pages` and
+  `--printer-capture`.
+- End-user GUIs: `Application::enable_output_tray()` before `start()` puts
+  the printer on the port, then `Application::set_output_tray(dir)` points
+  the jobs at the open profile's tray (`output_tray_dir(user root,
+  profile)`; profile "" is the unsaved session's tray) whenever the profile
+  changes; `Application::output_tray()` is the tray to show.
+
+A job goes to the tray that is set when it ends.
 
 ## Front ends
 

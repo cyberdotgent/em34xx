@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The printer on a terminal's parallel port: em34xx's LaserJet III that also
 // takes IBM Proprinter commands (src/pcl, docs/pcl.md). Every byte the
-// terminal strobes goes to it, and optionally to a raw capture file too;
-// finished pages go to a PageSink. Always on line, ready and with paper.
+// terminal strobes goes to the output tray's recorder (docs/output-tray.md),
+// to the printer when pages are wanted now (a PageSink: finished pages), and
+// optionally to a raw capture file. Always on line, ready and with paper.
 #pragma once
 
 #include "machine/peripherals.hpp"
@@ -17,6 +18,8 @@
 #include <thread>
 
 namespace em34xx {
+
+class JobRecorder;
 
 // Where printed pages go. Called on the emulation thread with the machine
 // lock held: an implementation must not block.
@@ -52,7 +55,9 @@ private:
 
 class HostPrinter : public ParallelDevice {
 public:
-    explicit HostPrinter(PageSink* pages);   // not owned; null = pages are dropped
+    // Neither is owned. pages null: no pages now (nothing is rendered);
+    // recorder null: no output tray.
+    explicit HostPrinter(PageSink* pages, JobRecorder* recorder = nullptr);
     ~HostPrinter() override;                 // prints a page still in the printer
     HostPrinter(const HostPrinter&) = delete;
     HostPrinter& operator=(const HostPrinter&) = delete;
@@ -61,8 +66,9 @@ public:
     bool capture_to(const std::string& path, std::string& error);
 
     // The host's job has been printed (its controller says so): a page
-    // still in the printer comes out, so no job shares a sheet with the next.
-    void end_of_job();
+    // still in the printer comes out, so no job shares a sheet with the next,
+    // and the tray's job ends. `source` labels it ("Session 2").
+    void end_of_job(const std::string& source = "");
 
     void strobe(uint8_t data) override;
     void init() override;
@@ -70,6 +76,8 @@ public:
 
 private:
     pcl::Printer printer_;
+    PageSink* pages_;
+    JobRecorder* recorder_;
     std::FILE* capture_ = nullptr;
     unsigned long long bytes_ = 0;
 };

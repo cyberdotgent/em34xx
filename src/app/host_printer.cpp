@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "app/host_printer.hpp"
 
+#include "tray/job_recorder.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -66,7 +67,7 @@ void PageFolder::run() {
     }
 }
 
-HostPrinter::HostPrinter(PageSink* pages) {
+HostPrinter::HostPrinter(PageSink* pages, JobRecorder* recorder) : pages_(pages), recorder_(recorder) {
     printer_.set_page_handler([pages](pcl::Page&& p) {
         if (pages) pages->page(std::move(p));
     });
@@ -74,7 +75,7 @@ HostPrinter::HostPrinter(PageSink* pages) {
 }
 
 HostPrinter::~HostPrinter() {
-    printer_.flush();
+    if (pages_) printer_.flush();
     if (capture_) std::fclose(capture_);
 }
 
@@ -93,18 +94,21 @@ void HostPrinter::strobe(uint8_t data) {
     LOG_TRACE("printer", "byte %02X", data);
     ++bytes_;
     if (capture_) std::fputc(data, capture_);
-    printer_.write(data);
+    if (recorder_) recorder_->byte(data);
+    if (pages_) printer_.write(data);
 }
 
-void HostPrinter::end_of_job() {
+void HostPrinter::end_of_job(const std::string& source) {
     LOG_DEBUG("printer", "end of job after %llu bytes", bytes_);
-    printer_.flush();
+    if (recorder_) recorder_->end_of_job(source);
+    if (pages_) printer_.flush();
 }
 
 void HostPrinter::init() {
     LOG_DEBUG("printer", "nINIT after %llu bytes", bytes_);
     if (capture_) std::fflush(capture_);
-    printer_.reset();
+    if (recorder_) recorder_->printer_reset();
+    if (pages_) printer_.reset();
 }
 
 ParallelStatus HostPrinter::status() const {

@@ -30,6 +30,8 @@ class Application;
 class Emulator;
 class HostLink;
 class HostPrinter;
+class JobRecorder;
+class OutputTray;
 class PageSink;
 class ParallelDevice;
 class Model;
@@ -129,6 +131,19 @@ public:
     // end of a Windows session). False (with error) when a file cannot be
     // written.
     bool flush_persistent_state(std::string& error);
+    // --- output tray (docs/output-tray.md) ---------------------------------
+    // Before start(): put em34xx's printer on the port and keep its jobs in
+    // an output tray (end-user GUIs; the developer builds use
+    // --printer-tray). Until set_output_tray() names a folder, jobs are
+    // dropped.
+    void enable_output_tray() { output_tray_wanted_ = true; }
+    // Jobs that end from now on go to the tray in `dir` (created when
+    // missing; output_tray_dir() gives a profile's); "" = dropped. False
+    // (with error) when the folder cannot be used or there is no tray.
+    bool set_output_tray(const std::string& dir, std::string& error);
+    // The current tray, or null. Shared: a window may keep it open.
+    std::shared_ptr<OutputTray> output_tray() const;
+
     // Settings. The speed takes effect at once; CRT settings apply to the
     // next frontend_options() (a front end re-reads them when it wants).
     void set_speed_percent(unsigned pct);
@@ -159,6 +174,8 @@ private:
     // On the parallel port of every machine built; outlives them. The
     // printer hands its pages to page_sink_, which outlives it.
     std::unique_ptr<PageSink> page_sink_;
+    std::unique_ptr<JobRecorder> recorder_;   // the output tray's; outlives printer_
+    bool output_tray_wanted_ = false;
     std::unique_ptr<ParallelDevice> printer_;
     HostPrinter* host_printer_ = nullptr;   // printer_, when it is em34xx's printer
     std::unique_ptr<Emulator> emu_;

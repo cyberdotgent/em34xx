@@ -9,6 +9,7 @@
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
+#include "tray/job_recorder.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -275,8 +276,10 @@ bool Application::build_machine() {
         if (!folder->open(cfg_.printer_pages, error)) return fail(error);
         page_sink_ = std::move(folder);
     }
-    if (page_sink_ || !cfg_.printer_capture.empty()) {
-        auto printer = std::make_unique<HostPrinter>(page_sink_.get());
+    if (output_tray_wanted_ || !cfg_.printer_tray.empty()) recorder_ = std::make_unique<JobRecorder>();
+    if (!cfg_.printer_tray.empty() && !set_output_tray(cfg_.printer_tray, error)) return fail(error);
+    if (page_sink_ || recorder_ || !cfg_.printer_capture.empty()) {
+        auto printer = std::make_unique<HostPrinter>(page_sink_.get(), recorder_.get());
         if (!cfg_.printer_capture.empty() && !printer->capture_to(cfg_.printer_capture, error)) return fail(error);
         host_printer_ = printer.get();
         printer_ = std::move(printer);
@@ -294,8 +297,9 @@ bool Application::build_machine() {
     // reaches each new bridge through the broker.
     auto trust = std::make_shared<TlsTrustBroker>();
     // A controller says when a printer station has printed a host's job.
-    PrintJobEnd job_end = [this](unsigned) {
-        if (host_printer_) host_printer_->end_of_job();
+    // Station N is the profile's session N + 1 (config/profile.hpp).
+    PrintJobEnd job_end = [this](unsigned station) {
+        if (host_printer_) host_printer_->end_of_job(format("Session %u", station + 1));
     };
     Tn5250HostFactory bridge = [bridge_variant, trust, job_end](const TwinaxConfig& tw, const Tn5250Config& tn,
                                                                 std::string& err) {
@@ -574,6 +578,26 @@ bool Application::rebuild(const Model& model, const TerminalOptions& options, st
     emu_->resume();
     return true;
 }
+
+bool Application::set_output_tray(const std::string& dir, std::string& error) {
+    if (!recorder_) {
+        error = "there is no printer on the port with an output tray";
+        return false;
+    }
+    if (dir.empty()) {
+        recorder_->set_tray(nullptr);
+        return true;
+    }
+    std::shared_ptr<OutputTray> current = recorder_->tray();
+    if (current && current->dir() == dir) return true;
+    auto tray = std::make_shared<OutputTray>(dir);
+    if (!tray->open(error)) return false;
+    recorder_->set_tray(std::move(tray));
+    LOG_INFO("tray", "output tray %s", dir.c_str());
+    return true;
+}
+
+std::shared_ptr<OutputTray> Application::output_tray() const { return recorder_ ? recorder_->tray() : nullptr; }
 
 bool Application::flush_persistent_state(std::string& error) {
     if (!emu_) return true;

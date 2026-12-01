@@ -29,12 +29,14 @@ exits is printed then.
 ```
 --printer-pages DIR     the printer on the port; pages go to DIR as page-NNNN.bmp,
                         numbered on after the highest page already there
+--printer-tray DIR      the printer on the port; its jobs kept in an output tray in DIR
+                        (raw bytes and job.toml per job; docs/output-tray.md)
 --printer-capture FILE  the printer on the port, and its raw input appended to FILE
 ```
 
-Neither option leaves the port empty: the terminal sees no printer. The
-GUI front ends do not use these yet; how they hand pages to the host
-(print dialog, queue) is still to be designed.
+None of them leaves the port empty: the terminal sees no printer. The GUI
+front ends keep jobs in an output tray per profile and print them through
+the host's print dialog ([output-tray.md](output-tray.md)).
 
 To print without an IBM i host, use the local controller
 ([twinax-bridge.md](twinax-bridge.md), "The controller without a host

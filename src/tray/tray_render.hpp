@@ -23,6 +23,11 @@ unsigned render_job(const uint8_t* bytes, size_t size, size_t setup, pcl::FontPr
                     const std::function<void(pcl::Page&&)>& page);
 std::vector<pcl::Page> render_job(const std::vector<uint8_t>& bytes, size_t setup, pcl::FontProvider* fonts);
 
+// Where the first mark on paper comes from: the offset of the byte after
+// which the printer, fed `bytes` after `setup`, first has a page with marks
+// (or ejects one); `size` when it never does.
+size_t first_mark(const uint8_t* bytes, size_t size, const uint8_t* setup, size_t setup_size);
+
 // A greyscale picture for a screen: 8 bits, 255 = paper, rows top down,
 // `width` bytes a row.
 struct GreyImage {

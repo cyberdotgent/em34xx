@@ -12,7 +12,9 @@
 // a title. Output that prints nothing (the setup a terminal sends when it
 // goes on line, a job of printer commands only) is not a job: it is kept
 // as setup and stored in front of every later job until the next nINIT, so
-// a job replays in the printer state it was printed in.
+// a job replays in the printer state it was printed in. So are the bytes
+// before the first mark of the first job after an nINIT (the setup often
+// arrives right before it, with no gap to tell them apart).
 #pragma once
 
 #include "tray/output_tray.hpp"
@@ -86,8 +88,11 @@ private:
     std::deque<Item> queue_;
     bool busy_ = false;   // the thread is storing an item
     bool stop_ = false;
-    // The thread's own: setup since the last nINIT.
+    // The thread's own: setup since the last nINIT, and whether a job has
+    // printed since (until then, a job's bytes before its first mark are
+    // setup too: the terminal's on-line commands often come just before it).
     std::vector<uint8_t> setup_;
+    bool head_ = true;
     std::thread thread_;
 };
 

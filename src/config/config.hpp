@@ -21,9 +21,12 @@ struct AppConfig {
     UnmappedPolicy unmapped = UnmappedPolicy::Stop;
     unsigned speed_percent = 100;   // 0 = unthrottled
     // The printer on the parallel port (docs/printing.md): printed pages
-    // as numbered bitmaps in a folder, and/or the raw bytes appended to a
-    // file. Neither = nothing on the port.
+    // as numbered bitmaps in a folder, jobs into an output tray folder
+    // (docs/output-tray.md), and/or the raw bytes appended to a file. None
+    // = nothing on the port (end-user GUIs put one there themselves:
+    // Application::enable_output_tray()).
     std::string printer_pages;
+    std::string printer_tray;
     std::string printer_capture;
 
     // Unit options: variant, phosphor and keyboard
