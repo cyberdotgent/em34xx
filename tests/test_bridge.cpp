@@ -644,6 +644,11 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
         REQUIRE(b.run_until([&] { return row_text(f, 0, 35, 7) == "Sign On"; }));
         if (printer) {
             REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+            // Its display session goes, so the device name is the printer
+            // session's; the printer stays on the line.
+            REQUIRE(b.run_until([&] { return bridge.display(1)->held(); }));
+            b.run_for_emulated(500'000'000);
+            CHECK(bridge.printer(1)->ready());
         } else {
             REQUIRE(b.run_until([&] { return row_text(s2, 0, 35, 7) == "Sign On"; }));
             CHECK_FALSE(bridge.printer(1)->ready());

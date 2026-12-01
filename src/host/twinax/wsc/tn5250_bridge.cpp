@@ -134,6 +134,21 @@ void DisplayStationPort::open_session() {
 void DisplayStationPort::hold() { cycle_.stop(); }
 
 void DisplayStationPort::tick(uint64_t now_ns) {
+    // An auto station whose device turned out to be a printer: its printer
+    // port has the session. The display session would keep the station's
+    // device name, and the host would refuse the printer session for it
+    // (observed: OS/400 V4R4, profile session 2 with a device name), so it
+    // is closed until the terminal is reset (which may bring a display
+    // back), and the cable stays plugged for the printer.
+    if (station_.type == StationType::Auto && link_.identity().type == StationType::Printer &&
+        link_.state() == StationState::Online) {
+        if (!cycle_.stopped()) {
+            LOG_INFO("tn5250", "station %u: a printer; its display session is closed", station_.address);
+            cycle_.stop();
+        }
+        link_.set_plugged(true, now_ns);
+        return;
+    }
     // The session is the cable.
     link_.set_plugged(cycle_.tick(), now_ns);
 }
