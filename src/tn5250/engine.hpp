@@ -182,7 +182,14 @@ private:
     void enter_error_state();
     void restore_error_line();
     KeyResult field_exit(Key how);
-    void advance_after_field(int field_idx);
+    KeyResult advance_after_field(int field_idx);
+    // Leaving a field the operator has keyed in (FR 15-20, 16-6): 0 if the
+    // contents may stand, else the operator error to post. exit_key: left
+    // with Field Exit/+/-, which has its own mandatory-fill code.
+    uint16_t completion_error(const Field& f, const std::vector<uint8_t>& data, bool exit_key) const;
+    std::vector<uint8_t> field_contents(const Field& f) const;   // its data positions
+    KeyResult leave_active_field(int to);   // a cursor move to `to`; Accepted if it may go
+    KeyResult aid_checks(Aid aid);          // the checks an AID key makes, then send_aid
     bool right_adjust(Field& f, uint8_t fill);
     KeyResult send_aid(Aid aid);
     std::vector<uint8_t> build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const;
@@ -226,6 +233,7 @@ private:
     std::vector<Cell> saved_error_line_;
     bool host_writing_ = false;            // in WTD or Roll: error-row writes are redirected
     bool fer_wait_ = false;           // Field Exit required at the last position
+    int active_field_ = -1;           // start of the field the operator is keying in, -1 none
 
     uint8_t read_cmd_ = 0;            // pending 42 / 52 / 82, or 0
     uint8_t pending_aid_ = 0;         // AID held until the next read

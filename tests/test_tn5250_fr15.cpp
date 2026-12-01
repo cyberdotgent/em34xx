@@ -182,3 +182,101 @@ TEST_CASE("UG 0016: Field- is valid in a digits-only field and sets the D zone")
     CHECK(h.e.key_function(Key::FieldMinus) == KeyResult::Accepted);
     CHECK(h.e.cell(1, 2).ch == 0xD2);
 }
+
+namespace {
+// One unlocked input field of `len` at row 2 column 2 with an FFW and FCWs.
+Bytes field_with_fcws(uint16_t ffw, std::initializer_list<uint16_t> fcws, uint8_t len) {
+    Bytes b{0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+            0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x11, 0x02, 0x01, 0x1D, uint8_t(ffw >> 8), uint8_t(ffw)};
+    for (uint16_t w : fcws) {
+        b.push_back(uint8_t(w >> 8));
+        b.push_back(uint8_t(w));
+    }
+    b.insert(b.end(), {0x20, 0x00, len});
+    return b;
+}
+} // namespace
+
+TEST_CASE("FR 15-24: self-check modulus 10 and 11 on leaving the field (UG 0015)") {
+    SUBCASE("M10: 61248 has check digit 1 (the DDS Reference's example)") {
+        Host ok;
+        ok.write(field_with_fcws(0x4500, {0xB1A0}, 6));
+        ok.type("612481");                        // the last position exits the field
+        CHECK(ok.e.indicators().error == ErrorState::None);
+        Host bad;
+        bad.write(field_with_fcws(0x4500, {0xB1A0}, 6));
+        bad.type("612482");
+        CHECK(bad.e.indicators().error_code == kErrSelfCheck);
+        CHECK(bad.e.cursor_col() == 6);           // still on the last position
+    }
+    SUBCASE("M11: 13739 has check digit 1; 10003 has none") {
+        Host ok;
+        ok.write(field_with_fcws(0x4500, {0xB140}, 6));
+        ok.type("137391");
+        CHECK(ok.e.indicators().error == ErrorState::None);
+        for (char c = '0'; c <= '9'; ++c) {
+            Host none;
+            none.write(field_with_fcws(0x4500, {0xB140}, 6));
+            none.type(std::string("10003") + c);
+            CHECK(none.e.indicators().error_code == kErrSelfCheck);
+        }
+    }
+    SUBCASE("Field Exit checks the field as it leaves it; an all-null field checks") {
+        // Right adjust, zero fill: Field Exit makes 2481 into 002481, whose
+        // base 00248 needs check digit 5; 2485 becomes 002485, which checks.
+        Host r;
+        r.write(field_with_fcws(0x4505, {0xB1A0}, 6));
+        r.type("2481");
+        CHECK(r.e.key_function(Key::FieldExit) == KeyResult::Error);
+        CHECK(r.e.indicators().error_code == kErrSelfCheck);
+        Host g;
+        g.write(field_with_fcws(0x4505, {0xB1A0}, 6));
+        g.type("2485");
+        CHECK(g.e.key_function(Key::FieldExit) == KeyResult::Accepted);
+        Host n;
+        n.write(field_with_fcws(0x4500, {0xB1A0}, 6));
+        CHECK(n.e.key_function(Key::FieldExit) == KeyResult::Accepted);   // nothing keyed
+    }
+}
+
+TEST_CASE("FR 15-20: leaving an unfilled mandatory-fill field with a cursor key is an error (UG 0014)") {
+    Host h;
+    h.write(field_with_fcws(0x4007, {}, 4));
+    h.type("AB");
+    CHECK(h.e.key_function(Key::CursorDown) == KeyResult::Error);
+    CHECK(h.e.indicators().error_code == kErrMandatoryFill);
+    h.e.key_function(Key::Reset);
+    CHECK(h.e.cursor_row() == 1);                 // the cursor did not leave
+    CHECK(h.e.key_function(Key::CursorLeft) == KeyResult::Accepted);    // moving inside the field is fine
+    CHECK(h.e.key_function(Key::CursorRight) == KeyResult::Accepted);
+    h.type("CD");                                 // filled: may leave now
+    CHECK(h.e.indicators().error == ErrorState::None);
+}
+
+TEST_CASE("FR 16-6, UG 0020: an AID key in an active right-adjust field is an error") {
+    Host h;
+    h.write(cat({field_with_fcws(0x4006, {}, 5), {0x04, 0x52, 0x00, 0x00}}));
+    h.type("12");
+    CHECK(h.e.key_aid(Aid::Enter) == KeyResult::Error);
+    CHECK(h.e.indicators().error_code == kErrRightAdjustKey);
+    CHECK(h.out.empty());
+    h.e.key_function(Key::Reset);
+    CHECK(h.e.key_function(Key::FieldExit) == KeyResult::Accepted);
+    CHECK(h.e.key_aid(Aid::Enter) == KeyResult::Accepted);
+    REQUIRE(h.out.size() == 1);
+}
+
+TEST_CASE("FR 16-6 step 3: auto-enter checks mandatory entry fields like Enter") {
+    Host h;
+    // Field 1: auto enter, 2 positions. Field 2: mandatory entry, unentered.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x80, 0x20, 0x00, 0x02,
+             0x11, 0x03, 0x01, 0x1D, 0x40, 0x08, 0x20, 0x00, 0x02,
+             0x04, 0x52, 0x00, 0x00});
+    h.type("AB");                                 // fills field 1: auto enter
+    CHECK(h.out.empty());
+    CHECK(h.e.indicators().error_code == kErrMandatoryEnterAid);
+    CHECK(h.e.cursor_row() == 2);                 // on the field that needs data
+}

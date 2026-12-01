@@ -109,6 +109,54 @@ struct HostWriting {
     HostWriting& operator=(const HostWriting&) = delete;
 };
 
+// The value self-check gives a character (FR 15-24): the low four bits
+// when 0-9, else 0; null and blank are 0.
+int check_value(uint8_t c) {
+    const int v = c & 0x0F;
+    return (c == 0x00 || c == 0x40 || v > 9) ? 0 : v;
+}
+
+// Modulus 10 / 11 self-check (FCW B1A0 / B140, FR 15-24). The check digit
+// is the last position; the base number's positions count from its units
+// digit. M10: weights 2, 1, 2, ... and the digits of each product summed;
+// the check digit makes the sum a multiple of 10. M11: weights 2-7 over and
+// over; the check digit is 11 minus the remainder, 0 for remainder 0, and a
+// remainder of 1 has no valid check digit. [doc: the IBM DDS Reference,
+// CHECK(M10)/CHECK(M11), V4R5.] An all-null field checks correctly.
+bool self_check_ok(const std::vector<uint8_t>& v, bool mod11) {
+    if (std::all_of(v.begin(), v.end(), [](uint8_t c) { return c == 0x00; })) return true;
+    if (v.empty()) return true;
+    const int check = check_value(v.back());
+    int sum = 0, pos = 1;
+    for (size_t k = v.size() - 1; k-- > 0; ++pos) {
+        const int d = check_value(v[k]);
+        if (mod11) {
+            sum += d * (2 + (pos - 1) % 6);
+        } else {
+            const int p = d * ((pos % 2) ? 2 : 1);
+            sum += p / 10 + p % 10;
+        }
+    }
+    if (mod11) {
+        const int r = sum % 11;
+        if (r == 1) return false;
+        return check == (r == 0 ? 0 : 11 - r);
+    }
+    return check == (10 - sum % 10) % 10;
+}
+
+// right_adjust on a copy of a field's data positions.
+void adjust_copy(std::vector<uint8_t>& v, uint8_t fill) {
+    int end = int(v.size()) - 1;
+    while (end >= 0 && v[size_t(end)] == 0x00) --end;
+    const int shift = int(v.size()) - 1 - end;
+    if (shift > 0) {
+        for (int a = int(v.size()) - 1; a >= shift; --a) v[size_t(a)] = v[size_t(a - shift)];
+        for (int a = 0; a < shift; ++a) v[size_t(a)] = fill;
+    }
+    for (size_t a = 0; a < v.size() && v[a] == 0x00; ++a) v[a] = fill;
+}
+
 constexpr uint8_t kImageVersion = 2;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
@@ -1178,6 +1226,7 @@ void Engine::lock_keyboard() {
         changed();
     }
     insert_ = false;
+    active_field_ = -1;
     if (error_ != ErrorState::None) {
         // The host locked the keyboard during the error: it stays locked
         // after Reset, and an earlier deferred unlock is superseded.
@@ -1260,24 +1309,79 @@ bool Engine::right_adjust(Field& f, uint8_t fill) {
     return true;
 }
 
-void Engine::advance_after_field(int fi) {
+std::vector<uint8_t> Engine::field_contents(const Field& f) const {
+    std::vector<uint8_t> v;
+    for (int a = f.start; a <= f.last_enterable(); ++a) v.push_back(cells_[size_t(a)].ch);
+    return v;
+}
+
+uint16_t Engine::completion_error(const Field& f, const std::vector<uint8_t>& v, bool exit_key) const {
+    if (f.adjust() == 7) {
+        // Mandatory fill: completely filled, or nothing in it (FR 15-20).
+        const size_t filled = size_t(std::count_if(v.begin(), v.end(), [](uint8_t c) { return c != 0x00; }));
+        if (filled != 0 && filled != v.size()) return exit_key ? kErrMandatoryFillExit : kErrMandatoryFill;
+    }
+    const int sc = f.fcw(0xB1);
+    // Self-check fields hold at most 33 positions (a signed numeric field 32
+    // digits and its sign); a longer one is a LUSTAT parameter error on SNA
+    // (FR 15-24), which TN5250 has no way to send: it is not checked [design].
+    if ((sc == 0x40 || sc == 0xA0) && v.size() <= 33 && !self_check_ok(v, sc == 0x40)) return kErrSelfCheck;
+    return 0;
+}
+
+KeyResult Engine::leave_active_field(int to) {
+    if (active_field_ < 0) return KeyResult::Accepted;
+    const int fi = field_index_at(active_field_);
+    if (fi < 0 || fields_[size_t(fi)].start != active_field_) {
+        active_field_ = -1;
+        return KeyResult::Accepted;
+    }
     const Field& f = fields_[size_t(fi)];
-    if (f.auto_enter()) {
-        send_aid(Aid::Enter);
-        return;
+    if (to >= f.start && to < f.end()) return KeyResult::Accepted;   // still in it
+    if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+    active_field_ = -1;
+    return KeyResult::Accepted;
+}
+
+KeyResult Engine::aid_checks(Aid aid) {
+    // FR 16-6/16-7 and UG 0014/0015/0020: in an active field, mandatory fill
+    // and self-check must be complete, and an active right-adjust field must
+    // be exited with Field Exit/+/- first.
+    const int fi = field_index_at(cursor_);
+    if (fi >= 0 && fields_[size_t(fi)].start == active_field_) {
+        const Field& f = fields_[size_t(fi)];
+        if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+        if (f.adjust() == 5 || f.adjust() == 6) return post_error(kErrRightAdjustKey);
     }
-    if (f.fcw(0x85) == 0x01) {  // forward edge trigger
-        send_aid(Aid::ForwardEdgeTrigger);
-        return;
+    // With the master MDT on, an unentered mandatory enter field stops the
+    // AID and gets the cursor (FR 16-6 step 3; UG 0007).
+    if (aid_includes_data(uint8_t(aid))) {
+        bool master = false;
+        for (const Field& f : fields_) master = master || f.mdt();
+        if (master)
+            for (const Field& f : fields_)
+                if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
+                    set_cursor(f.start);
+                    return post_error(kErrMandatoryEnterAid);
+                }
     }
+    return send_aid(aid);
+}
+
+KeyResult Engine::advance_after_field(int fi) {
+    const Field& f = fields_[size_t(fi)];
+    active_field_ = -1;   // exited
+    if (f.auto_enter()) return aid_checks(Aid::Enter);   // as if Enter were pressed
+    if (f.fcw(0x85) == 0x01) return send_aid(Aid::ForwardEdgeTrigger);
     // Cursor progression FCW 88nn, ignored when resequencing is on.
     const int cp = resequence_ == 0 ? f.fcw(0x88) : -1;
     if (cp >= 1 && cp <= int(fields_.size()) && !fields_[size_t(cp - 1)].bypass()) {
         set_cursor(fields_[size_t(cp - 1)].start);
-        return;
+        return KeyResult::Accepted;
     }
     const int nf = next_input_field(f.start, true);
     set_cursor(nf >= 0 ? fields_[size_t(nf)].start : home_address());
+    return KeyResult::Accepted;
 }
 
 KeyResult Engine::key_data(uint8_t c) {
@@ -1317,12 +1421,20 @@ KeyResult Engine::key_data(uint8_t c) {
     }
     set_ch(cursor_, ch);
     set_mdt(f);
-    if (cursor_ < last) set_cursor(cursor_ + 1);
-    else if (f.fer()) fer_wait_ = true;
-    else advance_after_field(fi);
+    active_field_ = f.start;
+    KeyResult r = KeyResult::Accepted;
+    if (cursor_ < last) {
+        set_cursor(cursor_ + 1);
+    } else if (f.fer()) {
+        fer_wait_ = true;
+    } else if (const uint16_t e = completion_error(f, field_contents(f), false)) {
+        r = post_error(e);   // filling the last position exits; the field does not check
+    } else {
+        r = advance_after_field(fi);
+    }
     refresh_attrs();
     changed();
-    return KeyResult::Accepted;
+    return r;
 }
 
 KeyResult Engine::field_exit(Key how) {
@@ -1336,12 +1448,14 @@ KeyResult Engine::field_exit(Key how) {
     const int last = f.last_enterable();
     const int null_from = fer_wait_ ? last + 1 : cursor_;
     if (f.mandatory_enter() && !f.mdt()) return post_error(kErrMandatoryEnter);
-    if (f.adjust() == 7) {
-        // Mandatory fill: after nulling, the field must be full or empty.
-        int filled = 0;
-        for (int a = f.start; a < null_from && a <= last; ++a)
-            if (cells_[size_t(a)].ch != kNull) ++filled;
-        if (filled != 0 && filled != last - f.start + 1) return post_error(kErrMandatoryFillExit);
+    {
+        // The field as the exit will leave it (nulled from the cursor, right
+        // adjusted) must be complete: mandatory fill, self-check.
+        std::vector<uint8_t> after = field_contents(f);
+        for (int a = std::max(null_from, f.start); a <= last; ++a) after[size_t(a - f.start)] = kNull;
+        const unsigned adj = f.adjust();
+        if (adj == 5 || adj == 6 || f.signed_numeric()) adjust_copy(after, adj == 5 ? 0xF0 : adj == 6 ? kBlank : kNull);
+        if (const uint16_t e = completion_error(f, after, true)) return post_error(e);
     }
     const bool zone_d = how == Key::FieldMinus && (f.shift() == 3 || f.shift() == 5);
     if (zone_d) {
@@ -1363,8 +1477,7 @@ KeyResult Engine::field_exit(Key how) {
         if (a >= f.start) set_ch(a, uint8_t(0xD0 | (cells_[size_t(a)].ch & 0x0F)));
     }
     fer_wait_ = false;
-    advance_after_field(fi);
-    return KeyResult::Accepted;
+    return advance_after_field(fi);
 }
 
 KeyResult Engine::send_aid(Aid aid) {
@@ -1386,30 +1499,7 @@ KeyResult Engine::key_aid(Aid aid) {
     if (aid == Aid::Help) return key_function(Key::Help);
     if (aid == Aid::None || aid == Aid::QueryReply) return KeyResult::Ignored;
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
-    const int fi = field_index_at(cursor_);
-    if (fi >= 0 && !fields_[size_t(fi)].bypass()) {
-        Field& f = fields_[size_t(fi)];
-        if (f.adjust() == 7 && f.mdt()) {
-            int filled = 0;
-            for (int a = f.start; a <= f.last_enterable(); ++a)
-                if (cells_[size_t(a)].ch != kNull) ++filled;
-            if (filled != 0 && filled != f.last_enterable() - f.start + 1) return post_error(kErrMandatoryFill);
-        }
-        // FR 16.2.1 makes AID keys invalid in an active right-adjust field;
-        // we adjust the field instead, as Field Exit would [design].
-        if ((f.adjust() == 5 || f.adjust() == 6) && f.mdt()) right_adjust(f, f.adjust() == 5 ? 0xF0 : kBlank);
-    }
-    if (aid_includes_data(uint8_t(aid))) {
-        bool master = false;
-        for (const Field& f : fields_) master = master || f.mdt();
-        if (master)
-            for (const Field& f : fields_)
-                if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
-                    set_cursor(f.start);
-                    return post_error(kErrMandatoryEnterAid);
-                }
-    }
-    return send_aid(aid);
+    return aid_checks(aid);
 }
 
 KeyResult Engine::key_function(Key key) {
@@ -1465,30 +1555,47 @@ KeyResult Engine::key_function(Key key) {
     const int fi = field_index_at(cursor_);
     const bool in_input = fi >= 0 && !fields_[size_t(fi)].bypass();
     const int sz = size();
+    // A key that moves the cursor out of the field the operator is keying
+    // in must find that field complete (FR 15-20; UG 0014, 0015).
+    auto move_to = [&](int to) {
+        const KeyResult r = leave_active_field(to);
+        if (r == KeyResult::Accepted) set_cursor(to);
+        return r;
+    };
     switch (key) {
-    case Key::CursorUp: set_cursor((cursor_ - cols_ + sz) % sz); break;
-    case Key::CursorDown: set_cursor((cursor_ + cols_) % sz); break;
+    case Key::CursorUp:
+        if (move_to((cursor_ - cols_ + sz) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        break;
+    case Key::CursorDown:
+        if (move_to((cursor_ + cols_) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        break;
     case Key::CursorLeft:
-    case Key::Backspace: set_cursor((cursor_ - 1 + sz) % sz); break;
-    case Key::CursorRight: set_cursor((cursor_ + 1) % sz); break;
+    case Key::Backspace:
+        if (move_to((cursor_ - 1 + sz) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        break;
+    case Key::CursorRight:
+        if (move_to((cursor_ + 1) % sz) != KeyResult::Accepted) return KeyResult::Error;
+        break;
     case Key::Home: {
         const int h = home_address();
-        if (cursor_ == h) return send_aid(Aid::RecordBackspace);  // FR 16.2.3
-        set_cursor(h);
+        if (cursor_ == h) return aid_checks(Aid::RecordBackspace);  // FR 16.2.3
+        if (move_to(h) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::FieldAdvance: {
         const int n = next_input_field(cursor_, true);
-        set_cursor(n >= 0 ? fields_[size_t(n)].start : 0);
+        if (move_to(n >= 0 ? fields_[size_t(n)].start : 0) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::FieldBackspace: {
+        int to;
         if (in_input && cursor_ > fields_[size_t(fi)].start) {
-            set_cursor(fields_[size_t(fi)].start);
+            to = fields_[size_t(fi)].start;
         } else {
             const int n = next_input_field(fi >= 0 ? fields_[size_t(fi)].start : cursor_, false);
-            set_cursor(n >= 0 ? fields_[size_t(n)].start : 0);
+            to = n >= 0 ? fields_[size_t(n)].start : 0;
         }
+        if (move_to(to) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::NewLine: {
@@ -1500,7 +1607,7 @@ KeyResult Engine::key_function(Key key) {
             const int n = next_input_field(-1, true);
             target = n >= 0 ? fields_[size_t(n)].start : next_row % sz;
         }
-        set_cursor(target);
+        if (move_to(target) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::Insert:
@@ -1515,6 +1622,7 @@ KeyResult Engine::key_function(Key key) {
         for (int a = cursor_; a < last; ++a) set_ch(a, cells_[size_t(a + 1)].ch);
         set_ch(last, kNull);
         set_mdt(f);
+        active_field_ = f.start;
         break;
     }
     case Key::EraseEof: {
@@ -1522,12 +1630,14 @@ KeyResult Engine::key_function(Key key) {
         Field& f = fields_[size_t(fi)];
         for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kNull);
         set_mdt(f);
+        active_field_ = f.start;
         break;
     }
     case Key::EraseInput: {
         for (Field& f : fields_)
             if (!f.bypass() && f.mdt())
                 for (int a = f.start; a <= f.last_enterable(); ++a) set_ch(a, kNull);
+        active_field_ = -1;   // every modified field is empty now
         const int n = next_input_field(-1, true);
         set_cursor(n >= 0 ? fields_[size_t(n)].start : home_address());
         break;
@@ -1538,7 +1648,9 @@ KeyResult Engine::key_function(Key key) {
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
         for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kDupChar);
         set_mdt(f);
-        advance_after_field(fi);
+        active_field_ = f.start;
+        if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+        if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
         break;
     }
     case Key::FieldMark: {
@@ -1549,8 +1661,13 @@ KeyResult Engine::key_function(Key key) {
         if (cursor_ > last) return post_error(kErrSignPosition);
         set_ch(cursor_, kFieldMarkChar);
         set_mdt(f);
-        if (cursor_ < last) set_cursor(cursor_ + 1);
-        else advance_after_field(fi);
+        active_field_ = f.start;
+        if (cursor_ < last) {
+            set_cursor(cursor_ + 1);
+        } else {
+            if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+            if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
+        }
         break;
     }
     case Key::FieldExit:
