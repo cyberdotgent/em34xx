@@ -651,9 +651,9 @@ Consequences for the emulator:
 **Experimental.** The mouse is off unless `--mouse` is given, and no menu or
 configuration file turns it on. What works: the firmware finds the mouse,
 sets it up and moves its pointer, and the controller acts on its button
-events (below). What does not: only the Qt front end (absolutely) and the
-SDL front end (relatively) forward the host's mouse. The option is there
-for bring-up work and may change.
+events (below). The Qt, Win32 and Cocoa front ends forward the host's
+mouse absolutely, the SDL front end relatively. The option is there for
+bring-up work and may change.
 
 A standard three-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
 second port makes the firmware's pointer work (observed, 3487 mono, on
@@ -742,9 +742,11 @@ for these terminals had a middle button is not known.
 end does) and `mouse leave` says the host's pointer left the screen.
 `em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forwards the host's
 mouse absolutely: the terminal's pointer follows the host's while it is
-over the picture, without hiding or confining it. The SDL front end still
-forwards relative movement (the two pointers drift apart); the Win32 and
-Cocoa front ends do not forward the mouse yet.
+over the picture, without hiding or confining it, and so do `em34xxw
+--mouse` and the Cocoa app with `--mouse` (docs/frontend-win32.md and
+docs/frontend-cocoa.md, "Mouse"; not yet tried on Windows or macOS). The
+SDL front end still forwards relative movement (the two pointers drift
+apart).
 
 ## Checklist for the complete dump
 
