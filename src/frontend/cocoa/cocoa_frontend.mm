@@ -2,6 +2,7 @@
 #import "frontend/cocoa/cocoa_frontend.h"
 
 #import "frontend/cocoa/cocoa_dialogs.h"
+#import "frontend/cocoa/cocoa_output_tray.h"
 #import "frontend/cocoa/cocoa_util.h"
 
 #include "app/application.hpp"
@@ -15,6 +16,8 @@
 #include "models/model.hpp"
 #include "present/crt_render.hpp"
 #include "present/display_profile.hpp"
+#include "tray/output_tray.hpp"
+#include "tray/tray_view.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -428,6 +431,9 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     EMTerminalView* _view;
     NSTextField* _statusText;
     EMSessionIndicator* _indicators[Profile::kMaxSessions];   // the terminal's sessions shown, the rest hidden
+    NSButton* _trayButton;                    // "3 new printouts": opens the output tray
+    EMOutputTrayController* _trayWindow;      // View > Output Tray, once opened
+    std::string _lastTrayNote;
     NSToolbarItem* _connectionItem;
     NSTimer* _statusTimer;
     NSTimer* _rasterTimer;
@@ -483,6 +489,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         _baseH = std::max(1, _fb.presented_height());
         [self buildWindow];
         self.window = _win;
+        [self followTray];   // the unsaved session's tray until a profile opens
     }
     return self;
 }
@@ -547,9 +554,20 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     }
     NSStackView* indStack = hstack(inds, 10);
     indStack.alignment = NSLayoutAttributeCenterY;
+    // Unread printouts in the output tray, as a link that opens it; hidden
+    // when there are none.
+    _trayButton = [NSButton buttonWithTitle:@"" target:self action:@selector(showOutputTray:)];
+    _trayButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _trayButton.bordered = NO;
+    _trayButton.refusesFirstResponder = YES;
+    _trayButton.toolTip = @"Open the output tray";
+    _trayButton.hidden = YES;
+    NSStackView* right = hstack(@[ _trayButton, indStack ], 12);
+    right.alignment = NSLayoutAttributeCenterY;
+    right.detachesHiddenViews = YES;
     [bar addSubview:line];
     [bar addSubview:_statusText];
-    [bar addSubview:indStack];
+    [bar addSubview:right];
     [root addSubview:_view];
     [root addSubview:bar];
     [NSLayoutConstraint activateConstraints:@[
@@ -566,9 +584,9 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         [line.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor],
         [_statusText.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:10],
         [_statusText.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
-        [_statusText.trailingAnchor constraintLessThanOrEqualToAnchor:indStack.leadingAnchor constant:-10],
-        [indStack.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],
-        [indStack.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [_statusText.trailingAnchor constraintLessThanOrEqualToAnchor:right.leadingAnchor constant:-10],
+        [right.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],
+        [right.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
     ]];
     _win.contentView = root;
     _win.initialFirstResponder = _view;
@@ -708,6 +726,9 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 
 - (void)shutdownTerminal {
     if (!_appOwner) return;
+    // The tray window uses this terminal's Application: it goes first.
+    [_trayWindow detach];
+    _trayWindow = nil;
     [_statusTimer invalidate];
     _statusTimer = nil;
     [_rasterTimer invalidate];
@@ -1020,6 +1041,20 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         _indicators[i].lock = ind.lock;
         _indicators[i].toolTip = ns(ind.tip);
         _indicators[i].needsDisplay = YES;
+    }
+    // Unread printouts.
+    {
+        const std::shared_ptr<OutputTray> tray = _app->output_tray();
+        const std::string note = tray ? tray_status_text(tray->unread_count()) : std::string();
+        if (note != _lastTrayNote) {
+            _lastTrayNote = note;
+            NSDictionary* attrs = @{
+                NSFontAttributeName : [NSFont systemFontOfSize:NSFont.smallSystemFontSize],
+                NSForegroundColorAttributeName : NSColor.linkColor,
+            };
+            _trayButton.attributedTitle = [[NSAttributedString alloc] initWithString:ns(note) attributes:attrs];
+            _trayButton.hidden = note.empty();
+        }
     }
     // The Disconnect / Reconnect toggle.
     const bool online = [self connected];
@@ -1375,6 +1410,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             _cur.path = path;
             note_recent_profile(path);
         }
+        [self followTray];
         [self connectProfile:_cur.p powerCycle:true];
         [_win makeFirstResponder:_view];
     });
@@ -1407,9 +1443,16 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             error_alert(_win, "Cannot save the profile", error);
             return false;
         }
+        const bool wasUntitled = _cur.untitled;
+        const std::shared_ptr<OutputTray> before = _app->output_tray();
         _cur.name = name;
         _cur.path = dirs.profile_path(name);
         _cur.untitled = false;
+        [self followTray];
+        // A session saved for the first time takes its printouts along.
+        const std::shared_ptr<OutputTray> after = _app->output_tray();
+        if (wasUntitled && before && after && before != after && !before->move_all_to(*after, error))
+            error_alert(_win, "Cannot move the printouts to the profile's output tray", error);
         note_recent_profile(_cur.path);
         refresh_settings_window();
     } else {
@@ -1422,6 +1465,28 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     _cur.modified = false;
     [self updateUi];
     return true;
+}
+
+// Point the printer's output tray at the open profile's tray, or the
+// unsaved session's (docs/output-tray.md). Jobs that end from now on go
+// there; the tray window follows.
+- (void)followTray {
+    if (!_app) return;
+    const std::string name = _cur.active && !_cur.untitled ? _cur.name : std::string();
+    std::string error;
+    if (!_app->set_output_tray(output_tray_dir([self dirs].root(), name), error))
+        LOG_WARN("ui", "output tray: %s", error.c_str());
+}
+
+// View > Output Tray, or the status bar's "N new printouts".
+- (void)showOutputTray:(id)sender {
+    (void)sender;
+    guarded([&] {
+        if (!_app) return;
+        [self releaseKeys];
+        if (!_trayWindow) _trayWindow = [[EMOutputTrayController alloc] initWithApp:_app];
+        [_trayWindow showTray];
+    });
 }
 
 - (void)saveProfile:(id)sender {
@@ -1732,6 +1797,9 @@ void CocoaFrontend::changed() {
     [self add:@"Zoom 2×" action:@selector(zoomLevel:) key:nil to:view].tag = 200;
     [self add:@"Zoom In" action:@selector(zoomIn:) key:@"+" to:view];
     [self add:@"Zoom Out" action:@selector(zoomOut:) key:@"-" to:view];
+    [view addItem:NSMenuItem.separatorItem];
+    // The terminal's printouts (docs/output-tray.md); ⇧⌘T.
+    [self add:@"Output Tray…" action:@selector(showOutputTray:) key:@"T" to:view];
     [view addItem:NSMenuItem.separatorItem];
     // Burn-in is the application's, not a window's: these go to the delegate.
     NSMenu* burn = [[NSMenu alloc] initWithTitle:@"Burn-in"];
@@ -2056,6 +2124,7 @@ void CocoaFrontend::changed() {
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(&a[0]);
     argv.push_back(nullptr);
+    app->enable_output_tray();   // the printer on the port, its jobs in the profile's tray
     if (!app->start(int(args.size()), argv.data())) {
         const int code = app->exit_code();
         const std::string why = app->last_error();

@@ -543,6 +543,7 @@ if(EM34XX_HAVE_COCOA)
   em34xx_library(em34xx_frontend_cocoa
     src/frontend/cocoa/cocoa_frontend.mm
     src/frontend/cocoa/cocoa_dialogs.mm
+    src/frontend/cocoa/cocoa_output_tray.mm
     src/frontend/cocoa/cocoa_util.mm
   )
   target_compile_options(em34xx_frontend_cocoa PRIVATE -fobjc-arc)

@@ -15,6 +15,7 @@ ARC, AppKit, everything built in code: no nib or storyboard):
 | File | What |
 | --- | --- |
 | `cocoa_frontend.*` | the app delegate (menus, launch, Finder's open requests, the Dock, quitting), one window controller per terminal (picture, keyboard, toolbar, status bar, profiles and connections, the TLS trust queue) |
+| `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written, not yet built or validated on macOS) |
 | `cocoa_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, the trust prompt, the invalid-certificate prompt, Keymap, About |
 | `cocoa_util.*` | UTF-8/NSString, sheets run to completion, alerts, Auto Layout helpers, the key code -> HID table, folders, the exception guard |
 | `Info.plist.in` | bundle identity `gent.cyber.em34xx`, the `.em34xx` document type, the local-network usage text, minimum macOS |
@@ -173,6 +174,7 @@ terminal settings" in [frontend-win32.md](frontend-win32.md)).
   profiles/*.em34xx    connection profiles (the same format as em34xxw's)
   3477.nvram           battery-backed RAM of the terminal
   tube.burn            the wear of the tube (docs/burn-in.md)
+  output/              output trays: profiles/<name>/, unsaved/ (docs/output-tray.md)
 ~/Library/Logs/em34xx.log   the log of the last run (Console shows it)
 ```
 
@@ -201,6 +203,7 @@ other key, Control and Option included, does.
 | File | Connection Settings… (⌘I) | the running profile in the editor (Edit > Connection Settings): the HIG puts document settings in File, and the Edit menu is for editing content |
 | Edit | Undo, Redo, Cut, Copy, Paste, Select All | for the text fields of the dialogs |
 | View | Actual Size (⌘0), Zoom 1.5×, Zoom 2×, Zoom In (⌘+), Zoom Out (⌘-) | (View > Zoom) |
+| View | Output Tray… (⇧⌘T) | the terminal's printouts (below); em34xx-qt's View > Output Tray |
 | View | Burn-in > Off, Slow, Fast, Hyper, Replace CRT… | screen burn-in (docs/burn-in.md); the application's, so they work with no window open (View > Burn-in) |
 | View | Show Toolbar, Customize Toolbar…, Enter Full Screen (⌃⌘F) | standard; in full screen the picture is letterboxed in black |
 | Terminal | Disconnect / Reconnect (⌘D) | the session, so not in File, which the HIG keeps for documents (File > Disconnect / Reconnect) |
@@ -227,7 +230,59 @@ Commands are disabled while a sheet or dialog is up.
   and tooltips as em34xxw's (green connected, orange connecting or waiting
   on a certificate prompt, red disconnected or failed, grey not
   configured; closed lock TLS, dimmed closed lock TLS without verification,
-  open lock plain telnet).
+  open lock plain telnet). Left of them, "3 new printouts" (a link-coloured
+  button, hidden when nothing is unread) opens the output tray.
+
+## Output tray
+
+**Status: written without a Mac (2026-12-01), not yet built or validated
+on macOS.** It mirrors em34xx-qt's window (`src/frontend/qt/qt_output_tray.cpp`)
+over the shared core in `src/tray` ([output-tray.md](output-tray.md)).
+
+- Each terminal's `Application` gets `enable_output_tray()` before
+  `start()`: the printer is on the port and its jobs go to the open
+  profile's tray, `output/profiles/<name>/`, or `output/unsaved/` for a
+  window without a saved profile (`followTray`: at the start, when a
+  profile opens in the window, on Save / Save As). A session saved for the
+  first time takes its printouts along (`OutputTray::move_all_to`).
+- **View > Output Tray…** (⇧⌘T) or the status bar's "N new printouts"
+  opens the window of the terminal in front (one per terminal, brought
+  forward when open; its title names the profile, its subtitle and proxy
+  icon the folder). It follows the terminal's tray when the profile
+  changes, polling `OutputTray::generation()` and the preview's every
+  0.25 s.
+- Left, the jobs (Printed, Title, Pages, Source), newest first, unread in
+  bold, several selectable; the title's tooltip adds the size. Right, the
+  selected job's page, rendered on `TrayPreview`'s worker ("Rendering…",
+  or "Cannot show this job: …"), scaled by `scale_page()` to the width of
+  the view in device pixels and drawn 1:1 (sharp on Retina), with
+  Previous / Next and "Page x of n". A job is marked read once shown.
+- **Print…**: one `NSPrintOperation` for the selected jobs, oldest first,
+  one sheet per page, each 300 dpi page fitted into the paper's imageable
+  area (aspect kept), through the macOS print panel (preview, paper size,
+  orientation, Save as PDF). The pages are held 1 bit per pixel meanwhile
+  (the printer only makes toner or paper). App-modal, not a sheet.
+- **Save Raw…**: a save panel named `<job id>.prn` with the job's own
+  bytes (`read_job_bytes`). **Mark Read**, **Mark Unread**, **Delete**
+  (also the Delete and Backspace keys in the list) and **Clear Tray…**;
+  deleting asks ("Delete the selected printout?" / "Delete the N selected
+  printouts?"; Cancel is the default), as does clearing. **Close** (Esc,
+  ⌘W) closes the window; the terminal keeps collecting printouts.
+- Fonts: the preview and printing pass no `pcl::FontProvider` yet (the
+  printer's built-in fallback); a `TODO(host fonts)` in
+  `cocoa_output_tray.mm` marks both places.
+- Two windows on the same profile ("Open Another Session"), or two
+  unsaved windows, each keep an `OutputTray` on the same folder; each
+  window's list shows the other's jobs only after its own next change
+  (hypothesis: the same as two em34xxw instances; not tried).
+
+To check on the Mac (with the `output-tray` scenario of em34xx-qt's GUI
+test as the model): two jobs in the unsaved tray show "2 new printouts";
+the window lists them newest first in bold; selecting one previews it
+("Page 1 of 1") and makes it plain; Print… shows the panel and Save as PDF
+gives one page per sheet; Save Raw… writes the bytes; Delete on both asks
+and empties the folder; saving the session as a profile moves the jobs to
+`output/profiles/<name>/`.
 
 ## Dialogs
 
@@ -336,6 +391,8 @@ once any sheet or dialog on it has gone.
   variant and tube of the terminal in front, the profile manager after
   declined ROM images at launch, the quit request waiting for a sheet, and
   the exception guards on quitting, drawing and menu validation.
+- The output tray window (above) was written without a Mac: not yet built
+  or validated on macOS.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
 - Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
