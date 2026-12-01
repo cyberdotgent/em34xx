@@ -655,9 +655,15 @@ events (below). What does not: only the Qt front end (absolutely) and the
 SDL front end (relatively) forward the host's mouse. The option is there
 for bring-up work and may change.
 
-A standard two-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
+A standard three-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
 second port makes the firmware's pointer work (observed, 3487 mono, on
-line with `--twinax-host wsc`):
+line with `--twinax-host wsc`). All three buttons reach the firmware: it
+handles the middle one too (a middle press is Reset when the controller
+leaves the buttons to the terminal, and the button-event record has a slot
+for it; `docs/twinax-bridge.md`, "Pointing device"), as the 5494 Functions
+Reference's three-button model expects (FR 17-3). A two-button PS/2 mouse
+is the same device that never sets the middle bit. Whether IBM's own mouse
+for these terminals had a middle button is not known.
 
 - At power-on the firmware reads the mouse's `AA 00`, asks for its ID
   (`F2`, seven times) and status (`E9`), resets it (`FF`), then sends
