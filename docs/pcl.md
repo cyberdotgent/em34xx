@@ -674,9 +674,16 @@ sends only on going on line.
 The Proprinter feeds continuous forms; here each sheet is one form
 (hypotheses unless a source is named):
 
-- A form feed ejects the sheet, as in PCL; the cursor goes to the first
-  line and the left margin. Lines start where PCL's do (top margin 1/2
-  inch, the first base line 3/4 of the line spacing below it).
+- A form feed goes to the top of the next form, at the left margin. With
+  no form length, or one as long as the text area or longer, that is the
+  next sheet: the sheet is ejected, as in PCL, and the cursor goes to the
+  first line. Shorter forms follow one another down the sheet from the
+  line where `ESC C` was given (on later sheets, from the first line), the
+  way continuous forms of that length would pass the print head; a form
+  that no longer fits on the sheet ejects it. So the 3477's one-line form
+  (`ESC C 1`, then `CR FF` after every line) prints a line per form feed,
+  not a sheet. Lines start where PCL's do (top margin 1/2 inch, the first
+  base line 3/4 of the line spacing below it).
 - Without skip perforation a line feed ejects the sheet when it passes 1/2
   inch above its bottom (PCL's default text length). `ESC C` records the
   form length and ends skip perforation, and changes nothing else: a

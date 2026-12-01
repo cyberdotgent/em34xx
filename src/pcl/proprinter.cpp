@@ -256,6 +256,7 @@ void Proprinter::execute() {
             s.form_length = n * env.vmi;
         else if (a.size() > 1 && a[1] > 0)
             s.form_length = a[1] * 300.0;
+        s.form_top = p.y_;  // the current line becomes the top of the form
         skip_perforation(-1);
         break;
     case 'F':
@@ -452,11 +453,28 @@ void Proprinter::control(uint8_t byte) {
     case '\n':
         line_feed(spacing);
         break;
-    case '\f':  // a page printer ejects the sheet
+    case '\f': {
+        // To the top of the next form. Forms (ESC C) shorter than the text
+        // area follow one another down the sheet, from the line where ESC C
+        // was given or, on later sheets, the first line; a form that no
+        // longer fits, or one as long as the sheet or longer, ejects it (a
+        // page printer has no continuous forms).
         new_line();
-        p.form_feed();
         p.carriage_return();
+        const double form = s.form_length;
+        if (form > 0 && form < env.text_length) {
+            if (s.form_top < 0 || p.y_ < s.form_top - 1e-6)  // a sheet since
+                s.form_top = p.first_line();
+            const double next = s.form_top + (std::floor((p.y_ - s.form_top) / form + 1e-6) + 1) * form;
+            if (next + form <= env.top_margin + env.text_length + 1e-6) {
+                p.y_ = next;
+                break;
+            }
+        }
+        p.form_feed();
+        s.form_top = p.y_;
         break;
+    }
     case 0x0B: {  // vertical tab: lines from the first line; none below: a line feed
         if (env.vmi <= 0)
             break;

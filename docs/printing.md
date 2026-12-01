@@ -134,9 +134,6 @@ Open:
   known yet.
 - The 3477 set to 5219 stops after the host's 117-byte setup record (also
   when replayed locally), and set to 4214 reports invalid parameter on it.
-- The Proprinter form length: the 3477 sets a one-line form and ends every
-  line with CR FF; the printer ejects a sheet per FF instead of advancing
-  to the next form (docs/pcl.md).
 - TN3270E printer sessions; the printer's status other than ready (busy,
   paper out, off line); host fonts (the printer uses its built-in fallback
   font until a front end passes a `pcl::FontProvider`).

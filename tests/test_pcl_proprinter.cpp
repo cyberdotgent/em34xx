@@ -87,6 +87,12 @@ TEST_CASE("proprinter: the 3477 initialisation and a job print the job alone") {
     CHECK_FALSE(h.printer.page_pending());  // no parameter byte printed
     CHECK(h.diagnostics == std::vector<std::string>{"ignored: Proprinter ESC I (print mode)"});
     h.send("HELLO WORLD\r\nSecond line, 123.\r\n\r\f");
+    // ESC C 1 (given on the first line, at 150 + 3/4 of a 1/6 inch line): a
+    // form is one line, so the form feed moves to the next line, three lines
+    // down, and the sheet stays in the printer until the job ends.
+    CHECK(h.pages.empty());
+    CHECK(h.y() == doctest::Approx(187.5 + 3 * 75));
+    h.printer.flush();
     REQUIRE(h.pages.size() == 1);
     const pcl::Page& page = h.pages[0];
     // Double wide (ESC W 1) condensed (SI): 300 / (120 / 7) * 2 = 35 dots a
@@ -99,15 +105,44 @@ TEST_CASE("proprinter: the 3477 initialisation and a job print the job alone") {
     CHECK(black_pixels(page, 75 + 10 * 35, 150, 75 + 11 * 35, 195) > 0);   // the D
     CHECK(black_pixels(page, 75 + 16 * 35, 225, 75 + 17 * 35, 270) > 0);   // the full stop
     CHECK(black_pixels(page, 0, 192, page.width, 225) == 0);              // nothing between the lines
-    CHECK(h.y() == doctest::Approx(150 + 0.75 * 75));  // the next sheet's first line
+}
+
+TEST_CASE("proprinter: one-line forms fill the sheet line by line") {
+    // The 3477 emulating a 5219 ends every line with CR CR CR FF after ESC C 1.
+    Harness h;
+    h.send(k3477Init);
+    for (int i = 0; i < 13; ++i)
+        h.send("LINE\r\r\r\f");
+    CHECK(h.pages.empty());
+    h.printer.flush();
+    REQUIRE(h.pages.size() == 1);
+    for (int i = 0; i < 13; ++i)  // a line every 75 dots, base lines from 188
+        CHECK(black_pixels(h.pages[0], 75, 150 + 75 * i, 75 + 4 * 35, 195 + 75 * i) > 0);
+
+    Harness full;  // a form that no longer fits ejects the sheet
+    full.send(k3477Init);
+    for (int i = 0; i < 60; ++i)
+        full.send("LINE\r\f");
+    CHECK(full.pages.size() == 1);
+    CHECK(full.printer.page_pending());
+}
+
+TEST_CASE("proprinter: a form as long as the sheet or longer ejects it") {
+    Harness h;
+    h.send("\x1b" "C\x42" "A\r\f");  // 66 lines of 1/6 inch: 11 inches
+    CHECK(h.pages.size() == 1);
+    h.send("\x1b" "C\x00\x0b" "B\r\f");  // 11 inches
+    CHECK(h.pages.size() == 2);
 }
 
 TEST_CASE("proprinter: the stream may arrive a byte at a time") {
     Harness whole;
     whole.send(k3477Init + "HELLO\r\n\f");
+    whole.printer.flush();
     Harness bytes;
     for (char c : k3477Init + "HELLO\r\n\f")
         bytes.send(std::string(1, c));
+    bytes.printer.flush();
     REQUIRE(whole.pages.size() == 1);
     REQUIRE(bytes.pages.size() == 1);
     CHECK(whole.pages[0].pixels == bytes.pages[0].pixels);
@@ -361,6 +396,7 @@ TEST_CASE("proprinter: a PCL job prints as before, also after the 3477's stream"
 
     Harness after;
     after.send(k3477Init + "HELLO\r\n\r\f");
+    after.printer.flush();  // the job ends
     after.send(pcl_job());
     REQUIRE(after.pages.size() == 2);
     CHECK(after.pages[1].pixels == fresh.pages[0].pixels);

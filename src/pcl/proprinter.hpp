@@ -61,6 +61,7 @@ private:
         bool auto_line_feed = false;  // ESC 5
         double text_spacing = 50;     // ESC A, dots; ESC 2 selects it
         double form_length = 0;       // ESC C, dots; 0 = the sheet
+        double form_top = -1;         // where ESC C was given; forms repeat from it
         std::vector<int> tabs = default_tabs();  // columns, from 1
         std::vector<int> vertical_tabs;          // lines, from 1
     };
