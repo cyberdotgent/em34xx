@@ -236,5 +236,6 @@ Open:
   setup record; the controller clears it, but the host is told the file
   failed. Which command it rejects is not known yet; set to 5219 it prints.
 - TN3270E printer sessions; the printer's status other than ready (busy,
-  paper out, off line); host fonts (the printer uses its built-in fallback
-  font until a front end passes a `pcl::FontProvider`).
+  paper out, off line); host fonts for the live printer: the output tray's
+  preview and printing use the host's fonts in all three GUIs, but pages
+  rendered while printing (`--printer-pages`) use the built-in fallback.

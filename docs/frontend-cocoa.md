@@ -268,9 +268,10 @@ over the shared core in `src/tray` ([output-tray.md](output-tray.md)).
   deleting asks ("Delete the selected printout?" / "Delete the N selected
   printouts?"; Cancel is the default), as does clearing. **Close** (Esc,
   ⌘W) closes the window; the terminal keeps collecting printouts.
-- Fonts: the preview and printing pass no `pcl::FontProvider` yet (the
-  printer's built-in fallback); a `TODO(host fonts)` in
-  `cocoa_output_tray.mm` marks both places.
+- Fonts: preview and printing draw the LaserJet III's fonts with Courier
+  New, Menlo, Times New Roman and Arial (`cocoa_printer_fonts.h`, Core
+  Text; docs/output-tray.md, "Fonts"). Compiled by CI, not yet run on a
+  Mac.
 - Two windows on the same profile ("Open Another Session"), or two
   unsaved windows, each keep an `OutputTray` on the same folder; each
   window's list shows the other's jobs only after its own next change

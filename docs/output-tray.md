@@ -131,5 +131,24 @@ em34xx-qt: the printer's Courier font is drawn with "Liberation Mono", which is 
 ```
 
 No dialog: the defaults are on almost every desktop, and whoever runs a
-pared-down one can install the package. The Win32 and Cocoa providers are
-still to come (their tray windows render with the fallback until then).
+pared-down one can install the package.
+
+Each GUI has its provider, used by the tray's preview and by printing:
+
+| Front end | Provider | Rasteriser |
+| --- | --- | --- |
+| em34xx-qt | `frontend/qt/qt_printer_fonts.hpp` | `QRawFont` outlines filled by `QPainter` |
+| em34xxw | `frontend/win32/win32_printer_fonts.hpp` | GDI, `GetGlyphOutlineW` (`GGO_GRAY8_BITMAP`); narrowing through `LOGFONT::lfWidth` |
+| em34xx.app | `frontend/cocoa/cocoa_printer_fonts.h` | Core Text, `CTFontDrawGlyphs` into an 8-bit grey bitmap context |
+
+em34xxw and em34xx.app log a substitution once (`[printer] warn: the
+printer's CG Times font is drawn with "Times New Roman", which is not
+installed; Windows uses "Liberation Serif" instead`); on the systems they
+support the four families are always installed.
+
+Checked (observed, 2026-12-01): em34xxw's provider under wine 9.0, where
+Lucida Console, Times New Roman and Arial are missing and Courier New is
+aliased to Liberation Mono: all four LaserJet fonts in medium, bold and
+italic, Line Printer narrowed to 16.67 an inch, and an OS/400 `DSPLIB`
+listing with aligned columns. em34xx.app's provider is compiled by CI and
+not yet run on a Mac.

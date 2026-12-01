@@ -341,9 +341,9 @@ the tray's folder).
   `<id>.prn`): the job's bytes without the setup. Mark Read, Mark Unread,
   Delete (also the Delete key; asks "Delete the selected printout?" /
   "Delete the N selected printouts?"), Clear Tray... (asks), Close.
-- Fonts: the printer's built-in fallback faces for now; the window passes
-  a null `pcl::FontProvider` to `TrayPreview` (marked TODO where the host
-  fonts go).
+- Fonts: preview and printing draw the LaserJet III's fonts with Courier
+  New, Lucida Console, Times New Roman and Arial
+  (`win32_printer_fonts.hpp`, GDI; docs/output-tray.md, "Fonts").
 
 ## The profile editor and TLS Settings
 

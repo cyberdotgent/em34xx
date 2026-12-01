@@ -513,6 +513,7 @@ if(WIN32)
     src/frontend/win32/win32_frontend.cpp
     src/frontend/win32/win32_dialogs.cpp
     src/frontend/win32/win32_output_tray.cpp
+    src/frontend/win32/win32_printer_fonts.cpp
     src/frontend/win32/win32_util.cpp
   )
   target_link_libraries(em34xx_frontend_win32 PUBLIC em34xx_runtime
@@ -544,11 +545,13 @@ if(EM34XX_HAVE_COCOA)
     src/frontend/cocoa/cocoa_frontend.mm
     src/frontend/cocoa/cocoa_dialogs.mm
     src/frontend/cocoa/cocoa_output_tray.mm
+    src/frontend/cocoa/cocoa_printer_fonts.mm
     src/frontend/cocoa/cocoa_util.mm
   )
   target_compile_options(em34xx_frontend_cocoa PRIVATE -fobjc-arc)
   target_link_libraries(em34xx_frontend_cocoa PUBLIC em34xx_runtime
-    PRIVATE em34xx_version_header "-framework AppKit" "-framework Carbon" "-framework Foundation")
+    PRIVATE em34xx_version_header "-framework AppKit" "-framework Carbon" "-framework CoreText"
+      "-framework CoreGraphics" "-framework Foundation")
 
   # Icons from tools/gen_macos_assets.py: the application icon is a ready
   # iconset (every size drawn for itself), the document icon a PNG master that

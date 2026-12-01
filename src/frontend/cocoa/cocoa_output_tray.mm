@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "frontend/cocoa/cocoa_output_tray.h"
+#include "frontend/cocoa/cocoa_printer_fonts.h"
 
 #import "frontend/cocoa/cocoa_util.h"
 
@@ -262,6 +263,7 @@ std::string tray_owner(const std::string& dir) {
     Application* _app;
     std::shared_ptr<OutputTray> _tray;
     uint64_t _seen;   // the tray's generation the list shows
+    std::unique_ptr<CocoaPrinterFonts> _fonts;   // the host's faces; outlives _preview, which uses them
     std::unique_ptr<TrayPreview> _preview;
     uint64_t _previewSeen;
     int _page;
@@ -297,10 +299,10 @@ std::string tray_owner(const std::string& dir) {
         _filling = false;
         _shownIndex = -1;
         _shownWidth = 0;
-        // TODO(host fonts): pass the host's pcl::FontProvider here (and to
-        // TrayPreview::render in -printJobs:) once em34xx.app has one; null
-        // is the printer's built-in fallback (docs/output-tray.md).
-        _preview = std::make_unique<TrayPreview>(nullptr);
+        // Preview and print draw the printer's fonts with macOS's own
+        // (cocoa_printer_fonts.h).
+        _fonts = std::make_unique<CocoaPrinterFonts>();
+        _preview = std::make_unique<TrayPreview>(_fonts.get());
         [self build];
         self.window = _win;
     }
@@ -746,9 +748,7 @@ std::string tray_owner(const std::string& dir) {
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
             std::string error;
-            // TODO(host fonts): the host's pcl::FontProvider instead of
-            // nullptr (the built-in fallback), as for the preview.
-            if (!TrayPreview::render(*_tray, *it, nullptr, pages, error)) {
+            if (!TrayPreview::render(*_tray, *it, _fonts.get(), pages, error)) {
                 error_alert(_win, "Cannot print the printout", error);
                 return;
             }

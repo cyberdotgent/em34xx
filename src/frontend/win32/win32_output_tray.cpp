@@ -3,6 +3,7 @@
 
 #include "app/application.hpp"
 #include "frontend/win32/resource.h"
+#include "frontend/win32/win32_printer_fonts.hpp"
 #include "tray/output_tray.hpp"
 #include "tray/tray_render.hpp"
 #include "tray/tray_view.hpp"
@@ -70,10 +71,9 @@ std::vector<uint8_t> dib_rows(const uint8_t* pixels, int width, int height) {
 
 class TrayWindow {
 public:
-    // TODO(host fonts): pass the front end's pcl::FontProvider here (and to
-    // TrayPreview::render in print()) once em34xxw has one; null = the
-    // printer's built-in fallback faces.
-    explicit TrayWindow(Application& app) : app_(app), preview_(nullptr) {}
+    // Preview and print draw the printer's fonts with Windows' own
+    // (win32_printer_fonts.hpp).
+    explicit TrayWindow(Application& app) : app_(app), preview_(&fonts_) {}
     ~TrayWindow() {
         if (bold_) DeleteObject(bold_);
         if (devmode_) GlobalFree(devmode_);
@@ -135,6 +135,7 @@ private:
     std::vector<TrayRow> rows_;   // the list's rows, in list order (newest first)
     bool filling_ = false;
     bool selection_posted_ = false;
+    Win32PrinterFonts fonts_;   // the host's faces; before preview_, which uses them
     TrayPreview preview_;
     uint64_t preview_seen_ = 0;
     int page_ = 0;
@@ -736,8 +737,7 @@ void TrayWindow::print() {
         // Oldest first: the order they were printed in (the list is newest first).
         for (auto it = ids.rbegin(); ok && it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
-            // TODO(host fonts): the front end's pcl::FontProvider instead of null.
-            if (!TrayPreview::render(*tray_, *it, nullptr, pages, error)) {
+            if (!TrayPreview::render(*tray_, *it, &fonts_, pages, error)) {
                 ok = false;
                 break;
             }
