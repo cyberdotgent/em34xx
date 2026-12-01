@@ -403,7 +403,7 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
             case 0x72:
             case 0x83:
                 count_reply();
-                send(kOpNoOp, 0, build_read_reply(cmd, 0x00, true));
+                answer_read(kOpNoOp, cmd, 0x00, true);
                 break;
             case 0x62: {  // Read Screen (FR 15.13): the buffer, raw
                 count_reply();
@@ -855,7 +855,7 @@ void Engine::cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1) {
     // CC0 and CC1 take effect, both of them.
     if (pending_aid_) {
         count_reply();
-        send(kOpPutGet, 0, build_read_reply(cmd, pending_aid_, false));
+        answer_read(kOpPutGet, cmd, pending_aid_, false);
         pending_aid_ = 0;
         read_cmd_ = 0;
     } else {
@@ -938,9 +938,15 @@ std::vector<uint8_t> Engine::query_reply() const {
 // ---------------------------------------------------------------------------
 // Inbound data (FR 15.10-15.20)
 
-bool Engine::aid_includes_data(uint8_t aid) const {
+bool Engine::aid_includes_data(uint8_t aid, uint8_t cmd) const {
+    // Read Input (and the immediate reads): Enter / Record Advance, Roll Up,
+    // Down, Left, Right, PF keys unless masked, light pen and forward edge
+    // trigger auto enter (FR 15-105). Read MDT and MDT Alternate: Enter,
+    // Roll Up / Down and the PF keys only (FR 15-106).
+    const bool mdt_read = cmd == 0x52 || cmd == 0x82;
     switch (aid) {
-    case 0xF1: case 0xF4: case 0xF5: case 0xD9: case 0xDA: case 0x3F: case 0x50: return true;
+    case 0xF1: case 0xF4: case 0xF5: return true;
+    case 0xD9: case 0xDA: case 0x3F: case 0x50: return !mdt_read;
     default: break;
     }
     int pf = 0;
@@ -950,7 +956,8 @@ bool Engine::aid_includes_data(uint8_t aid) const {
     return (pf_no_data_ & (1u << (pf - 1))) == 0;
 }
 
-std::vector<int> Engine::field_order() const {
+std::vector<int> Engine::field_order(bool* loop) const {
+    if (loop) *loop = false;
     std::vector<int> out;
     const int n = int(fields_.size());
     if (resequence_ == 0 || resequence_ > n) {
@@ -961,7 +968,12 @@ std::vector<int> Engine::field_order() const {
     // follow 80nn FCWs (missing = next field), stop at 80FF or a loop.
     std::vector<bool> seen(size_t(n), false);
     int k = resequence_;
-    while (k >= 1 && k <= n && !seen[size_t(k - 1)]) {
+    while (k >= 1 && k <= n) {
+        if (seen[size_t(k - 1)]) {
+            // A closed loop is a resequencing error (FR 15-23).
+            if (loop) *loop = true;
+            break;
+        }
         seen[size_t(k - 1)] = true;
         out.push_back(k - 1);
         const int nx = fields_[size_t(k - 1)].fcw(0x80);
@@ -981,9 +993,10 @@ std::vector<uint8_t> Engine::field_data(const Field& f, bool keep_nulls, bool pa
     const int dn = sn ? f.length - 1 : f.length;
     for (int a = f.start; a < f.start + dn; ++a) v.push_back(cells_[size_t(a)].ch);
     if (sn && cells_[size_t(f.end() - 1)].ch == kMinus) {
-        // Negative: zone D on the low-order digit; the sign itself is never sent.
+        // Negative: the zone of the second-to-last position becomes D,
+        // whatever it holds (FR 15-105); the sign itself is never sent.
         uint8_t& last = v.back();
-        if (is_digit(last)) last = uint8_t(0xD0 | (last & 0x0F));
+        last = uint8_t(0xD0 | (last & 0x0F));
     }
     if (!pad)
         while (!v.empty() && v.back() == kNull) v.pop_back();
@@ -993,22 +1006,37 @@ std::vector<uint8_t> Engine::field_data(const Field& f, bool keep_nulls, bool pa
     return v;
 }
 
-std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const {
+void Engine::answer_read(uint8_t opcode, uint8_t cmd, uint8_t aid, bool immediate) {
+    std::vector<uint8_t> out;
+    if (!build_read_reply(cmd, aid, immediate, out)) {
+        // A 5494 reports the error in a LUSTAT (00000103, FR 13-13), which
+        // TN5250 does not have; the nearest is a negative response with the
+        // data stream sense code for it [design].
+        TN_LOG("tn5250", Warn, "resequencing loop: no read data");
+        send_negative(kSenseResequence);
+        return;
+    }
+    send(opcode, 0, std::move(out));
+}
+
+bool Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vector<uint8_t>& out) const {
     const int cur = immediate ? cursor_ : (pending_aid_ ? pending_aid_cursor_ : cursor_);
-    std::vector<uint8_t> out{uint8_t(cur / cols_ + 1), uint8_t(cur % cols_ + 1), aid};
-    if (!immediate && !aid_includes_data(aid)) return out;
-    const auto order = field_order();
+    out = {uint8_t(cur / cols_ + 1), uint8_t(cur % cols_ + 1), aid};
+    if (!immediate && !aid_includes_data(aid, cmd)) return true;
+    bool loop = false;
+    const auto order = field_order(&loop);
+    if (loop) return false;
     if (cmd == 0x42 || cmd == 0x72) {
         if (cmd == 0x42) {
             bool any = false;
             for (const Field& f : fields_) any = any || f.mdt();
-            if (!any) return out;
+            if (!any) return true;
         }
         for (int k : order) {
             const auto v = field_data(fields_[size_t(k)], false, true);
             out.insert(out.end(), v.begin(), v.end());
         }
-        return out;
+        return true;
     }
     // 52 Read MDT, 82 Read MDT Alternate, 83 Read Modified Immediate Alternate.
     const bool keep_nulls = cmd != 0x52;
@@ -1025,7 +1053,7 @@ std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool imm
         }
         out.insert(out.end(), v.begin(), v.end());
     }
-    return out;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1569,7 +1597,7 @@ KeyResult Engine::field_exit(Key how) {
 KeyResult Engine::send_aid(Aid aid) {
     const uint8_t a = uint8_t(aid);
     if (read_cmd_) {
-        send(kOpPutGet, 0, build_read_reply(read_cmd_, a, false));
+        answer_read(kOpPutGet, read_cmd_, a, false);
         read_cmd_ = 0;
     } else {
         pending_aid_ = a;

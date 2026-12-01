@@ -340,3 +340,43 @@ TEST_CASE("FR 15-19/20: monocase translates World Trade letters; alpha-only acce
     CHECK(a.e.key_data(apos) == KeyResult::Accepted);
     CHECK(a.e.key_data(0xF1) == KeyResult::Error);
 }
+
+TEST_CASE("FR 15-105/106: Roll Left/Right return field data to Read Input, not to Read MDT") {
+    for (const uint8_t cmd : {uint8_t(0x42), uint8_t(0x52)}) {
+        Host h;
+        h.write(cat({unlocked_field_screen(), {0x04, cmd, 0x00, 0x00}}));
+        h.type("A");
+        h.e.key_aid(Aid::RollLeft);
+        REQUIRE(h.out.size() == 1);
+        const Bytes d = h.take().data;
+        CHECK(d[2] == 0xD9);
+        if (cmd == 0x42) CHECK(d.size() > 3);   // the field's data
+        else CHECK(d.size() == 3);              // cursor and AID only
+    }
+}
+
+TEST_CASE("FR 15-105: a negative signed numeric field's second-to-last position gets zone D, whatever it is") {
+    Host h;
+    // Signed numeric, MDT on (FFW 4F00), length 3, holding X A - from the host.
+    h.write(cat({{0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+                  0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                  0x11, 0x02, 0x01, 0x1D, 0x4F, 0x00, 0x20, 0x00, 0x03},
+                 eb("XA-"), {0x04, 0x52, 0x00, 0x00}}));
+    h.e.key_aid(Aid::Enter);
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.take().data == cat({{0x02, 0x02, 0xF1, 0x11, 0x02, 0x02}, eb("X"), {0xD1}}));
+}
+
+TEST_CASE("FR 15-23: a resequencing loop is an error, not a short read") {
+    Host h;
+    // SOH resequencing from field 1; field 1 -> 2 -> 1.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x01, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x80, 0x02, 0x20, 0x00, 0x03,
+             0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x80, 0x01, 0x20, 0x00, 0x03,
+             0x04, 0x42, 0x00, 0x00});
+    h.type("A");
+    h.e.key_aid(Aid::Enter);
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseResequence);
+}

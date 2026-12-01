@@ -202,10 +202,15 @@ private:
     int cursor_key_target(int delta) const; // honours SOH flag bit 3
     bool right_adjust(Field& f, uint8_t fill);
     KeyResult send_aid(Aid aid);
-    std::vector<uint8_t> build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const;
+    // The reply to a read; false (and nothing to send) when the resequencing
+    // chain loops (FR 15-23, 15-106).
+    bool build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vector<uint8_t>& out) const;
+    void answer_read(uint8_t opcode, uint8_t cmd, uint8_t aid, bool immediate);
     std::vector<uint8_t> field_data(const Field& f, bool keep_nulls, bool pad) const;
-    std::vector<int> field_order() const;
-    bool aid_includes_data(uint8_t aid) const;
+    std::vector<int> field_order(bool* loop = nullptr) const;
+    // Whether an AID returns field data: Read Input's list (FR 15-105), or
+    // the shorter one of Read MDT / MDT Alternate (FR 15-106).
+    bool aid_includes_data(uint8_t aid, uint8_t cmd = 0x42) const;
     void set_mdt(Field& f) { f.ffw = uint16_t(f.ffw | 0x0800); }
 
     EngineOptions opt_;
