@@ -33,6 +33,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
@@ -248,6 +249,7 @@ public:
         : QWidget(parent), emu_(emu), crt_params_(crt) {
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_OpaquePaintEvent);
+        setMouseTracking(true);   // movement without a button held, for the terminal's mouse
         setMinimumSize(320, 240);
         raster_timer_.setSingleShot(true);
         QObject::connect(&raster_timer_, &QTimer::timeout, this, [this] { fetch(); });
@@ -339,6 +341,34 @@ protected:
         release_keys();
         QWidget::focusOutEvent(e);
     }
+    // The terminal's own pointing device, when one is plugged in (--mouse).
+    // Its pointer follows the host's while the host's is over the picture
+    // (PointerSink::pointer_at; the mouse still sends relative movement), and
+    // stays where it is otherwise. A press outside the picture is not passed
+    // on; a release always is.
+    void mouseMoveEvent(QMouseEvent* e) override {
+        double fx = 0.0, fy = 0.0;
+        if (!raster_point(e->position(), fx, fy)) {
+            if (over_picture_) pointer_left();   // onto the border: as leaving
+            return;
+        }
+        over_picture_ = true;
+        const unsigned buttons = mouse_buttons_;
+        emu_.with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+        });
+    }
+    void mousePressEvent(QMouseEvent* e) override { mouse_button(e, true); }
+    void mouseReleaseEvent(QMouseEvent* e) override { mouse_button(e, false); }
+    // A double click arrives as press, release, double-click, release: the
+    // terminal times its own double click, so the second press is a press.
+    void mouseDoubleClickEvent(QMouseEvent* e) override { mouse_button(e, true); }
+    // The terminal's pointer goes to the text cursor (one cursor shows) and
+    // is homed again when the host's comes back.
+    void leaveEvent(QEvent* e) override {
+        pointer_left();
+        QWidget::leaveEvent(e);
+    }
     void paintEvent(QPaintEvent*) override {
         render_tube();   // no-op unless the pixel size changed (resize, new scale factor)
         QPainter p(this);
@@ -353,6 +383,48 @@ protected:
     }
 
 private:
+    void pointer_left() {
+        over_picture_ = false;
+        emu_.with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_left();
+        });
+    }
+    void mouse_button(QMouseEvent* e, bool down) {
+        const unsigned bit = e->button() == Qt::LeftButton     ? 1u
+                             : e->button() == Qt::RightButton  ? 2u
+                             : e->button() == Qt::MiddleButton ? 4u
+                                                               : 0u;
+        e->accept();
+        if (!bit) return;
+        double fx = 0.0, fy = 0.0;
+        const bool inside = raster_point(e->position(), fx, fy);
+        if (down && !inside) return;
+        if (!down && !(mouse_buttons_ & bit)) return;
+        if (down) mouse_buttons_ |= bit;
+        else mouse_buttons_ &= ~bit;
+        const unsigned buttons = mouse_buttons_;
+        emu_.with_machine([&](Machine& m) {
+            PointerSink* p = m.pointer();
+            if (!p) return;
+            if (inside) p->pointer_at(fx, fy, buttons);
+            else p->pointer_event(0, 0, buttons);
+        });
+    }
+    // A point of the widget (logical pixels) as fractions of the display
+    // raster: the picture is drawn letterboxed at out_w_ x out_h_ device
+    // pixels, the raster inside the tube's border (Framebuffer::border_x/y).
+    // False outside the raster.
+    bool raster_point(const QPointF& pos, double& fx, double& fy) const {
+        if (out_w_ <= 0 || out_h_ <= 0 || fb_.width <= 0 || fb_.height <= 0) return false;
+        const qreal dpr = devicePixelRatioF();
+        const double ox = (pos.x() * dpr - double((px_w_ - out_w_) / 2)) / out_w_;
+        const double oy = (pos.y() * dpr - double((px_h_ - out_h_) / 2)) / out_h_;
+        const double bx = fb_.border_x, by = fb_.border_y;
+        fx = (ox - bx) / (1.0 - 2.0 * bx);
+        fy = (oy - by) / (1.0 - 2.0 * by);
+        return fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0;
+    }
+
     void key(QKeyEvent* e) {
         const bool down = e->type() == QEvent::KeyPress;
         const uint32_t hid = hid_from_xkb_keycode(e->nativeScanCode());
@@ -421,6 +493,8 @@ private:
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
+    unsigned mouse_buttons_ = 0;   // 1 left, 2 right, 4 middle, as sent
+    bool over_picture_ = false;    // the host's pointer, as last seen
 };
 
 // Text from a profile file, for a message box: no control characters (a
@@ -1735,6 +1809,8 @@ const char kUsage[] = "Usage: em34xx-qt [PROFILE.em34xx]\n"
                       "\n"
                       "  --help       this text\n"
                       "  --version    the version\n"
+                      "  --mouse      experimental: plug a PS/2 mouse into a 3486/3487's\n"
+                      "               pointing-device port; the window forwards the mouse\n"
                       "\n"
                       "Settings, ROM images, the keymap and profiles are kept in\n"
                       "$XDG_DATA_HOME/em34xx (~/.local/share/em34xx), or the folder named by\n"
@@ -1754,6 +1830,7 @@ QtLaunch::~QtLaunch() = default;
 
 bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
     // The command line: an optional .em34xx profile to open and connect.
+    bool mouse = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h") {
@@ -1763,6 +1840,10 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
         if (a == "--version") {
             std::printf("em34xx-qt %s\n", EM34XX_VERSION_STRING);
             return false;
+        }
+        if (a == "--mouse") {
+            mouse = true;
+            continue;
         }
         if (launch.profile_path.empty() && !a.empty() && a[0] != '-') {
             launch.profile_path = a;
@@ -1902,6 +1983,7 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
                    "--log-file",
                    launch.dirs->root() + "/em34xx-qt.log"};
     if (!start.crt) launch.args.push_back("--no-crt");
+    if (mouse) launch.args.push_back("--mouse");   // kept across model switches (switch_model)
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

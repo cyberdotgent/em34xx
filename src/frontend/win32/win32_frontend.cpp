@@ -19,6 +19,7 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <atomic>
@@ -270,6 +271,16 @@ private:
 
     void key(UINT msg, WPARAM wp, LPARAM lp);
     void release_keys();
+    // The terminal's own pointing device, when one is plugged in (--mouse):
+    // its pointer follows the host's while that is over the picture
+    // (PointerSink::pointer_at; the mouse still sends relative movement),
+    // and is parked when the host's leaves it. A press outside the picture
+    // is not passed on; a release always is. Double clicks arrive as two
+    // presses (no CS_DBLCLKS): the terminal times its own.
+    void mouse_move(LPARAM lp);
+    void mouse_button(unsigned bit, bool down, LPARAM lp);
+    void mouse_left();
+    bool raster_point(int x, int y, double& fx, double& fy) const;
     void terminal_key(const char* function);
 
     void command(int id);
@@ -351,6 +362,9 @@ private:
     std::vector<uint32_t> image_;
     int img_w_ = 0, img_h_ = 0;
     RECT img_rect_{};     // where the image is in the client area
+    unsigned mouse_buttons_ = 0;     // 1 left, 2 right, 4 middle, as sent
+    bool over_picture_ = false;      // the host's pointer, as last seen
+    bool tracking_leave_ = false;    // TrackMouseEvent(TME_LEAVE) armed
     int base_w_ = 640, base_h_ = 480;   // presented frame size (aspect-corrected)
     bool dirty_ = true;
     bool raster_timer_ = false;
@@ -771,6 +785,68 @@ void Win32Frontend::paint() {
         FillRect(dc, &d, black);
     }
     EndPaint(h, &ps);
+}
+
+// ---------------------------------------------------------------------------
+// Mouse
+
+// A client-area point as fractions of the display raster: the picture is
+// drawn at img_rect_ (img_w_ x img_h_ pixels), the raster inside the tube's
+// border (Framebuffer::border_x/y). False outside the raster.
+bool Win32Frontend::raster_point(int x, int y, double& fx, double& fy) const {
+    if (img_w_ <= 0 || img_h_ <= 0 || fb_.width <= 0 || fb_.height <= 0) return false;
+    const double ox = double(x - img_rect_.left) / img_w_;
+    const double oy = double(y - img_rect_.top) / img_h_;
+    fx = (ox - fb_.border_x) / (1.0 - 2.0 * fb_.border_x);
+    fy = (oy - fb_.border_y) / (1.0 - 2.0 * fb_.border_y);
+    return fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0;
+}
+
+void Win32Frontend::mouse_left() {
+    if (!over_picture_) return;
+    over_picture_ = false;
+    emu_->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_left();
+    });
+}
+
+void Win32Frontend::mouse_move(LPARAM lp) {
+    if (!tracking_leave_) {
+        TRACKMOUSEEVENT t{};
+        t.cbSize = sizeof t;
+        t.dwFlags = TME_LEAVE;
+        t.hwndTrack = hwnd_.load();
+        tracking_leave_ = TrackMouseEvent(&t) != FALSE;
+    }
+    double fx = 0.0, fy = 0.0;
+    if (!raster_point(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), fx, fy)) {
+        mouse_left();   // onto the border, the toolbar or the status bar
+        return;
+    }
+    over_picture_ = true;
+    const unsigned buttons = mouse_buttons_;
+    emu_->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+    });
+}
+
+void Win32Frontend::mouse_button(unsigned bit, bool down, LPARAM lp) {
+    double fx = 0.0, fy = 0.0;
+    const bool inside = raster_point(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), fx, fy);
+    if (down && !inside) return;
+    if (!down && !(mouse_buttons_ & bit)) return;
+    if (down) mouse_buttons_ |= bit;
+    else mouse_buttons_ &= ~bit;
+    // Keep the release coming to this window if the pointer leaves it.
+    if (down && GetCapture() != hwnd_.load()) SetCapture(hwnd_.load());
+    if (!mouse_buttons_ && GetCapture() == hwnd_.load()) ReleaseCapture();
+    const unsigned buttons = mouse_buttons_;
+    emu_->with_machine([&](Machine& m) {
+        PointerSink* p = m.pointer();
+        if (!p) return;
+        if (inside) p->pointer_at(fx, fy, buttons);
+        else p->pointer_event(0, 0, buttons);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1631,6 +1707,35 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_KILLFOCUS:
         release_keys();
         return 0;
+    case WM_MOUSEMOVE:
+        mouse_move(lp);
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+        mouse_button(1u, msg == WM_LBUTTONDOWN, lp);
+        return 0;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+        mouse_button(2u, msg == WM_RBUTTONDOWN, lp);
+        return 0;
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+        mouse_button(4u, msg == WM_MBUTTONDOWN, lp);
+        return 0;
+    case WM_MOUSELEAVE:
+        tracking_leave_ = false;
+        mouse_left();
+        return 0;
+    case WM_CAPTURECHANGED:
+        // Capture taken away with buttons still down (a dialog, Alt+Tab):
+        // the terminal must not keep them pressed.
+        if (mouse_buttons_ && reinterpret_cast<HWND>(lp) != hwnd_.load()) {
+            mouse_buttons_ = 0;
+            emu_->with_machine([&](Machine& m) {
+                if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
+            });
+        }
+        return 0;
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE) release_keys();
         else SetFocus(hwnd);
@@ -1857,15 +1962,19 @@ bool win32_prepare(Win32Launch& launch) {
         launch.settings = AppSettings();
     }
 
-    // Command line: an optional .em34xx profile to open and connect.
+    // Command line: an optional .em34xx profile to open and connect, and
+    // the experimental --mouse (a PS/2 mouse on a 3486/3487's
+    // pointing-device port; docs/frontend-win32.md, "Mouse").
     int argc = 0;
+    bool mouse = false;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; argv && i < argc; ++i) {
         const std::string a = narrow(argv[i]);
-        if (launch.profile_path.empty() && !a.empty() && a[0] != '-') launch.profile_path = a;
+        if (a == "--mouse") mouse = true;
+        else if (launch.profile_path.empty() && !a.empty() && a[0] != '-') launch.profile_path = a;
         else {
             error_box(nullptr, "Unknown command-line argument: " + a +
-                                   "\n\nUsage: em34xxw [PROFILE.em34xx]");
+                                   "\n\nUsage: em34xxw [--mouse] [PROFILE.em34xx]");
         }
     }
     if (argv) LocalFree(argv);
@@ -1963,6 +2072,7 @@ bool win32_prepare(Win32Launch& launch) {
                    "--log-file",
                    runtime_path(launch.dirs->root() + "\\em34xxw.log")};
     if (!start.crt) launch.args.push_back("--no-crt");
+    if (mouse) launch.args.push_back("--mouse");   // kept across model switches
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

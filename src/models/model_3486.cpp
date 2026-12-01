@@ -144,7 +144,7 @@ protected:
             "on 09h and 0Ch",
             "sessions: two displays, or display + printer (as the 3477; to be confirmed for the 3486)",
             "second keyboard-style serial port at 20144-20146 for a pointing device, interrupt on 0Eh, enable "
-            "20007 bit 1 (observed protocol and POST wrap test); modelled with no device attached",
+            "20007 bit 1 (observed protocol and POST wrap test); empty, or a PS/2 mouse with --mouse (experimental)",
         };
     }
 
@@ -183,7 +183,7 @@ public:
         DisplayController& disp =
             parts::display_controller(m, sys, i2c.bus, info_.clock_hz, kDisplayLayout3486, variant.colour,
                                       info_.option_on("vdo-shim", opt.switches));
-        parts::aux_port(m, sys, disp);
+        parts::aux_port(m, sys, disp, info_.clock_hz);
 
         for (LoadedRom& r : roms) {
             if (r.verdict != LoadedRom::Verdict::KnownBad) {

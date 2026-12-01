@@ -37,7 +37,8 @@ keeps running (from `WinMain`: exit code 3).
 ## Start-up
 
 1. The user folder (below) is created if needed and `settings.toml` read.
-2. The command line: `em34xxw [PROFILE.em34xx]`. A profile path opens and
+2. The command line: `em34xxw [--mouse] [PROFILE.em34xx]` (`--mouse`:
+   below, "Mouse"). A profile path opens and
    connects that profile once the window is up, so a file association can
    start it; a file outside the user's `profiles\` folder is confirmed
    first ("Profiles from outside", below). Anything else is reported in a
@@ -560,6 +561,30 @@ Not tested: the invalid-certificate prompt (built for x86 and x64, not yet
 run; its decision path is covered by `tests/test_tn5250_tls.cpp` and the
 SChannel classification by `tn5250-probe.exe` under wine), real Windows 7/10/11, `WM_DPICHANGED` between monitors, a
 non-ASCII user folder.
+
+## Mouse (experimental)
+
+`em34xxw --mouse` plugs a PS/2 mouse into a 3486/3487's pointing-device
+port (as `em34xx --mouse`) and the window forwards
+the host's mouse to it. While the host's pointer is over the picture (the
+raster, not the tube's border or the black around it) the terminal's
+pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
+emulated mouse still sends only relative movement, worked out from where
+the terminal's pointer is). When the host's pointer leaves the picture the
+terminal's is parked in the bottom right cell of the main window, and
+comes straight back from there (docs/bringup-3486.md). Left, right and
+middle are passed on; a press outside the picture is not, a release always
+is. A double click goes on as two presses: the terminal times its own. The
+host's pointer is neither hidden nor confined. The option is kept across a
+switch to another model; other models have no port and ignore it.
+
+Win32 specifics: positions are client-area pixels mapped through the
+picture's rectangle (`img_rect_`), so window size and DPI scaling follow;
+`TrackMouseEvent` reports leaving the window, and the window captures the
+mouse while a button is down so the release arrives (a lost capture
+releases the buttons). The window class has no `CS_DBLCLKS`.
+
+Not yet tried: any of it on Windows (written on Linux, not compiled there).
 
 ## Known gaps
 

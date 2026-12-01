@@ -286,6 +286,8 @@ em34xx_library(em34xx_machines
   src/models/model_3489.cpp
   src/input/host_keymap.cpp
   src/input/keyboard_ids.cpp
+  src/input/pointer_follow.cpp
+  src/input/ps2_mouse.cpp
   src/input/set3_keyboard.cpp
   src/hw/battery_ram.cpp
   src/hw/i2c.cpp
@@ -328,6 +330,7 @@ em34xx_library(em34xx_tn5250
   src/tn5250/client.cpp
   src/tn5250/codepage.cpp
   src/tn5250/engine.cpp
+  src/tn5250/pointer.cpp
   src/tn5250/record.cpp
   src/tn5250/printer_client.cpp
   src/tn5250/telnet.cpp

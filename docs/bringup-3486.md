@@ -177,12 +177,33 @@ and `20030-20031` (observed). The new registers (observed accesses,
   - `20144-20146` are a **second keyboard-style serial port** with the same
     protocol as `20012-20014`. `20144` is the data byte. `20145` is
     line control: written `02` released, `03` held. Its read bits are
-    bit 0 parity, bit 1 busy, bit 6 byte received, and bit 7, see below.
+    bit 0 parity, bit 1 busy, bit 2 byte received (as on the keyboard
+    port), and bit 7, see below.
     `20146` is written `FF` to clear. The firmware runs a keyboard-type
     exchange on it. It takes the pointing device (see below). The model has
     the port (`src/hw/aux_port.*`) with its wrap path and
-    interrupt, enabled by `20007` bit 1, and no device on it: a byte sent
-    with the line released gets no answer.
+    interrupt, enabled by `20007` bit 1. The jack is empty (a byte sent with
+    the line released gets no answer) unless `--mouse` plugs in a PS/2
+    mouse (see below).
+
+    **Bit 2, not bit 6** (observed with `54g0010.bin`, every read of
+    `20145` during POST and at run time logged with a watchpoint, then the
+    instructions disassembled): the run-time receive handler
+    (`E000:CC2B`) saves the register and tests `04` to decide whether a
+    byte has arrived, then `01` for its parity; `E000:D0B1` tests `02`
+    (busy); every other read tests `80` (bit 7). No read tests `40`. An
+    earlier version of these notes, from the partial `54G0011` dump,
+    recorded bit 6 as "byte received". The likely source: POST's wrap test
+    (`F000:4D2D`, run for `2000:0012` and `2010:0044`) reads `20145` only
+    for its parity bit and then tests a mask of `1 ror cl` at offset `+45`
+    of `0050:0000`. That is RAM at `00545`, the flags the two ports'
+    interrupt handlers set: `80` for the keyboard port, `40` for this one.
+    It is not the register, though the offset is the same. The wrap test
+    passes with bit 2 (observed). With a mouse attached the difference
+    shows (observed, 40 million instructions from power-on): with bit 2
+    the firmware sends 68 bytes and leaves the mouse reporting; with
+    "byte received" moved to bit 6 it sends 31081, ending with `FE`
+    (resend), and never sets the mouse up.
 
 ### `20145` bit 7: interrupt layout
 
@@ -624,6 +645,108 @@ Consequences for the emulator:
 - the TN5250 engine currently parses and skips Write Data Structured
   Field; the enhanced interface needs it implemented, and the Query Reply
   must only claim it for a terminal that supports it.
+
+### The mouse in emulation (experimental, `--mouse`)
+
+**Experimental.** The mouse is off unless `--mouse` is given, and no menu or
+configuration file turns it on. What works: the firmware finds the mouse,
+sets it up and moves its pointer, and the controller acts on its button
+events (below). The Qt, Win32 and Cocoa front ends forward the host's
+mouse absolutely, the SDL front end relatively. The option is there for
+bring-up work and may change.
+
+A standard three-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
+second port makes the firmware's pointer work (observed, 3487 mono, on
+line with `--twinax-host wsc`). All three buttons reach the firmware: it
+handles the middle one too (a middle press is Reset when the controller
+leaves the buttons to the terminal, and the button-event record has a slot
+for it; `docs/twinax-bridge.md`, "Pointing device"), as the 5494 Functions
+Reference's three-button model expects (FR 17-3). A two-button PS/2 mouse
+is the same device that never sets the middle bit. Whether IBM's own mouse
+for these terminals had a middle button is not known.
+
+- At power-on the firmware reads the mouse's `AA 00`, asks for its ID
+  (`F2`, seven times) and status (`E9`), resets it (`FF`), then sends
+  `E8 00`, `E6` three times and `E9` (a model query), `EA`, `F3 28` (40
+  reports a second), `E8 03` and `F4` (enable). After that it sends `F4`
+  about every tenth of a second (hypothesis: a presence check, like `EE` to
+  the keyboard).
+- The port behaves like the keyboard port: bit 2 of `20145` is "byte
+  received", the end of a transmission interrupts, and the firmware
+  discards that interrupt.
+- The firmware starts its reset by holding the line while an earlier byte
+  (`00`, from a state variable that is still zero) is on its way, and then
+  reads "not busy". The model drops a byte when the line is held during its
+  transmission (hypothesis). Without that the `00` reached the mouse, the
+  mouse answered `FE` and the firmware gave up on the pointer.
+- The first movement only wakes the screen. After that the firmware keeps a
+  position in pixels and cells (starting at the top left, clamped to the
+  screen) and draws the pointer itself in display memory, at the cell under
+  it; no display register is involved. In the emulator it shows as a solid
+  block; what a real tube shows there is not known.
+- The position is kept in counts from the top left: **6 counts a column and
+  9 a row**, clamped at **474 and 207**, the first count of column 79 and of
+  row 23, so the status row is out of reach (observed, 80x24 with a status
+  row: pushed to the top left, moved by a known number of counts, clicked
+  under `--twinax-host wsc`, cursor read with `dev display`; column 0 for
+  0-5 counts, 1 for 6-11, and so on; past the edge and one count back gives
+  column 78). Not checked: 132 columns or 27 rows (the follower below
+  assumes the same counts per cell there, a hypothesis).
+- The model reports as a real mouse in stream mode does: at most once per
+  sample period (the rate the firmware sets, 40 a second), with the
+  movement since the last report. Before, every host event became a packet
+  at once, a fast movement piled up to 16 of them in front of the firmware,
+  and the pointer trailed the host's. One deviation [design]: a second
+  button change before the next report sends the first one at once, so a
+  click shorter than a period is not lost.
+- **Absolute pointing** (`PointerSink::pointer_at`, `src/input/
+  pointer_follow.*`): the front end says where over the picture the host's
+  pointer is, and the host side works out the movement that puts the
+  terminal's pointer in that cell, from its estimate of where that
+  pointer is. The terminal still sees only PS/2 movement.
+  - The firmware always draws its pointer: it stays after a pause and
+    after a keystroke (observed). While the host's pointer is away from
+    the picture the terminal's is **parked** in the bottom right cell of
+    the main window [design], pushed past that clamp so its position is
+    known exactly. Parked on the text cursor instead, the two cancel out
+    (observed: a block cursor and the pointer on the same blank cell show
+    nothing), so that was dropped.
+  - Coming back is one movement from the parking cell, with nothing drawn
+    on the way. The pointer is homed past the top left clamp only when its
+    position is not known: after a relative movement, a reset of the mouse
+    or another screen size.
+  - Right after power-on the pointer's position is not valid: a click
+    reports a cell off the screen (row 53, column 42, observed) until a
+    movement into a clamp sets it. Movement sent as soon as the firmware
+    enables reporting is not taken (observed: three packets then left it
+    there); once the station is on line it is. So the first park waits
+    until reporting has been on for 2 s [design].
+  - The firmware sends `F4` again about ten times a second. The model
+    clears its movement counters only on the `F4` that turns reporting on,
+    not on these [design]: clearing them cut a park short.
+  - A park or a homing goes out a packet per sample, like any movement,
+    but is not merged with the movement after it.
+  - Checked against the firmware with `mouse at` and `mouse leave`: every
+    cell tried (corners, middle, last column and row) is hit exactly; from
+    power-on the pointer sits in the parking cell; each return reaches its
+    cell in one or two packets; a fast sweep of 150 positions in a second
+    ends on the right cell with nothing queued.
+- What the terminal reports to the controller, and how the built-in
+  controller switches button events on, is in `docs/twinax-bridge.md`,
+  "Pointing device". With `--twinax-host wsc` a left press moves the local
+  screen's cursor to the pointer; with the TN5250 bridge the click is
+  processed as in `docs/tn5250.md`, "Pointing device".
+
+`mouse DX DY [BUTTONS]` in the monitor moves it by counts, `mouse at FX FY
+[BUTTONS]` puts it over a point of the raster (fractions 0-1, as a front
+end does) and `mouse leave` says the host's pointer left the screen.
+`em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forwards the host's
+mouse absolutely: the terminal's pointer follows the host's while it is
+over the picture, without hiding or confining it, and so do `em34xxw
+--mouse` and the Cocoa app with `--mouse` (docs/frontend-win32.md and
+docs/frontend-cocoa.md, "Mouse"; not yet tried on Windows or macOS). The
+SDL front end still forwards relative movement (the two pointers drift
+apart).
 
 ## Checklist for the complete dump
 
