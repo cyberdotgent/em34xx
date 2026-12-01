@@ -720,9 +720,15 @@ the byte itself, but only some 100 ms after the acknowledging poll
 [observed, 3487 firmware], and IBM's 2661 controller code takes every
 non-zero byte 2 it is handed as a keystroke: polling faster than that, it
 took one key dozens of times [observed]. A byte the firmware writes without
-posting it reads as the register holds it, whatever was posted before; a
-printer station's status byte is presumably one [hypothesis; printer
-sessions are not exercised]. Loop-back reads the register as it is.
+posting it reads as the register holds it, whatever was posted before.
+Loop-back reads the register as it is, and so does the third channel of a
+three-channel board (the 3486 family's printer): the 3487 firmware posts
+the printer status there (`10`, print complete) about every other poll
+while it holds, so under the ACK rule the controller read `10` and `00`
+("printing") by turns [observed, `--twinax-host wsc`, Display-Printer
+mode]. A printer on the 3477's second channel (Display-Printer mode) still
+falls under the ACK rule; whether its firmware re-posts the same way is
+not traced.
 
 Busy after a transfer: received data (a queued command or an Activate Write)
 leaves the station busy until the firmware writes control bit 7. Data sent

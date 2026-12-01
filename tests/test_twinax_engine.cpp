@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <memory>
+#include <utility>
 
 using namespace em34xx;
 
@@ -188,7 +189,7 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
     }
 }
 
-TEST_CASE("twinax engine: the third channel holds byte 2 the same way") {
+TEST_CASE("twinax engine: the third channel (the printer's) reads byte 2 as held") {
     Rig r(3);
     // The third channel's poll program as the 3487 installs it
     // (kLinkLayout3486.third_programs, class 80 = program 2): byte 2 in
@@ -197,19 +198,35 @@ TEST_CASE("twinax engine: the third channel holds byte 2 the same way") {
     for (size_t i = 0; i < sizeof prog; ++i) r.bus.poke8(uint32_t(0x200 + 32 * 2 + i), prog[i]);
     r.eng->set_station_address(2, 6);
     r.eng->set_channel_enabled(2, true);
-    r.desc(2, 0x0A, 0x06);
+    r.desc(2, 0x0A, 0x43);
     r.desc(2, 0x0C, 0x00);
-    r.desc(2, 0x0D, 0x5A);
-    r.eng->write_control(2, 0x10);
-    const auto byte2 = [&](uint8_t cmd = 0x30) {
+    r.desc(2, 0x0D, 0x10);   // print complete
+    const auto poll_byte2 = [&](uint8_t cmd = 0x30) {
         r.req = 0;
         const TwinaxMessage resp = r.send(poll(6, cmd));
         REQUIRE(resp.size() == 2);
-        return resp[1].data;
+        return std::make_pair(resp[0].data & 0x01, resp[1].data);
     };
-    CHECK(byte2() == 0x5A);
-    CHECK(byte2(0x10) == 0x5A);
-    CHECK(byte2() == 0x00);
+    // Posted, then re-posted unchanged, as the 3487 firmware does: every
+    // poll reads 10, ACK or not; each post flips the level.
+    r.eng->write_control(2, 0x10);
+    const auto first = poll_byte2();
+    CHECK(first.second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    r.eng->write_control(2, 0x10);
+    const auto again = poll_byte2();
+    CHECK(again.second == 0x10);
+    CHECK(again.first != first.first);
+    CHECK(poll_byte2().second == 0x10);
+    // Printing: 00, then print complete again.
+    r.desc(2, 0x0D, 0x00);
+    r.eng->write_control(2, 0x10);
+    CHECK(poll_byte2().second == 0x00);
+    r.desc(2, 0x0D, 0x10);
+    r.eng->write_control(2, 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
 }
 
 TEST_CASE("twinax engine: activate write and read move data by DMA") {

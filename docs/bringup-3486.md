@@ -280,7 +280,11 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   answers with two frames for bit 6 of `20025` on a three-channel board and
   takes byte 2 of the third channel from `2002A` (observed). The firmware
   posts `10` (print complete) when idle and after a job, `00` while
-  printing, `20` while its receive buffers are full (observed).
+  printing, `20` while its receive buffers are full (observed). It posts
+  with control bit 4 and re-posts an unchanged status about every other
+  poll (observed), so the engine reads the third channel's byte 2 as the
+  register holds it and keeps the keystroke ACK rule (docs/bringup-3477.md,
+  "Twinax engine") off it.
 - **From IBM i** (TN5250 printer session, OS/400 V4R4; docs/printing.md):
   the host's SCS for an IBM-3812-1 prints as PCL, two spooled files as two
   jobs (observed). A `DSPLIB` listing makes the printer report invalid SCS
