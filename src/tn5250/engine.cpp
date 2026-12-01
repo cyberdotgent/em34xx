@@ -189,10 +189,12 @@ EngineOptions EngineOptions::for_terminal_type(const std::string& ttype) {
     if (type.size() == 4) o.machine_type = type;
     while (model.size() < 3) model.insert(model.begin(), '0');
     o.model = model.substr(model.size() - 3);
-    // Only claim what the device really has: every 3477 does 27x132 and
-    // only the FC is colour (spec-3477-device-protocol.md, PAI 16.0).
-    o.wide = o.machine_type == "3477";
-    o.color = o.machine_type == "3477" && o.model == "0FC";
+    // Screen size and colour as RFC 1205 lists the types: 27x132 for the
+    // 3477-FC, 3477-FG and 3180-2; colour for the 3477-FC, 3179-2, 5292-2
+    // and 5555-C01; the others 24x80 monochrome.
+    const std::string t = type + "-" + model;
+    o.wide = t == "3477-0FC" || t == "3477-0FG" || t == "3180-002";
+    o.color = t == "3477-0FC" || t == "3179-002" || t == "5292-002" || t == "5555-C01";
     return o;
 }
 
@@ -923,15 +925,17 @@ std::vector<uint8_t> Engine::query_reply() const {
     put16(r, 0x0100);                                   // 256 input fields
     r.push_back(0x00);                                  // no WSC customization
     r.insert(r.end(), 2, 0x00);                         // reserved
-    // Device capabilities, 22 bytes. Byte 0: Read MDT Alternate (0x20),
-    // PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW (0x02), Read
-    // Modified Immediate Alternate (0x01). Byte 1: 27x132 (0x20) only when
-    // the device has it, 24x80 (0x10) always, colour (0x01) on the FC.
-    // Nothing else is claimed: no extended attributes, GUI, DBCS or
-    // graphics.
+    // Device capabilities, 22 bytes (FR 15-134 to 15-139). Byte 0: Read MDT
+    // Alternate (0x20), PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW
+    // (0x02), Read Modified Immediate Alternate (0x01); no row 1/column 1
+    // support is claimed (FR does not say what "limited" means). Byte 1:
+    // 27x132 (0x20) when the type has it, 24x80 (0x10) always, colour
+    // (0x01). Byte 4 bit 7: WRITE ERROR CODE TO WINDOW (0x01). Nothing else:
+    // no extended attributes, enhanced interface, DBCS or graphics.
     r.push_back(0x3B);
     r.push_back(uint8_t(0x10 | (opt_.wide ? 0x20 : 0) | (opt_.color ? 0x01 : 0)));
-    r.insert(r.end(), 20, 0x00);
+    r.insert(r.end(), {0x00, 0x00, 0x01});      // bytes 2, 3, 4
+    r.insert(r.end(), 17, 0x00);
     return r;
 }
 

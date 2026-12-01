@@ -176,14 +176,22 @@ TEST_CASE("tn5250 datastream: Query reply (FR 15.27.2) claims only what the 3477
     CHECK(Bytes(q.begin() + 44, q.begin() + 46) == Bytes{0x01, 0x00});  // 256 input fields
     CHECK(q[49] == 0x3B);
     CHECK(q[50] == 0x31);                // 27x132 + 24x80 + colour
-    for (size_t k = 51; k < q.size(); ++k) CHECK(q[k] == 0x00);  // no ext attrs, GUI, DBCS
+    CHECK(q[53] == 0x01);                // byte 4 bit 7: WRITE ERROR CODE TO WINDOW
+    for (size_t k = 51; k < q.size(); ++k)
+        if (k != 53) CHECK(q[k] == 0x00);  // no ext attrs, GUI, DBCS
 
     Host fg(EngineOptions::for_terminal_type("IBM-3477-FG"));
     fg.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
     CHECK(fg.take().data[50] == 0x30);   // monochrome
     Host other(EngineOptions::for_terminal_type("IBM-3179-2"));
     other.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
-    CHECK(other.take().data[50] == 0x10);  // 24x80 only
+    CHECK(other.take().data[50] == 0x11);  // 24x80 colour (RFC 1205)
+    Host mono(EngineOptions::for_terminal_type("IBM-5251-11"));
+    mono.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
+    CHECK(mono.take().data[50] == 0x10);   // 24x80 monochrome
+    Host w(EngineOptions::for_terminal_type("IBM-3180-2"));
+    w.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
+    CHECK(w.take().data[50] == 0x30);      // 27x132 monochrome
 }
 
 TEST_CASE("tn5250 datastream: Read MDT / MDT Alternate / Input Fields with nulls and signed numeric") {
