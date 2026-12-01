@@ -138,6 +138,7 @@ private:
     uint64_t generation_base_ = 0;    // keeps the generation monotonic across sessions
     bool online_ = false;
     SessionCycle cycle_;
+    bool printer_ = false;   // an auto station found to be a printer: no display session until reset
 };
 
 // A printer station's PrinterSessionPort: owns the TN5250 printer session

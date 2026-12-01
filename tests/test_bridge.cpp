@@ -649,6 +649,12 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
             REQUIRE(b.run_until([&] { return bridge.display(1)->held(); }));
             b.run_for_emulated(500'000'000);
             CHECK(bridge.printer(1)->ready());
+            // Off the line for a moment (a lost station): found again.
+            s2.set_powered(false);
+            REQUIRE(b.run_until([&] { return !bridge.printer(1)->ready(); }));
+            s2.set_powered(true);
+            REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+            CHECK(bridge.display(1)->held());
         } else {
             REQUIRE(b.run_until([&] { return row_text(s2, 0, 35, 7) == "Sign On"; }));
             CHECK_FALSE(bridge.printer(1)->ready());

@@ -71,6 +71,7 @@ void DisplayStationPort::device_lost() {
 }
 
 void DisplayStationPort::terminal_reset() {
+    printer_ = false;   // the terminal decides again
     cycle_.terminal_reset();
     // The station starts from "absent" whatever it was doing; tick() plugs
     // it again while a session is up.
@@ -141,11 +142,14 @@ void DisplayStationPort::tick(uint64_t now_ns) {
     // is closed until the terminal is reset (which may bring a display
     // back), and the cable stays plugged for the printer.
     if (station_.type == StationType::Auto && link_.identity().type == StationType::Printer &&
-        link_.state() == StationState::Online) {
-        if (!cycle_.stopped()) {
-            LOG_INFO("tn5250", "station %u: a printer; its display session is closed", station_.address);
-            cycle_.stop();
-        }
+        link_.state() == StationState::Online && !printer_) {
+        LOG_INFO("tn5250", "station %u: a printer; its display session is closed", station_.address);
+        printer_ = true;
+        cycle_.stop();
+    }
+    // Until the terminal is reset, also while the printer is briefly off
+    // the line, so the controller finds it again.
+    if (printer_) {
         link_.set_plugged(true, now_ns);
         return;
     }
