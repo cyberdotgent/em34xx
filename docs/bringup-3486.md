@@ -661,10 +661,10 @@ Consequences for the emulator:
 
 **Experimental.** The mouse is off unless `--mouse` is given, and no menu or
 configuration file turns it on. What works: the firmware finds the mouse,
-sets it up and moves its pointer. What does not: clicks have no effect yet,
-with or without a host; only the SDL front end forwards the host's mouse,
-and it neither hides nor confines the host pointer. The option is there for
-bring-up work and may change.
+sets it up and moves its pointer, and the controller acts on its button
+events (below). What does not: only the SDL and Qt front ends forward the
+host's mouse, and they neither hide nor confine the host pointer. The
+option is there for bring-up work and may change.
 
 A standard two-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
 second port makes the firmware's pointer work (observed, 3487 mono, on
@@ -695,9 +695,10 @@ line with `--twinax-host wsc`):
   screen's cursor to the pointer; with the TN5250 bridge the click is
   processed as in `docs/tn5250.md`, "Pointing device".
 
-`mouse DX DY [BUTTONS]` in the monitor moves it. The SDL front end forwards
-the host's mouse (relative movement and three buttons) without hiding or
-confining the host pointer; the other front ends do not forward it yet.
+`mouse DX DY [BUTTONS]` in the monitor moves it. The SDL front end and
+`em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forward the host's
+mouse (relative movement and three buttons) without hiding or confining
+the host pointer; the Win32 and Cocoa front ends do not forward it yet.
 
 ## Checklist for the complete dump
 
