@@ -160,6 +160,11 @@ void adjust_copy(std::vector<uint8_t>& v, uint8_t fill) {
     for (size_t a = 0; a < v.size() && v[a] == 0x00; ++a) v[a] = fill;
 }
 
+// Extended attributes (WEA, EA types 01 and 03) are not claimed in the
+// Query reply, so they are refused as a type this display does not have
+// (FR 15-14). Claiming them needs READ SCREEN WITH EXTENDED ATTRIBUTES too.
+constexpr bool kExtendedAttributes = false;
+
 constexpr uint8_t kImageVersion = 2;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
@@ -634,20 +639,22 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
 
     int addr = cursor_;
     int mc = -1;              // MC address if MC was the last cursor order
-    bool sf_follow = false;   // an SF just ended; the next SF starts after it
+    // An SF's address comes from the SBA before it, or else from the last
+    // SF's length (FR 15-17).
+    bool have_sf = false;     // an SF was seen in this WTD
+    bool sba_since_sf = false;
     int sf_next = 0;
 
     while (i < d.size() && d[i] != 0x04) {
         const uint8_t b = d[i++];
-        const bool after_sf = sf_follow;
-        sf_follow = false;
         switch (b) {
-        case 0x11: {  // SBA (FR 15.6.4); row r column 0 only before an SF
+        case 0x11: {  // SBA (FR 15-11): row 1 column 0 only, and only before an SF
             need(2);
             const uint8_t r = d[i], c = d[i + 1];
             i += 2;
-            if (c == 0 && r >= 1 && r <= rows_ && i < d.size() && d[i] == 0x1D) addr = (r - 1) * cols_ - 1;
+            if (c == 0 && r == 1 && i < d.size() && d[i] == 0x1D) addr = -1;
             else addr = address(r, c);
+            sba_since_sf = true;
             break;
         }
         case 0x13:  // IC (FR 15.6.5)
@@ -683,9 +690,18 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             for (int k = 0; k < ll - 1; ++k) {
                 switch (d[i + size_t(k)]) {
                 case 0x00: screen = true; break;
-                case 0x01: primary = true; break;
-                case 0x03: color = true; break;
-                case 0xFF: screen = primary = color = true; break;
+                case 0x01:
+                    if (!kExtendedAttributes) throw Error{kSenseExtAttrType};
+                    primary = true;
+                    break;
+                case 0x03:
+                    if (!kExtendedAttributes) throw Error{kSenseExtAttrType};
+                    color = true;
+                    break;
+                case 0xFF:
+                    screen = true;
+                    primary = color = kExtendedAttributes;
+                    break;
                 default: throw Error{kSenseExtAttrType};
                 }
             }
@@ -731,19 +747,19 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             i += 2;
             if (addr < 0 || addr >= size()) throw Error{kSenseWritePastEnd};
             const Cell& c = cells_[size_t(addr)];
+            if (!kExtendedAttributes || (type != 0x01 && type != 0x03)) throw Error{kSenseExtAttrType};
+            // Valid values (FR 15-14/15): primary 00, 80-9F; colour 00, 80-8F.
             if (type == 0x01) {
-                if (v != 0 && (v < 0x80 || v > 0x9F)) throw Error{kSenseExtAttrType};
+                if (v != 0 && (v < 0x80 || v > 0x9F)) throw Error{kSenseExtAttr};
                 set_ext(addr, v, c.ext_color);
-            } else if (type == 0x03) {
-                if (v != 0 && v < 0x80) throw Error{kSenseExtAttrType};
-                set_ext(addr, c.ext_primary, v);
             } else {
-                throw Error{kSenseExtAttrType};
+                if (v != 0 && (v < 0x80 || v > 0x8F)) throw Error{kSenseExtAttr};
+                set_ext(addr, c.ext_primary, v);
             }
             break;
         }
-        case 0x1D: {  // SF (FR 15.6.12)
-            if (after_sf) addr = sf_next;
+        case 0x1D: {  // SF (FR 15-17)
+            if (have_sf && !sba_since_sf) addr = sf_next;
             need(1);
             uint16_t ffw = 0;
             bool input = false;
@@ -768,55 +784,51 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             const int start = addr + 1;
             if (start < 0 || start >= size()) throw Error{kSenseFieldAddress};
             if (input && len < 1) throw Error{kSenseFieldLength};
+            // A signed numeric field is at least 2 long (FR 15-20).
+            if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
-            if (addr >= 0) set_ch(addr, attr);
             if (input) {
+                // FR 15-17/18: an SF at an existing entry's start modifies its
+                // FFW and leading attribute (its FCWs are ignored, and so is
+                // the length: FR names only those two); otherwise the new field
+                // must come after the last one on the screen. Its leading
+                // attribute may be that field's ending attribute.
+                auto it = std::find_if(fields_.begin(), fields_.end(),
+                                       [&](const Field& f) { return f.start == start; });
+                if (it == fields_.end() && !fields_.empty() && start - 1 < fields_.back().end())
+                    throw Error{kSenseFieldAddress};
+                if (it == fields_.end() && fields_.size() >= 256) throw Error{kSenseFormatOverflow};
+                if (addr >= 0) set_ch(addr, attr);
                 lock_keyboard();
                 insert_ = false;
                 pending_aid_ = 0;
-                // Drop any other field the new extent overlaps. A field
-                // occupies start - 1 (leading attribute) to end() (ending
-                // attribute); neighbours may share that one attribute
-                // position, the ending attribute of one being the leading
-                // attribute of the next.
-                fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
-                                             [&](const Field& f) {
-                                                 return f.start != start && f.start - 1 < start + len &&
-                                                        start - 1 < f.end();
-                                             }),
-                              fields_.end());
-                auto it = std::find_if(fields_.begin(), fields_.end(),
-                                       [&](const Field& f) { return f.start == start; });
                 if (it != fields_.end()) {
-                    it->ffw = ffw;   // FCWs of a modified entry are ignored (15.6.12.2)
+                    it->ffw = ffw;
                     it->attr = attr;
-                    it->length = len;
                 } else {
-                    if (fields_.size() >= 256) throw Error{kSenseFormatOverflow};
                     Field f;
                     f.start = start;
                     f.length = len;
                     f.ffw = ffw;
                     f.fcws = std::move(fcws);
                     f.attr = attr;
-                    auto pos = std::upper_bound(fields_.begin(), fields_.end(), start,
-                                                [](int s, const Field& x) { return s < x.start; });
-                    // Ending attribute, unless that position already is the
-                    // leading attribute of the next field [design].
-                    const bool shared = pos != fields_.end() && pos->start - 1 == start + len;
-                    fields_.insert(pos, std::move(f));
-                    if (start + len < size() && !shared) set_ch(start + len, 0x20);
+                    fields_.push_back(std::move(f));
+                    if (start + len < size()) set_ch(start + len, 0x20);   // ending attribute
                 }
+            } else if (addr >= 0) {
+                set_ch(addr, attr);
             }
             addr = start;
-            sf_follow = true;
+            have_sf = true;
+            sba_since_sf = false;
             sf_next = start + len;
             break;
         }
-        case 0x15: {  // WDSF (FR 15.6.13): GUI constructs, not claimed; skip
+        case 0x15: {  // WDSF (FR 15-34): GUI constructs, not claimed; skip
             need(2);
             const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
-            if (ll < 2) throw Error{kSenseSfLength};
+            // At least the length, class and type; at most 8191 (FR 15-34).
+            if (ll < 4 || ll > 8191) throw Error{kSenseSfLength};
             need(ll);
             TN_LOG("tn5250", Info, "WDSF of %zu bytes ignored", ll);
             i += ll;

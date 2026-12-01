@@ -135,16 +135,6 @@ TEST_CASE("FR 15-103 step 1: WRITE ERROR CODE to a locked station unlocks it for
     CHECK_FALSE(h.e.indicators().keyboard_locked);
 }
 
-TEST_CASE("FR 15-103 step 3: WRITE ERROR CODE clears the error line's extended attributes") {
-    Host h;
-    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x18, 0x05, 0xC1, 0x11, 0x18, 0x05, 0x12, 0x01, 0x84});
-    REQUIRE(h.e.cell(23, 4).ext_primary == 0x84);
-    h.write(cat({{0x04, 0x21}, eb("X")}));
-    CHECK(h.e.cell(23, 4).ext_primary == 0x00);
-    h.e.key_function(Key::Reset);
-    CHECK(h.e.cell(23, 4).ext_primary == 0x84);   // restored with the line
-}
-
 TEST_CASE("FR 15-102: in WRITE ERROR CODE only a leading 13 is an IC order") {
     Host h;
     h.write(signon_stream());
@@ -443,4 +433,37 @@ TEST_CASE("FR 15-118 to 15-154: structured fields and commands this display does
     CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x66}) == kSenseFaxNotSupported);      // image/fax
     CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x71}) == kSenseSfClassType);          // WSC customization
     CHECK(sense_after({0x04, 0x16, 0x01, 0x00}) == kSenseLsidNotAssigned);                  // copy to printer
+}
+
+TEST_CASE("FR 15-11, 15-17/18, 15-20, 15-34: SBA column 0, SF addresses, field order and lengths") {
+    Host h;
+    auto sense_after = [&](const Bytes& d) {
+        h.out.clear();
+        h.write(d);
+        REQUIRE(h.out.size() == 1);
+        return sense_of(h.take());
+    };
+    // Column 0 is valid only as row 1 column 0 before an SF.
+    CHECK(sense_after({0x04, 0x11, 0x00, 0x00, 0x11, 0x05, 0x00, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03}) == kSenseRowCol);
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x00, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x03});
+    CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 1);
+    CHECK(h.e.fields()[0].start == 0);
+    // A field defined above the last one: SF address not valid.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x07, 0x0A, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x05});
+    CHECK(sense_after({0x04, 0x11, 0x00, 0x00, 0x11, 0x05, 0x0A, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x05}) == kSenseFieldAddress);
+    // A signed numeric field of 1: SF length not valid.
+    CHECK(sense_after({0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x02, 0x1D, 0x47, 0x00, 0x20, 0x00, 0x01}) == kSenseFieldLength);
+    // A WDSF shorter than length + class + type.
+    CHECK(sense_after({0x04, 0x11, 0x00, 0x00, 0x15, 0x00, 0x03, 0xD9}) == kSenseSfLength);
+}
+
+TEST_CASE("FR 15-17: without an SBA, an SF starts where the last SF's field ended") {
+    Host h;
+    // SF of 5 at row 2 col 2, two data characters, then an SF with no SBA.
+    h.write(cat({{0x04, 0x40, 0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x05},
+                 eb("AB"), {0x1D, 0x40, 0x00, 0x20, 0x00, 0x03}}));
+    CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 2);
+    CHECK(h.e.fields()[1].start == h.e.fields()[0].end() + 1);   // after the first field's ending attribute
 }
