@@ -37,12 +37,16 @@ public:
     // True when a packet was queued.
     bool sample();
     unsigned sample_rate() const { return rate_ ? rate_ : 100; }
-    // A movement sent at once, as packets of up to 255 counts, in place of
-    // any movement not yet reported: for the host side to push the
-    // terminal's pointer against its limits (PointerFollower).
+    // A movement in place of any not yet reported, sent before what comes
+    // after it and never merged with it: for the host side to push the
+    // terminal's pointer against its limits (PointerFollower). It goes out
+    // a packet (up to 255 counts) per sample, so a first packet the firmware
+    // takes only to wake the screen costs one packet, not all of it.
     void jump(int dx, int dy);
 
     bool reporting() const { return enabled_ && !remote_; }
+    // Resets the host commanded (FF): the host's idea of the pointer is gone.
+    uint64_t resets() const { return resets_; }
     uint64_t packets() const { return packets_; }
     std::string describe() const;
 
@@ -60,9 +64,11 @@ private:
     uint8_t rate_ = 100;
     uint8_t resolution_ = 2;
     int acc_x_ = 0, acc_y_ = 0;
+    int jump_x_ = 0, jump_y_ = 0;   // protocol signs (y up), as acc_*
     unsigned buttons_ = 0;
     unsigned reported_buttons_ = 0;   // in the last packet
     uint64_t packets_ = 0;
+    uint64_t resets_ = 0;
     uint64_t commands_ = 0;
 };
 

@@ -10,12 +10,14 @@
 // status row; docs/bringup-3486.md]. Other screen sizes are assumed to work
 // the same way [hypothesis].
 //
-// The follower keeps an estimate of that position. It does not know it at
-// first, after the host's pointer has left the screen, when the screen size
-// changes or after a relative movement: it then homes the pointer (a movement
-// past the top left clamp, so the position is 0,0 whatever it was) before it
-// moves on. Homing on every return to the screen corrects drift, e.g. from a
-// movement the firmware used only to wake the screen.
+// The follower keeps an estimate of that position. While the host's pointer
+// is away from the screen the terminal's is parked: pushed past the bottom
+// right clamp, so it sits in the last cell of the main window and its
+// position is known exactly whatever drift there was (a movement the
+// firmware used only to wake the screen, say). Coming back is then a single
+// movement from there, with nothing drawn on the way. When the position is
+// not known at all (a relative movement, another screen size) the pointer
+// is homed past the top left clamp before it moves.
 #pragma once
 
 namespace em34xx {
@@ -44,8 +46,11 @@ public:
     // The host's pointer is at fx, fy: fractions [0, 1) of the raster's width
     // and height. False when the screen size is not known.
     bool follow(double fx, double fy, const ScreenCells& screen, Step& out);
-    // The terminal's pointer may have moved without the follower (or the
-    // host's pointer left the screen): home it next time.
+    // Park the pointer in the bottom right cell: a home step (past that
+    // clamp) and no movement after it. Afterwards the position is known.
+    bool park(const ScreenCells& screen, Step& out);
+    // The terminal's pointer may have moved without the follower: home it
+    // next time.
     void lost() { known_ = false; }
 
     // The counts that put the pointer on col, row (for tests).

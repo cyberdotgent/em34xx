@@ -696,15 +696,35 @@ line with `--twinax-host wsc`):
 - **Absolute pointing** (`PointerSink::pointer_at`, `src/input/
   pointer_follow.*`): the front end says where over the picture the host's
   pointer is, and the host side works out the movement that puts the
-  terminal's pointer in that cell. It homes the pointer first (a movement
-  past the top left clamp, by more than one packet so a packet the
-  firmware takes only to wake the screen does not matter), then sends the
-  difference to its estimate. It homes again each time the host's pointer
-  comes back onto the picture, after a relative movement and when the
-  screen size changes. The terminal still sees only PS/2 movement.
-  Checked against the firmware with `mouse at`: every cell tried (corners,
-  middle, last column and row) is hit exactly, also after leaving and
-  coming back and after a fast sweep of 150 positions in a second.
+  terminal's pointer in that cell, from its estimate of where that
+  pointer is. The terminal still sees only PS/2 movement.
+  - The firmware always draws its pointer: it stays after a pause and
+    after a keystroke (observed). While the host's pointer is away from
+    the picture the terminal's is **parked** in the bottom right cell of
+    the main window [design], pushed past that clamp so its position is
+    known exactly. Parked on the text cursor instead, the two cancel out
+    (observed: a block cursor and the pointer on the same blank cell show
+    nothing), so that was dropped.
+  - Coming back is one movement from the parking cell, with nothing drawn
+    on the way. The pointer is homed past the top left clamp only when its
+    position is not known: after a relative movement, a reset of the mouse
+    or another screen size.
+  - Right after power-on the pointer's position is not valid: a click
+    reports a cell off the screen (row 53, column 42, observed) until a
+    movement into a clamp sets it. Movement sent as soon as the firmware
+    enables reporting is not taken (observed: three packets then left it
+    there); once the station is on line it is. So the first park waits
+    until reporting has been on for 2 s [design].
+  - The firmware sends `F4` again about ten times a second. The model
+    clears its movement counters only on the `F4` that turns reporting on,
+    not on these [design]: clearing them cut a park short.
+  - A park or a homing goes out a packet per sample, like any movement,
+    but is not merged with the movement after it.
+  - Checked against the firmware with `mouse at` and `mouse leave`: every
+    cell tried (corners, middle, last column and row) is hit exactly; from
+    power-on the pointer sits in the parking cell; each return reaches its
+    cell in one or two packets; a fast sweep of 150 positions in a second
+    ends on the right cell with nothing queued.
 - What the terminal reports to the controller, and how the built-in
   controller switches button events on, is in `docs/twinax-bridge.md`,
   "Pointing device". With `--twinax-host wsc` a left press moves the local

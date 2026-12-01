@@ -23,6 +23,7 @@ void Ps2Mouse::defaults() {
     rate_ = 100;
     resolution_ = 2;
     acc_x_ = acc_y_ = 0;
+    jump_x_ = jump_y_ = 0;
 }
 
 void Ps2Mouse::power_on() {
@@ -42,10 +43,14 @@ uint8_t Ps2Mouse::read_output() {
 }
 
 void Ps2Mouse::queue_packet() {
-    const int dx = std::max(-255, std::min(255, acc_x_));
-    const int dy = std::max(-255, std::min(255, acc_y_));
-    acc_x_ -= dx;
-    acc_y_ -= dy;
+    // A jump still under way goes first (jump()).
+    const bool jumping = jump_x_ || jump_y_;
+    int& ax = jumping ? jump_x_ : acc_x_;
+    int& ay = jumping ? jump_y_ : acc_y_;
+    const int dx = std::max(-255, std::min(255, ax));
+    const int dy = std::max(-255, std::min(255, ay));
+    ax -= dx;
+    ay -= dy;
     uint8_t b0 = uint8_t(0x08 | (buttons_ & 7));
     if (dx < 0) b0 |= 0x10;
     if (dy < 0) b0 |= 0x20;
@@ -68,16 +73,17 @@ void Ps2Mouse::move(int dx, int dy, unsigned buttons) {
 }
 
 void Ps2Mouse::jump(int dx, int dy) {
-    // Movement not yet reported is dropped: this one replaces it.
-    acc_x_ = dx;
-    acc_y_ = -dy;
-    if (!reporting()) return;
-    while ((acc_x_ || acc_y_) && out_.size() + 3 <= kMaxQueue) queue_packet();
+    // Movement not yet reported is dropped: this one replaces it. It goes out
+    // a packet per sample, like any movement, but is not merged with what
+    // comes after it.
+    acc_x_ = acc_y_ = 0;
+    jump_x_ = dx;
+    jump_y_ = -dy;
 }
 
 bool Ps2Mouse::sample() {
     if (!reporting()) return false;
-    if (!acc_x_ && !acc_y_ && buttons_ == reported_buttons_) return false;
+    if (!acc_x_ && !acc_y_ && !jump_x_ && !jump_y_ && buttons_ == reported_buttons_) return false;
     if (out_.size() + 3 > kMaxQueue) return false;   // movement stays accumulated
     queue_packet();
     return true;
@@ -97,6 +103,7 @@ void Ps2Mouse::host_write(uint8_t b) {
     LOG_DEBUG("mouse", "command %02X", b);
     switch (b) {
     case 0xFF:   // reset
+        ++resets_;
         out_.clear();
         defaults();
         reply(kAck);
@@ -115,8 +122,12 @@ void Ps2Mouse::host_write(uint8_t b) {
         reply(kAck);
         break;
     case 0xF4:   // enable data reporting
+        // Reporting starts from zero; an F4 while already reporting (the
+        // 3486/3487 firmware sends one about every tenth of a second) keeps
+        // the movement not yet reported [design: otherwise a movement the
+        // host side is still sending, e.g. a park, is cut short].
+        if (!enabled_) acc_x_ = acc_y_ = jump_x_ = jump_y_ = 0;
         enabled_ = true;
-        acc_x_ = acc_y_ = 0;
         reply(kAck);
         break;
     case 0xF3:   // set sample rate (argument follows)
