@@ -174,6 +174,7 @@ private:
     int next_input_field(int from_addr, bool forward) const;
     void lock_keyboard();
     KeyResult post_error(uint16_t code);
+    void enter_error_state();
     void restore_error_line();
     KeyResult field_exit(Key how);
     void advance_after_field(int field_idx);
@@ -207,9 +208,17 @@ private:
     bool message_waiting_ = false;
     ErrorState error_ = ErrorState::None;
     uint16_t error_code_ = 0;
+    // Operator error state. The host may write to the screen while it lasts
+    // (a 5494 rejects that with a contention error, FR 15-6 and 15-8, which
+    // TN5250 cannot resolve, so the engine accepts it [design]); Reset then
+    // keeps what the host did: its keyboard lock, and its writes to the
+    // error row, which go to the saved line while the error shows.
     bool locked_before_error_ = true;
-    bool unlock_after_reset_ = false;
+    bool unlock_after_reset_ = false;      // CC1 unlock deferred (FR 15-10 note 3)
+    bool unlock_after_reset_move_ = true;  // ... and its cursor move (CC1 bit 1 off)
+    int active_error_row_ = -1;            // row the error is shown on, -1 none
     std::vector<Cell> saved_error_line_;
+    bool host_writing_ = false;            // in WTD or Roll: error-row writes are redirected
     bool fer_wait_ = false;           // Field Exit required at the last position
 
     uint8_t read_cmd_ = 0;            // pending 42 / 52 / 82, or 0

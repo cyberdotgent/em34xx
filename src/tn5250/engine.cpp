@@ -100,7 +100,16 @@ private:
     bool ok_ = true;
 };
 
-constexpr uint8_t kImageVersion = 1;
+// Sets a flag for the life of a scope (exceptions included).
+struct HostWriting {
+    bool& flag;
+    explicit HostWriting(bool& f) : flag(f) { flag = true; }
+    ~HostWriting() { flag = false; }
+    HostWriting(const HostWriting&) = delete;
+    HostWriting& operator=(const HostWriting&) = delete;
+};
+
+constexpr uint8_t kImageVersion = 2;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
 constexpr size_t kMaxImageSize = kMaxRecordData - 4;
@@ -154,6 +163,11 @@ Engine::Engine(EngineOptions options) : opt_(std::move(options)) {
 // Screen primitives
 
 void Engine::set_ch(int addr, uint8_t ch) {
+    if (host_writing_ && error_ != ErrorState::None && addr / cols_ == error_row() &&
+        int(saved_error_line_.size()) == cols_) {
+        saved_error_line_[size_t(addr % cols_)].ch = ch;   // shown after Reset
+        return;
+    }
     Cell& c = cells_[size_t(addr)];
     if (c.ch == ch) return;
     c.ch = ch;
@@ -162,6 +176,13 @@ void Engine::set_ch(int addr, uint8_t ch) {
 }
 
 void Engine::set_ext(int addr, uint8_t primary, uint8_t color) {
+    if (host_writing_ && error_ != ErrorState::None && addr / cols_ == error_row() &&
+        int(saved_error_line_.size()) == cols_) {
+        Cell& s = saved_error_line_[size_t(addr % cols_)];
+        s.ext_primary = primary;
+        s.ext_color = color;
+        return;
+    }
     Cell& c = cells_[size_t(addr)];
     if (c.ext_primary == primary && c.ext_color == color) return;
     c.ext_primary = primary;
@@ -244,6 +265,9 @@ void Engine::set_system_available(bool on) {
 }
 
 int Engine::error_row() const {
+    // While an error shows, its row stays the error row even if an SOH
+    // selects another (a 5494 rejects such an SOH, FR 15-8).
+    if (error_ != ErrorState::None && active_error_row_ >= 0 && active_error_row_ < rows_) return active_error_row_;
     if (error_row_header_ >= 1 && error_row_header_ <= rows_) return error_row_header_ - 1;
     return rows_ - 1;
 }
@@ -432,6 +456,7 @@ void Engine::cmd_clear_unit(int r, int c) {
     error_ = ErrorState::None;
     error_code_ = 0;
     unlock_after_reset_ = false;
+    active_error_row_ = -1;
     saved_error_line_.clear();
     fer_wait_ = false;
     read_cmd_ = 0;
@@ -447,8 +472,7 @@ void Engine::cmd_clear_format_table() {
     soh_flags_ = 0;
     resequence_ = 0;
     pf_no_data_ = 0;
-    locked_ = true;
-    insert_ = false;
+    lock_keyboard();
     read_cmd_ = 0;
     pending_aid_ = 0;
     fer_wait_ = false;
@@ -487,7 +511,9 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
     // FR Table 44.
     if (cc1 & 0x08) {
         if (error_ != ErrorState::None) {
-            unlock_after_reset_ = true;  // deferred until Error Reset
+            // Deferred until Error Reset, all of it (FR 15-10 note 3).
+            unlock_after_reset_ = true;
+            unlock_after_reset_move_ = !(cc1 & 0x40);
         } else if (locked_) {
             locked_ = false;
             pending_aid_ = 0;
@@ -505,6 +531,7 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
 }
 
 void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
+    const HostWriting writing(host_writing_);
     auto need = [&](size_t n) {
         if (i + n > d.size()) throw Error{kSensePrematureEnd};
     };
@@ -726,14 +753,9 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
         i += 2;
         if (sc < 0 || ec <= sc || ec >= cols_) throw Error{kSenseWecwRowCol};
     }
-    const int row = error_row();
     count_cells(size_t(cols_));
-    if (error_ == ErrorState::None) {
-        saved_error_line_.assign(cells_.begin() + row * cols_, cells_.begin() + (row + 1) * cols_);
-        locked_before_error_ = locked_;
-        unlock_after_reset_ = false;
-    }
-    error_ = ErrorState::PreHelp;
+    enter_error_state();
+    const int row = error_row();
     error_code_ = 0;
     insert_ = false;
     pending_aid_ = 0;
@@ -776,6 +798,7 @@ void Engine::cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1) {
 }
 
 void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
+    const HostWriting writing(host_writing_);
     const int n = b1 & 0x1F;
     const bool down = (b1 & 0x80) != 0;
     if (top == 0 || bottom > rows_ || top >= bottom || n > bottom - top) throw Error{kSenseRollParam};
@@ -942,6 +965,7 @@ std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool imm
 //   'T' '3' '4' 'S' version length(2, whole image)
 //   rows cols(2) cursor(2) ic(2, FFFF none)
 //   locked insert blink error error_code(2) locked_before_error unlock_after_reset
+//   unlock_after_reset_move active_error_row(FF none)
 //   soh_flags resequence error_row pf_no_data(3) read_cmd pending_aid aid_cursor(2)
 //   field count(2) { start(2) length(2) ffw(2) attr fcw_count fcw(2)... }
 //   RLE(ch plane) RLE(ext primary) RLE(ext colour)
@@ -962,6 +986,8 @@ std::vector<uint8_t> Engine::save_image() const {
     put16(v, error_code_);
     v.push_back(locked_before_error_);
     v.push_back(unlock_after_reset_);
+    v.push_back(unlock_after_reset_move_);
+    v.push_back(active_error_row_ < 0 ? 0xFF : uint8_t(active_error_row_));
     v.push_back(soh_flags_);
     v.push_back(resequence_);
     v.push_back(uint8_t(error_row_header_));
@@ -1018,6 +1044,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const uint16_t err_code = uint16_t(rd.u16());
     const bool lbe = rd.u8() != 0;
     const bool uar = rd.u8() != 0;
+    const bool uarm = rd.u8() != 0;
+    const uint8_t aer = rd.u8();
     const uint8_t sohf = rd.u8();
     const uint8_t reseq = rd.u8();
     const int erow = rd.u8();
@@ -1028,7 +1056,7 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const uint8_t paid = rd.u8();
     const int pcur = int(rd.u16());
     const unsigned nf = rd.u16();
-    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2) return false;
+    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2 || (aer != 0xFF && aer >= r)) return false;
     std::vector<Field> fields;
     for (unsigned k = 0; k < nf; ++k) {
         Field f;
@@ -1072,6 +1100,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     error_code_ = err_code;
     locked_before_error_ = lbe;
     unlock_after_reset_ = uar;
+    unlock_after_reset_move_ = uarm;
+    active_error_row_ = aer == 0xFF ? -1 : int(aer);
     soh_flags_ = sohf;
     resequence_ = reseq;
     error_row_header_ = erow;
@@ -1129,16 +1159,28 @@ void Engine::lock_keyboard() {
         changed();
     }
     insert_ = false;
+    if (error_ != ErrorState::None) {
+        // The host locked the keyboard during the error: it stays locked
+        // after Reset, and an earlier deferred unlock is superseded.
+        locked_before_error_ = true;
+        unlock_after_reset_ = false;
+    }
 }
 
-KeyResult Engine::post_error(uint16_t code) {
-    const int row = error_row();
+void Engine::enter_error_state() {
     if (error_ == ErrorState::None) {
+        const int row = error_row();
         saved_error_line_.assign(cells_.begin() + row * cols_, cells_.begin() + (row + 1) * cols_);
         locked_before_error_ = locked_;
         unlock_after_reset_ = false;
+        active_error_row_ = row;
     }
     error_ = ErrorState::PreHelp;
+}
+
+KeyResult Engine::post_error(uint16_t code) {
+    enter_error_state();
+    const int row = error_row();
     error_code_ = code;
     insert_ = false;
     ++alarms_;
@@ -1155,21 +1197,25 @@ KeyResult Engine::post_error(uint16_t code) {
 
 void Engine::restore_error_line() {
     const int row = error_row();
-    if (int(saved_error_line_.size()) == cols_)
-        for (int c = 0; c < cols_; ++c) {
-            const Cell& s = saved_error_line_[size_t(c)];
-            set_ch(row * cols_ + c, s.ch);
-            set_ext(row * cols_ + c, s.ext_primary, s.ext_color);
-        }
+    const std::vector<Cell> saved = std::move(saved_error_line_);
     saved_error_line_.clear();
     error_ = ErrorState::None;
     error_code_ = 0;
+    active_error_row_ = -1;
+    if (int(saved.size()) == cols_)
+        for (int c = 0; c < cols_; ++c) {
+            const Cell& s = saved[size_t(c)];
+            set_ch(row * cols_ + c, s.ch);
+            set_ext(row * cols_ + c, s.ext_primary, s.ext_color);
+        }
     locked_ = locked_before_error_;
     if (unlock_after_reset_) {
-        // The deferred CC1 unlock (FR Table 44 note 3). The cursor stays
-        // where the error left it, typically on the field in error [design].
+        // The deferred CC1 unlock, the whole process (FR 15-10 note 3):
+        // unlock, clear any AID, and move the cursor to the IC position or
+        // the first input field, unless CC1 bit 1 said not to.
         locked_ = false;
         pending_aid_ = 0;
+        if (unlock_after_reset_move_) set_cursor(home_address());
     }
     unlock_after_reset_ = false;
     refresh_attrs();

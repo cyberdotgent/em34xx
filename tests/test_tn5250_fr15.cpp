@@ -46,3 +46,57 @@ TEST_CASE("FR 15-105/106: a read's control characters act after the held AID is 
     CHECK_FALSE(h.e.fields()[0].mdt());
     CHECK(h.e.take_alarms() == 1);
 }
+
+TEST_CASE("FR 15-8, 15-17: a keyboard lock the host sets during an operator error survives Reset") {
+    Host h;
+    h.write(unlocked_field_screen());
+    CHECK(h.e.key_function(Key::FieldMinus) == KeyResult::Error);   // alpha field: operator error
+    REQUIRE(h.e.indicators().error == ErrorState::PreHelp);
+    h.write({0x04, 0x11, 0x20, 0x00});                               // WTD, CC0 001: lock
+    CHECK(h.out.empty());
+    CHECK(h.e.key_function(Key::Reset) == KeyResult::Accepted);
+    CHECK(h.e.indicators().error == ErrorState::None);
+    CHECK(h.e.indicators().keyboard_locked);                         // the host's lock stands
+}
+
+TEST_CASE("FR 15-8: host text written to the error row during an error shows after Reset") {
+    Host h;
+    h.write(unlocked_field_screen());
+    h.e.key_function(Key::FieldMinus);
+    REQUIRE(h.e.indicators().error == ErrorState::PreHelp);
+    const uint8_t code_digit = h.e.cell(23, 1).ch;
+    h.write(cat({{0x04, 0x11, 0x00, 0x00, 0x11, 0x18, 0x0A}, eb("HOST")}));   // row 24 col 10
+    CHECK(h.e.cell(23, 1).ch == code_digit);    // the error still shows
+    CHECK(h.row(23).find("HOST") == std::string::npos);
+    h.e.key_function(Key::Reset);
+    CHECK(h.row(23) == "         HOST");
+}
+
+TEST_CASE("FR 15-8: an SOH does not move the error row while an error shows") {
+    Host h;
+    h.write(unlocked_field_screen());
+    h.e.key_function(Key::FieldMinus);
+    REQUIRE(h.e.error_row() == 23);
+    // A new SOH selecting row 10 as the error row (and keeping the keyboard
+    // as it is: CC0 0, CC1 0).
+    h.write({0x04, 0x11, 0x00, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x0A});
+    CHECK(h.e.error_row() == 23);
+    CHECK(h.e.cell(23, 0).ch == 0x21);          // the error is still on row 24
+    h.e.key_function(Key::Reset);
+    CHECK(h.row(23).empty());                   // row 24 restored, not row 10
+    CHECK(h.e.error_row() == 9);                // from now on the SOH's row
+}
+
+TEST_CASE("FR 15-10 note 3: an unlock deferred by an error moves the cursor on Reset") {
+    Host h;
+    h.write(unlocked_field_screen());
+    h.type("AB");
+    h.e.key_function(Key::FieldMinus);
+    REQUIRE(h.e.indicators().error == ErrorState::PreHelp);
+    h.write({0x04, 0x11, 0x20, 0x08, 0x13, 0x05, 0x05});   // lock, IC 5,5, unlock (deferred)
+    CHECK(h.e.indicators().error == ErrorState::PreHelp);
+    h.e.key_function(Key::Reset);
+    CHECK_FALSE(h.e.indicators().keyboard_locked);
+    CHECK(h.e.cursor_row() == 4);
+    CHECK(h.e.cursor_col() == 4);
+}
