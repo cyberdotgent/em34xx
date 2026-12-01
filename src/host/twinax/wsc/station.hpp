@@ -35,7 +35,12 @@ struct WscTiming {
     uint64_t idle_poll_ns = 25'000'000;      // per online station
     uint64_t absent_probe_ns = 500'000'000;  // per absent address
     uint64_t busy_repoll_ns = 200'000;       // while waiting for not busy
-    uint64_t busy_timeout_ns = 50'000'000;   // then the station is treated as failed
+    // Busy this long, the station is treated as failed. A printer may stay
+    // busy up to 8.16 s after a command [doc PAI 3.8]; a 3486/3487's
+    // display, which shares the terminal's processor with its printer port,
+    // stays busy past 50 ms while the terminal formats print data
+    // [observed: lost every few seconds while printing with 50 ms].
+    uint64_t busy_timeout_ns = 8'160'000'000ULL;
     unsigned no_response_limit = 3;          // consecutive misses before Absent
     size_t printer_chunk = 256;              // SCS bytes per Activate Write [hyp]
     // After a chunk, the printer's status is not trusted for this long: a
