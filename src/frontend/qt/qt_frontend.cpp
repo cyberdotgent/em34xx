@@ -348,7 +348,11 @@ protected:
     // on; a release always is.
     void mouseMoveEvent(QMouseEvent* e) override {
         double fx = 0.0, fy = 0.0;
-        if (!raster_point(e->position(), fx, fy)) return;
+        if (!raster_point(e->position(), fx, fy)) {
+            if (over_picture_) pointer_left();   // onto the border: as leaving
+            return;
+        }
+        over_picture_ = true;
         const unsigned buttons = mouse_buttons_;
         emu_.with_machine([&](Machine& m) {
             if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
@@ -359,11 +363,10 @@ protected:
     // A double click arrives as press, release, double-click, release: the
     // terminal times its own double click, so the second press is a press.
     void mouseDoubleClickEvent(QMouseEvent* e) override { mouse_button(e, true); }
+    // The terminal's pointer goes to the text cursor (one cursor shows) and
+    // is homed again when the host's comes back.
     void leaveEvent(QEvent* e) override {
-        // Back over the picture, the terminal's pointer is homed again.
-        emu_.with_machine([&](Machine& m) {
-            if (PointerSink* p = m.pointer()) p->pointer_left();
-        });
+        pointer_left();
         QWidget::leaveEvent(e);
     }
     void paintEvent(QPaintEvent*) override {
@@ -380,6 +383,12 @@ protected:
     }
 
 private:
+    void pointer_left() {
+        over_picture_ = false;
+        emu_.with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_left();
+        });
+    }
     void mouse_button(QMouseEvent* e, bool down) {
         const unsigned bit = e->button() == Qt::LeftButton     ? 1u
                              : e->button() == Qt::RightButton  ? 2u
@@ -485,6 +494,7 @@ private:
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
     unsigned mouse_buttons_ = 0;   // 1 left, 2 right, 4 middle, as sent
+    bool over_picture_ = false;    // the host's pointer, as last seen
 };
 
 // Text from a profile file, for a message box: no control characters (a

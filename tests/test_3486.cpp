@@ -551,10 +551,18 @@ TEST_CASE("PS/2 mouse: reset, identification and movement packets") {
     m.sample();
     CHECK(take() == "08 00 00 ");
 
-    // jump: at once, as packets, in place of movement not yet reported.
+    // jump: in place of movement not yet reported, a packet per sample, and
+    // not merged with movement that comes after it.
     m.move(50, 0, 0);
     m.jump(-300, -10);
-    CHECK(take() == "18 01 0A 18 D3 00 ");   // -255 left, 10 up; then -45
+    CHECK_FALSE(m.has_output());
+    m.move(4, 0, 0);
+    m.sample();
+    CHECK(take() == "18 01 0A ");   // -255 left, 10 up
+    m.sample();
+    CHECK(take() == "18 D3 00 ");   // -45
+    m.sample();
+    CHECK(take() == "08 04 00 ");   // then the movement after it
     CHECK_FALSE(m.sample());
 }
 
@@ -585,6 +593,16 @@ TEST_CASE("pointer follower: home, then the difference; counts per cell") {
     CHECK(st.home);
     CHECK(st.dx == 0);
     CHECK(st.dy == 0);
+    // Parked: pushed past the bottom right clamp, then back over the screen
+    // with one movement from there, no homing (nothing drawn at the top left).
+    REQUIRE(f.park(s, st));
+    CHECK(st.home);
+    CHECK(st.home_dx == 474 + 256);
+    CHECK(st.home_dy == 207 + 256);
+    REQUIRE(f.follow(10.5 / 80, 5.5 / 25, s, st));
+    CHECK_FALSE(st.home);
+    CHECK(st.dx == 63 - 474);
+    CHECK(st.dy == 49 - 207);
     // Another screen size: homed again.
     REQUIRE(f.follow(0.0, 0.0, ScreenCells{132, 27, 28}, st));
     CHECK(st.home);

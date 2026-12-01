@@ -9,6 +9,22 @@ namespace em34xx {
 int PointerFollower::count_x(double col) { return int(std::floor(col * kCountsPerCol)); }
 int PointerFollower::count_y(double row) { return int(std::floor(row * kCountsPerRow)); }
 
+bool PointerFollower::park(const ScreenCells& s, Step& out) {
+    out = Step();
+    if (s.cols <= 0 || s.rows <= 0 || s.total_rows < s.rows) return false;
+    const int max_x = (s.cols - 1) * kCountsPerCol;
+    const int max_y = (s.rows - 1) * kCountsPerRow;
+    // Past the clamp by more than one packet's worth, as when homing.
+    out.home = true;
+    out.home_dx = max_x + 256;
+    out.home_dy = max_y + 256;
+    x_ = max_x;
+    y_ = max_y;
+    known_ = true;
+    homed_ = s;
+    return true;
+}
+
 bool PointerFollower::follow(double fx, double fy, const ScreenCells& s, Step& out) {
     out = Step();
     if (s.cols <= 0 || s.rows <= 0 || s.total_rows < s.rows) return false;

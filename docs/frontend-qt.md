@@ -318,11 +318,13 @@ the host's mouse to it. While the host's pointer is over the picture (the
 raster, not the tube's border or the black around it) the terminal's
 pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
 emulated mouse still sends only relative movement, worked out from where
-the terminal's pointer is); elsewhere it stays put. The mapping goes
+the terminal's pointer is). When the host's pointer leaves the picture
+(onto the border, or out of the window) the terminal's is parked in the
+bottom right cell of the main window, and comes straight back from there:
+the firmware always draws it, so it cannot be hidden. The mapping goes
 through the letterboxing, the device pixel ratio and the tube's border, so
-it is meant to hold at any window size, zoom and scale factor. Leaving the screen
-widget homes the terminal's pointer again on the way back, which corrects
-any drift. The left, right and middle buttons are passed on; a press
+it is meant to hold at any window size, zoom and scale factor. The left,
+right and middle buttons are passed on; a press
 outside the picture is not, a release always is. A double click is passed
 on as two presses: the terminal times its own double click. The host's
 pointer is neither hidden nor confined. The option is kept across a switch

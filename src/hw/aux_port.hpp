@@ -52,7 +52,11 @@ public:
     Ps2Mouse& mouse() { return mouse_; }
     void pointer_event(int dx, int dy, unsigned buttons) override;
     void pointer_at(double fx, double fy, unsigned buttons) override;
-    void pointer_left() override { follower_.lost(); }
+    // The host's pointer left the screen: the terminal's pointer is parked in
+    // the bottom right cell of the main window until it comes back [design:
+    // the firmware always draws its pointer (observed: it stays after a pause
+    // and a keystroke), and parked on a block cursor the two cancel out].
+    void pointer_left() override;
     // The screen's size in cells, for pointer_at (the display's geometry).
     void set_screen_cells(std::function<ScreenCells()> f) { screen_cells_ = std::move(f); }
 
@@ -80,6 +84,17 @@ private:
     bool has_mouse_ = false;
     Ps2Mouse mouse_;
     PointerFollower follower_;
+    bool parked_ = true;          // not following the host's pointer
+    bool park_pending_ = true;    // parked_, and not moved there yet
+    uint64_t mouse_resets_ = 0;   // as last seen
+    // Reporting has been on this long (cycles, saturating). The firmware
+    // takes no movement for a while after it enables reporting: the pointer
+    // is not parked before kParkAfterEnableMs [observed: a park sent at once
+    // left the pointer off the screen; one sent once the station is on line
+    // works].
+    static constexpr uint64_t kParkAfterEnableMs = 2000;
+    uint64_t reporting_cycles_ = 0;
+    void park();
     std::function<ScreenCells()> screen_cells_;
     uint64_t clock_hz_;
     uint64_t byte_cycles_;

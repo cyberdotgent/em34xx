@@ -35,6 +35,9 @@ void AuxPort::reset() {
     if (ic_) ic_->lower(GateArrayInterrupts::Source::Aux);
     if (has_mouse_) mouse_.power_on();
     follower_.lost();
+    parked_ = true;
+    park_pending_ = true;
+    reporting_cycles_ = 0;
     sample_left_ = 0;
 }
 
@@ -103,8 +106,27 @@ void AuxPort::pointer_event(int dx, int dy, unsigned buttons) {
     mouse_.move(dx, dy, buttons);
 }
 
+void AuxPort::pointer_left() {
+    parked_ = true;
+    park_pending_ = true;   // at the next sample
+}
+
+void AuxPort::park() {
+    if (!screen_cells_ || !mouse_.reporting()) return;   // again at the next sample
+    if (reporting_cycles_ < clock_hz_ / 1000 * kParkAfterEnableMs) return;
+    const ScreenCells s = screen_cells_();
+    PointerFollower::Step step;
+    if (!follower_.park(s, step)) return;
+    mouse_.jump(step.home_dx, step.home_dy);
+    park_pending_ = false;
+}
+
 void AuxPort::pointer_at(double fx, double fy, unsigned buttons) {
     if (!has_mouse_) return;
+    // Back over the screen: straight from the parking cell (its position is
+    // known, so no homing).
+    parked_ = false;
+    park_pending_ = false;
     PointerFollower::Step step;
     if (!screen_cells_ || !follower_.follow(fx, fy, screen_cells_(), step)) {
         mouse_.move(0, 0, buttons);
@@ -116,9 +138,19 @@ void AuxPort::pointer_at(double fx, double fy, unsigned buttons) {
 
 void AuxPort::tick(uint64_t cycles) {
     if (!has_mouse_) return;
+    if (!mouse_.reporting() || mouse_.resets() != mouse_resets_) reporting_cycles_ = 0;
+    else if (reporting_cycles_ < UINT64_MAX - cycles) reporting_cycles_ += cycles;
     // The mouse's sample clock: a report a period at most (stream mode).
     const uint64_t period = clock_hz_ / mouse_.sample_rate();
     if (cycles >= sample_left_) {
+        if (mouse_.resets() != mouse_resets_) {
+            // The firmware reset the mouse: where it keeps the pointer now
+            // is not known. Home it, and park it again if it is parked.
+            mouse_resets_ = mouse_.resets();
+            follower_.lost();
+            if (parked_) park_pending_ = true;
+        }
+        if (park_pending_) park();
         mouse_.sample();
         sample_left_ = period;
     } else {
