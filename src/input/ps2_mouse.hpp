@@ -28,8 +28,19 @@ public:
     uint8_t read_output();
 
     // The user moved the mouse (counts; dy positive = towards the user, as
-    // host window systems report it) or changed the buttons.
+    // host window systems report it) or changed the buttons. Movement adds
+    // up until the next report (sample()).
     void move(int dx, int dy, unsigned buttons);
+    // In stream mode the mouse reports at most once per sample period
+    // (sample_rate() a second), with the movement since the last report;
+    // only when something changed. The port calls this once a period.
+    // True when a packet was queued.
+    bool sample();
+    unsigned sample_rate() const { return rate_ ? rate_ : 100; }
+    // A movement sent at once, as packets of up to 255 counts, in place of
+    // any movement not yet reported: for the host side to push the
+    // terminal's pointer against its limits (PointerFollower).
+    void jump(int dx, int dy);
 
     bool reporting() const { return enabled_ && !remote_; }
     uint64_t packets() const { return packets_; }
@@ -50,6 +61,7 @@ private:
     uint8_t resolution_ = 2;
     int acc_x_ = 0, acc_y_ = 0;
     unsigned buttons_ = 0;
+    unsigned reported_buttons_ = 0;   // in the last packet
     uint64_t packets_ = 0;
     uint64_t commands_ = 0;
 };

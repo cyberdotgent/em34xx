@@ -341,21 +341,18 @@ protected:
         release_keys();
         QWidget::focusOutEvent(e);
     }
-    // The terminal's own pointing device, when one is plugged in (--mouse):
-    // relative movement and the three buttons, as in the SDL front end. The
-    // host's pointer is not hidden or confined, so the two drift apart.
+    // The terminal's own pointing device, when one is plugged in (--mouse).
+    // Its pointer follows the host's while the host's is over the picture
+    // (PointerSink::pointer_at; the mouse still sends relative movement), and
+    // stays where it is otherwise. A press outside the picture is not passed
+    // on; a release always is.
     void mouseMoveEvent(QMouseEvent* e) override {
-        const QPointF pos = e->position();
-        if (have_mouse_pos_) {
-            mouse_x_ += pos.x() - mouse_pos_.x();
-            mouse_y_ += pos.y() - mouse_pos_.y();
-        }
-        mouse_pos_ = pos;
-        have_mouse_pos_ = true;
-        const int dx = int(mouse_x_), dy = int(mouse_y_);
-        mouse_x_ -= dx;
-        mouse_y_ -= dy;
-        if (dx || dy) send_pointer(dx, dy);
+        double fx = 0.0, fy = 0.0;
+        if (!raster_point(e->position(), fx, fy)) return;
+        const unsigned buttons = mouse_buttons_;
+        emu_.with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+        });
     }
     void mousePressEvent(QMouseEvent* e) override { mouse_button(e, true); }
     void mouseReleaseEvent(QMouseEvent* e) override { mouse_button(e, false); }
@@ -363,7 +360,10 @@ protected:
     // terminal times its own double click, so the second press is a press.
     void mouseDoubleClickEvent(QMouseEvent* e) override { mouse_button(e, true); }
     void leaveEvent(QEvent* e) override {
-        have_mouse_pos_ = false;   // re-entering elsewhere is not a movement
+        // Back over the picture, the terminal's pointer is homed again.
+        emu_.with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_left();
+        });
         QWidget::leaveEvent(e);
     }
     void paintEvent(QPaintEvent*) override {
@@ -387,15 +387,33 @@ private:
                                                                : 0u;
         e->accept();
         if (!bit) return;
+        double fx = 0.0, fy = 0.0;
+        const bool inside = raster_point(e->position(), fx, fy);
+        if (down && !inside) return;
+        if (!down && !(mouse_buttons_ & bit)) return;
         if (down) mouse_buttons_ |= bit;
         else mouse_buttons_ &= ~bit;
-        send_pointer(0, 0);
-    }
-    void send_pointer(int dx, int dy) {
         const unsigned buttons = mouse_buttons_;
         emu_.with_machine([&](Machine& m) {
-            if (PointerSink* p = m.pointer()) p->pointer_event(dx, dy, buttons);
+            PointerSink* p = m.pointer();
+            if (!p) return;
+            if (inside) p->pointer_at(fx, fy, buttons);
+            else p->pointer_event(0, 0, buttons);
         });
+    }
+    // A point of the widget (logical pixels) as fractions of the display
+    // raster: the picture is drawn letterboxed at out_w_ x out_h_ device
+    // pixels, the raster inside the tube's border (Framebuffer::border_x/y).
+    // False outside the raster.
+    bool raster_point(const QPointF& pos, double& fx, double& fy) const {
+        if (out_w_ <= 0 || out_h_ <= 0 || fb_.width <= 0 || fb_.height <= 0) return false;
+        const qreal dpr = devicePixelRatioF();
+        const double ox = (pos.x() * dpr - double((px_w_ - out_w_) / 2)) / out_w_;
+        const double oy = (pos.y() * dpr - double((px_h_ - out_h_) / 2)) / out_h_;
+        const double bx = fb_.border_x, by = fb_.border_y;
+        fx = (ox - bx) / (1.0 - 2.0 * bx);
+        fy = (oy - by) / (1.0 - 2.0 * by);
+        return fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0;
     }
 
     void key(QKeyEvent* e) {
@@ -466,10 +484,7 @@ private:
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
-    QPointF mouse_pos_;            // the last position seen, logical pixels
-    bool have_mouse_pos_ = false;
-    double mouse_x_ = 0.0, mouse_y_ = 0.0;   // fractions of a count not sent yet
-    unsigned mouse_buttons_ = 0;             // 1 left, 2 right, 4 middle
+    unsigned mouse_buttons_ = 0;   // 1 left, 2 right, 4 middle, as sent
 };
 
 // Text from a profile file, for a message box: no control characters (a

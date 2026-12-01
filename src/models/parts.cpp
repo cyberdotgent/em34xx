@@ -134,6 +134,10 @@ AuxPort& aux_port(Machine& m, SystemGateArray& sys, DisplayController& display, 
         throw std::runtime_error("unknown pointing device '" + device + "' (none, mouse)");
     }
     display.set_aux_port(&aux);
+    aux.set_screen_cells([&display]() {
+        const DisplayController::Geometry g = display.geometry();
+        return ScreenCells{g.cols, g.rows, g.rows + g.status_rows};
+    });
     return aux;
 }
 

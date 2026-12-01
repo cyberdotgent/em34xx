@@ -80,7 +80,19 @@ struct HostKeyEvent {
 class PointerSink {
 public:
     virtual ~PointerSink() = default;
+    // Relative movement (counts; dy positive down) and the buttons
+    // (1 left, 2 right, 4 middle).
     virtual void pointer_event(int dx, int dy, unsigned buttons) = 0;
+    // Absolute: the host's pointer is over the screen at fx, fy, fractions
+    // [0, 1) of the display raster's width and height (the picture without
+    // the tube's border). The terminal's pointer is moved there.
+    virtual void pointer_at(double fx, double fy, unsigned buttons) {
+        (void)fx;
+        (void)fy;
+        pointer_event(0, 0, buttons);
+    }
+    // The host's pointer left the screen.
+    virtual void pointer_left() {}
 };
 
 class KeyboardSink {

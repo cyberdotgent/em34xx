@@ -512,17 +512,84 @@ TEST_CASE("PS/2 mouse: reset, identification and movement packets") {
 
     // Nothing is reported until the host enables it.
     m.move(5, 5, 0);
+    CHECK_FALSE(m.sample());
     CHECK_FALSE(m.has_output());
     m.host_write(0xF4);
     CHECK(take() == "FA ");
     m.move(3, -2, 0);                // right and away from the user (up)
+    CHECK_FALSE(m.has_output());     // reported at the next sample
+    CHECK(m.sample());
     CHECK(take() == "08 03 02 ");
     m.move(-3, 2, Ps2Mouse::kLeft);  // left and down, button held
+    m.sample();
     CHECK(take() == "39 FD FE ");
     m.move(0, 0, 0);                 // release
+    m.sample();
     CHECK(take() == "08 00 00 ");
     m.move(0, 0, 0);                 // no change, no packet
+    CHECK_FALSE(m.sample());
     CHECK_FALSE(m.has_output());
+
+    // Movement within a sample period adds up into one report.
+    m.move(2, 1, 0);
+    m.move(3, 1, 0);
+    m.move(1, 1, 0);
+    m.sample();
+    CHECK(take() == "28 06 FD ");
+    // More than 255 counts: the rest goes in the next report.
+    m.move(300, 0, 0);
+    m.sample();
+    CHECK(take() == "08 FF 00 ");
+    m.sample();
+    CHECK(take() == "08 2D 00 ");
+
+    // A click within one period: the press goes out as soon as the release
+    // comes, so neither is lost.
+    m.move(0, 0, Ps2Mouse::kLeft);
+    m.move(0, 0, 0);
+    CHECK(take() == "09 00 00 ");
+    m.sample();
+    CHECK(take() == "08 00 00 ");
+
+    // jump: at once, as packets, in place of movement not yet reported.
+    m.move(50, 0, 0);
+    m.jump(-300, -10);
+    CHECK(take() == "18 01 0A 18 D3 00 ");   // -255 left, 10 up; then -45
+    CHECK_FALSE(m.sample());
+}
+
+TEST_CASE("pointer follower: home, then the difference; counts per cell") {
+    PointerFollower f;
+    const ScreenCells s{80, 24, 25};
+    PointerFollower::Step st;
+    // Column 10, row 5 (middles of the cells).
+    REQUIRE(f.follow(10.5 / 80, 5.5 / 25, s, st));
+    CHECK(st.home);
+    CHECK(st.home_dx == -(79 * 6 + 256));
+    CHECK(st.home_dy == -(23 * 9 + 256));
+    CHECK(st.dx == 63);   // 10.5 columns x 6 counts
+    CHECK(st.dy == 49);   // 5.5 rows x 9 counts
+    // Then only the difference.
+    REQUIRE(f.follow(12.5 / 80, 5.5 / 25, s, st));
+    CHECK_FALSE(st.home);
+    CHECK(st.dx == 12);
+    CHECK(st.dy == 0);
+    // The status row and beyond the last column: clamped, as the firmware
+    // clamps (last column 474, last main row 207).
+    REQUIRE(f.follow(0.9999, 24.5 / 25, s, st));
+    CHECK(st.dx == 474 - 75);
+    CHECK(st.dy == 207 - 49);
+    // Away from the screen and back: homed again.
+    f.lost();
+    REQUIRE(f.follow(0.0, 0.0, s, st));
+    CHECK(st.home);
+    CHECK(st.dx == 0);
+    CHECK(st.dy == 0);
+    // Another screen size: homed again.
+    REQUIRE(f.follow(0.0, 0.0, ScreenCells{132, 27, 28}, st));
+    CHECK(st.home);
+    // No size known: nothing to do.
+    CHECK_FALSE(f.follow(0.5, 0.5, ScreenCells{}, st));
 }
 
 TEST_CASE("3486 second serial port with a mouse: bytes both ways, a held line abandons a byte") {
@@ -572,6 +639,7 @@ TEST_CASE("3486 second serial port with a mouse: bytes both ways, a held line ab
     aux.write(1, 0x02);
     CHECK(receive() == 0xFA);
     aux.pointer_event(2, 0, 0);
+    run(10000);   // the mouse's next report: 100 a second until the host sets a rate
     CHECK(receive() == 0x08);
     CHECK(receive() == 0x02);
     CHECK(receive() == 0x00);
