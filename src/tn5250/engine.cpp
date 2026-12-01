@@ -278,7 +278,9 @@ Indicators Engine::indicators() const {
     i.keyboard_locked = locked_;
     i.input_inhibited = locked_ || error_ != ErrorState::None;
     i.insert_mode = insert_;
-    i.cursor_blink = blink_ || error_ != ErrorState::None;
+    // Blinking: CC1, an operator error, or waiting for Field Exit (FR 15-19:
+    // the cursor stays under the last character and blinks).
+    i.cursor_blink = blink_ || error_ != ErrorState::None || fer_wait_;
     i.error = error_;
     i.error_code = error_code_;
     i.clicker = !locked_ && error_ == ErrorState::None;
@@ -554,6 +556,12 @@ void Engine::cmd_clear_unit(int r, int c) {
     fer_wait_ = false;
     read_cmd_ = 0;
     pending_aid_ = 0;
+    // A normal (non-blink, non-reverse, normal intensity) attribute at row
+    // 1, column 2 (FR 15-4). FR also has the cursor blinking and 1,1 taken
+    // as the insert cursor address; neither is done [design]: no host flow
+    // resets the blink, and the IC address would send the cursor to 1,1
+    // instead of the first input field on every later unlock without an IC.
+    cells_[1].ch = 0x20;
     dirty_ = Rect{};
     dirty_.add(0, 0);
     dirty_.add(rows_ - 1, cols_ - 1);
@@ -561,9 +569,12 @@ void Engine::cmd_clear_unit(int r, int c) {
 }
 
 void Engine::cmd_clear_format_table() {
+    // CLEAR UNIT without the screen, attributes, cursor or error state (FR
+    // 15-5/6): the message line goes back to its default too.
     fields_.clear();
     soh_flags_ = 0;
     resequence_ = 0;
+    error_row_header_ = 0;
     pf_no_data_ = 0;
     lock_keyboard();
     read_cmd_ = 0;
@@ -723,7 +734,10 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             need(len);
             const uint8_t* h = &d[i];
             i += len;
+            // It clears the format table, which leaves the keyboard locked
+            // until a control character unlocks it (FR 15-8, 15-13).
             fields_.clear();
+            lock_keyboard();
             ic_ = -1;
             soh_flags_ = h[0];
             resequence_ = len >= 3 ? h[2] : 0;

@@ -467,3 +467,27 @@ TEST_CASE("FR 15-17: without an SBA, an SF starts where the last SF's field ende
     REQUIRE(h.e.fields().size() == 2);
     CHECK(h.e.fields()[1].start == h.e.fields()[0].end() + 1);   // after the first field's ending attribute
 }
+
+TEST_CASE("FR 15-4 to 15-19: Clear Unit's attribute, CFT's message line, SOH lock, FER blink") {
+    Host h;
+    h.write({0x04, 0x40});
+    CHECK(h.e.cell(0, 1).ch == 0x20);                 // normal attribute at row 1 column 2
+    // CFT puts the message line back to its default (row 24).
+    h.write({0x04, 0x11, 0x00, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x0A});
+    REQUIRE(h.e.error_row() == 9);
+    h.write({0x04, 0x50});
+    CHECK(h.e.error_row() == 23);
+    // An SOH locks the keyboard (here it was unlocked by the screen first).
+    Host s;
+    s.write(unlocked_field_screen());
+    REQUIRE_FALSE(s.e.indicators().keyboard_locked);
+    s.write({0x04, 0x11, 0x00, 0x00, 0x01, 0x01, 0x00});
+    CHECK(s.e.indicators().keyboard_locked);
+    // Field Exit required: the cursor blinks while it waits.
+    Host f;
+    f.write(unlocked_field_screen(0x4040));
+    f.type("ABCDE");
+    CHECK(f.e.indicators().cursor_blink);
+    f.e.key_function(Key::FieldExit);
+    CHECK_FALSE(f.e.indicators().cursor_blink);
+}
