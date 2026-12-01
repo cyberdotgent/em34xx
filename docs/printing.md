@@ -186,8 +186,18 @@ Open:
     but in this mode it ignores it and emits spaces counting from column 1
     to the target. The count depends only on the move's parameter, which
     arrives correctly, so no hardware or timing the emulation provides can
-    change it. Traced in `54g0010` (the 3487 image); whether other
-    firmware levels behave the same way is not known.
+    change it. Traced in `54g0010` (the 3487 image).
+    The 3486's own level `54G0011` changed this (observed, 2026-12-01:
+    the same test job on the 3487 hardware model with `54G0011`): it uses
+    spaces only when the line is still at its start with nothing pending,
+    and otherwise relative moves that count from where the text ended
+    (`ESC &a+1296H`, `+1008H`, `+720H` after 2, 6 and 10 characters to
+    column 21; `7A`/`BBB` get `+576H` and `+504H`). Relative moves (`34
+    C8`) and literal spaces come out as before. It assumes 72 decipoints a
+    column (10 an inch) while the text prints at the setup's 12, so the
+    columns still drift by 12 decipoints a character; [hypothesis] with
+    "Characters per inch" at System they line up (not tried). A bug fixed
+    between the two levels, as far as this path goes.
   - **Relative PCL moves** `ESC &a+nH` (observed with `DSPLIB` from OS/400,
     which also selected page orientation 3): another firmware mode, chosen
     by the job's page setup. It does count from the current position
