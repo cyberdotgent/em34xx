@@ -56,6 +56,9 @@ BEGIN
             MENUITEM "Zoom &In",                         ID_VIEW_ZOOM_IN
             MENUITEM "Zoom &Out",                        ID_VIEW_ZOOM_OUT
         END
+        MENUITEM SEPARATOR
+        MENUITEM "Output &Tray...\tCtrl+Shift+T",        ID_VIEW_OUTPUT_TRAY
+        MENUITEM SEPARATOR
         POPUP "&Burn-in"
         BEGIN
             MENUITEM "&Off",                             ID_VIEW_BURN_OFF
@@ -92,6 +95,7 @@ BEGIN
     "E", ID_EDIT_CONNECTION, VIRTKEY, CONTROL, SHIFT
     "S", ID_FILE_SAVE,       VIRTKEY, CONTROL, SHIFT
     "D", ID_FILE_DISCONNECT, VIRTKEY, CONTROL, SHIFT
+    "T", ID_VIEW_OUTPUT_TRAY, VIRTKEY, CONTROL, SHIFT
 END
 
 // --- Dialogs --------------------------------------------------------------------
@@ -289,6 +293,30 @@ BEGIN
     LTEXT           "Terminal keys are named as in keymap files (attn, sysrq, reset, enter, fieldexit, f1..f24, ...), or a set-3 code such as 0x5A, none or positional.", -1, 7, 128, 246, 18
     DEFPUSHBUTTON   "OK", IDOK, 139, 151, 54, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 199, 151, 54, 14
+END
+
+// View > Output Tray: modeless and resizable; the controls are laid out in
+// code on WM_SIZE (win32_output_tray.cpp), so their positions here are
+// only a first guess. Its own window class (DefDlgProc), so the dialog
+// centring hook leaves it beside the terminal.
+IDD_OUTPUT_TRAY DIALOGEX 0, 0, 600, 360
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
+CAPTION "Output Tray"
+CLASS "em34xxw.OutputTray"
+FONT 8, "MS Shell Dlg", 400, 0, 1
+BEGIN
+    CONTROL         "", IDC_TRAY_LIST, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 7, 230, 325
+    PUSHBUTTON      "< Pre&vious", IDC_TRAY_PREV, 244, 7, 60, 14
+    CTEXT           "", IDC_TRAY_PAGE_LABEL, 308, 7, 218, 14, SS_CENTERIMAGE | SS_NOPREFIX | SS_ENDELLIPSIS
+    PUSHBUTTON      "&Next >", IDC_TRAY_NEXT, 533, 7, 60, 14
+    CONTROL         "", IDC_TRAY_PAGE, "em34xxw.TrayPage", WS_VSCROLL | WS_BORDER, 244, 25, 349, 307
+    PUSHBUTTON      "&Print...", IDC_TRAY_PRINT, 7, 339, 60, 14
+    PUSHBUTTON      "&Save Raw...", IDC_TRAY_SAVE, 71, 339, 60, 14
+    PUSHBUTTON      "Mark &Read", IDC_TRAY_READ, 135, 339, 60, 14
+    PUSHBUTTON      "Mark &Unread", IDC_TRAY_UNREAD, 199, 339, 60, 14
+    PUSHBUTTON      "&Delete", IDC_TRAY_DELETE, 263, 339, 60, 14
+    PUSHBUTTON      "Clear &Tray...", IDC_TRAY_CLEAR, 327, 339, 60, 14
+    PUSHBUTTON      "Close", IDCANCEL, 533, 339, 60, 14
 END
 
 IDD_ABOUT DIALOGEX 0, 0, 320, 250

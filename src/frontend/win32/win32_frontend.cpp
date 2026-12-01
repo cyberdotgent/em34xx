@@ -6,11 +6,14 @@
 #include "config/profile.hpp"
 #include "frontend/win32/resource.h"
 #include "frontend/win32/win32_dialogs.hpp"
+#include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
 #include "present/display_profile.hpp"
+#include "tray/output_tray.hpp"
+#include "tray/tray_view.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -272,6 +275,9 @@ private:
     void command(int id);
     void update_title();
     void update_status();
+    // Point the printer's output tray at the open profile's (or the unsaved
+    // session's) tray (docs/output-tray.md).
+    void follow_tray();
     void update_ui_state();
     void draw_status_icons(const DRAWITEMSTRUCT& di);
     RECT session_icon_rect(unsigned session) const;
@@ -363,6 +369,7 @@ private:
     bool trust_invalid_ = false;     // the open prompt is the invalid-certificate one
     CurrentProfile cur_;
     std::string last_status_text_;
+    std::string tray_note_;          // "3 new printouts" in the status bar, or ""
     SessionIndicator indicators_[Profile::kMaxSessions];
     unsigned shown_sessions_ = 0;    // orbs laid out in the status bar
     bool toolbar_connected_ = true;  // the Disconnect/Reconnect toggle as shown
@@ -480,6 +487,16 @@ void Win32Frontend::create_bars() {
         ti.lpszText = const_cast<wchar_t*>(L"");
         SendMessageW(tips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
     }
+    {
+        TOOLINFOW ti;
+        ZeroMemory(&ti, sizeof ti);
+        ti.cbSize = sizeof ti;
+        ti.uFlags = TTF_SUBCLASS;
+        ti.hwnd = status_;
+        ti.uId = Profile::kMaxSessions;   // the output tray's note
+        ti.lpszText = const_cast<wchar_t*>(L"Open the output tray");
+        SendMessageW(tips_, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    }
     SendMessageW(tips_, TTM_SETMAXTIPWIDTH, 0, 600);
     build_toolbar_images();
     static std::vector<std::wstring> texts;   // TB_ADDBUTTONS copies the strings
@@ -524,9 +541,35 @@ void Win32Frontend::layout() {
     const int n = int(shown_sessions_);
     const int icons = n * (2 * status_icon_ + status_gap(dpi_)) + (n - 1) * status_session_gap(dpi_) +
                       scale_px(8, dpi_) + GetSystemMetrics(SM_CXVSCROLL);
-    const int parts[2] = {std::max(1, w - icons), -1};
-    SendMessageW(status_, SB_SETPARTS, 2, reinterpret_cast<LPARAM>(parts));
-    SendMessageW(status_, SB_SETTEXTW, 1 | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
+    // Between them, "3 new printouts" when the output tray has unread
+    // jobs (a click opens it); no width otherwise.
+    int note = 0;
+    if (!tray_note_.empty()) {
+        const std::wstring wn = widen(tray_note_);
+        if (HDC dc = GetDC(status_)) {
+            const HGDIOBJ old = SelectObject(dc, font_ ? static_cast<HGDIOBJ>(font_) : GetStockObject(DEFAULT_GUI_FONT));
+            SIZE size{0, 0};
+            GetTextExtentPoint32W(dc, wn.c_str(), int(wn.size()), &size);
+            SelectObject(dc, old);
+            ReleaseDC(status_, dc);
+            note = size.cx + scale_px(16, dpi_);
+        }
+    }
+    const int right = std::max(1, w - icons);
+    const int parts[3] = {std::max(1, right - note), right, -1};
+    SendMessageW(status_, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
+    SendMessageW(status_, SB_SETTEXTW, 1 | (tray_note_.empty() ? SBT_NOBORDERS : 0),
+                 reinterpret_cast<LPARAM>(widen(tray_note_).c_str()));
+    SendMessageW(status_, SB_SETTEXTW, 2 | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
+    {
+        TOOLINFOW ti;
+        ZeroMemory(&ti, sizeof ti);
+        ti.cbSize = sizeof ti;
+        ti.hwnd = status_;
+        ti.uId = Profile::kMaxSessions;
+        if (!tray_note_.empty()) SendMessageW(status_, SB_GETRECT, 1, reinterpret_cast<LPARAM>(&ti.rect));
+        SendMessageW(tips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
+    }
     for (unsigned i = 0; i < Profile::kMaxSessions; ++i) {
         TOOLINFOW ti;
         ZeroMemory(&ti, sizeof ti);
@@ -549,7 +592,7 @@ unsigned Win32Frontend::session_count() const {
 
 RECT Win32Frontend::session_icon_rect(unsigned session) const {
     RECT part{};
-    SendMessageW(status_, SB_GETRECT, 1, reinterpret_cast<LPARAM>(&part));
+    SendMessageW(status_, SB_GETRECT, 2, reinterpret_cast<LPARAM>(&part));
     const int pair = 2 * status_icon_ + status_gap(dpi_);
     const int x0 = part.left + scale_px(4, dpi_) + int(session) * (pair + status_session_gap(dpi_));
     const int y0 = part.top + std::max(0, int(part.bottom - part.top - status_icon_) / 2);
@@ -557,7 +600,7 @@ RECT Win32Frontend::session_icon_rect(unsigned session) const {
 }
 
 void Win32Frontend::draw_status_icons(const DRAWITEMSTRUCT& di) {
-    if (!status_images_) return;
+    if (!status_images_ || di.itemID != 2) return;
     for (unsigned i = 0; i < shown_sessions_; ++i) {
         const RECT r = session_icon_rect(i);
         ImageList_Draw(status_images_, indicators_[i].orb, di.hDC, r.left, r.top, ILD_TRANSPARENT);
@@ -876,6 +919,14 @@ void Win32Frontend::update_status() {
         last_status_text_ = text;
         SendMessageW(status_, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(widen(text).c_str()));
     }
+    {
+        const std::shared_ptr<OutputTray> tray = app_->output_tray();
+        const std::string note = tray ? tray_status_text(tray->unread_count()) : std::string();
+        if (note != tray_note_) {
+            tray_note_ = note;
+            layout();   // the note's part takes its text's width
+        }
+    }
     if (session_count() != shown_sessions_) layout();   // another terminal: another number of orbs
     bool repaint = false;
     for (unsigned i = 0; i < shown_sessions_; ++i) {
@@ -896,7 +947,7 @@ void Win32Frontend::update_status() {
     }
     if (repaint) {
         RECT part{};
-        SendMessageW(status_, SB_GETRECT, 1, reinterpret_cast<LPARAM>(&part));
+        SendMessageW(status_, SB_GETRECT, 2, reinterpret_cast<LPARAM>(&part));
         InvalidateRect(status_, &part, TRUE);
     }
     // Disconnect / Reconnect toggle.
@@ -909,6 +960,13 @@ void Win32Frontend::update_status() {
     SendMessageW(toolbar_, TB_ENABLEBUTTON, ID_FILE_DISCONNECT,
                  MAKELPARAM(on_line || cur_.active ? TRUE : FALSE, 0));
     SendMessageW(toolbar_, TB_ENABLEBUTTON, ID_FILE_SAVE, MAKELPARAM(cur_.active ? TRUE : FALSE, 0));
+}
+
+void Win32Frontend::follow_tray() {
+    const std::string name = cur_.active && !cur_.untitled ? cur_.name : std::string();
+    std::string error;
+    if (!app_->set_output_tray(output_tray_dir(dirs().root(), name), error))
+        LOG_WARN("ui", "output tray: %s", error.c_str());
 }
 
 void Win32Frontend::update_ui_state() {
@@ -1055,6 +1113,7 @@ void Win32Frontend::new_connection() {
     cur_.p = p;
     cur_.untitled = true;
     cur_.modified = true;   // never saved
+    follow_tray();
     connect_profile(cur_.p);
 }
 
@@ -1204,6 +1263,7 @@ void Win32Frontend::open_profile_file(const std::string& path, bool confirm_fore
     cur_.name = fp.stem().u8string();
 #endif
     cur_.path = path;
+    follow_tray();
     connect_profile(cur_.p);
 }
 
@@ -1223,9 +1283,16 @@ bool Win32Frontend::save_current(bool save_as) {
             error_box(h, error);
             return false;
         }
+        const bool was_untitled = cur_.untitled;
+        const std::shared_ptr<OutputTray> before = app_->output_tray();
         cur_.name = name;
         cur_.path = dirs().profile_path(name);
         cur_.untitled = false;
+        follow_tray();
+        // A session saved for the first time takes its printouts along.
+        const std::shared_ptr<OutputTray> after = app_->output_tray();
+        if (was_untitled && before && after && before != after && !before->move_all_to(*after, error))
+            error_box(h, error);
     } else {
         std::string error;
         if (!save_profile(cur_.path, cur_.p, error)) {
@@ -1434,6 +1501,10 @@ void Win32Frontend::command(int id) {
     case ID_VIEW_BURN_FAST:
     case ID_VIEW_BURN_HYPER: set_burn_speed(BurnSpeed(id - ID_VIEW_BURN_OFF)); break;
     case ID_VIEW_BURN_REPLACE: replace_tube(); break;
+    case ID_VIEW_OUTPUT_TRAY:
+        release_keys();
+        show_output_tray(launch_.instance, h, *app_);
+        return;   // the tray window keeps the focus
     case ID_TERM_ATTN: terminal_key("attn"); break;
     case ID_TERM_SYSRQ: terminal_key("sysrq"); break;
     case ID_TERM_RESET: terminal_key("reset"); break;
@@ -1569,6 +1640,12 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_NOTIFY: {
         NMHDR* n = reinterpret_cast<NMHDR*>(lp);
+        if (n->hwndFrom == status_ && (n->code == NM_CLICK || n->code == NM_DBLCLK)) {
+            // A click on "3 new printouts" opens the output tray.
+            const NMMOUSE* m = reinterpret_cast<const NMMOUSE*>(lp);
+            if (m->dwItemSpec == 1 && !tray_note_.empty()) command(ID_VIEW_OUTPUT_TRAY);
+            return 0;
+        }
         if (n->code == TTN_GETDISPINFOW && n->hwndFrom != tips_) {
             NMTTDISPINFOW* di = reinterpret_cast<NMTTDISPINFOW*>(lp);
             for (const ToolButton& b : kToolbar)
@@ -1655,6 +1732,7 @@ bool Win32Frontend::run(Application& app, const FrontendOptions& opts, std::stri
     app_ = &app;
     emu_ = &app.emulator();
     model_name_ = app.model().info().name;
+    follow_tray();   // the unsaved session's tray until a profile opens
     crt_params_ = opts.crt;
     {
         std::string tube_error;
@@ -1706,6 +1784,7 @@ bool Win32Frontend::run(Application& app, const FrontendOptions& opts, std::stri
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         HWND main = hwnd_.load();
         if (main && accel_ && TranslateAcceleratorW(main, accel_, &msg)) continue;
+        if (output_tray_message(msg)) continue;   // the Output Tray window's keyboard navigation
         // Keys for the main window go straight to it: no WM_CHAR, and no
         // menu activation by Alt / F10.
         if (msg.hwnd == main && msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) {
@@ -1895,6 +1974,7 @@ int win32_run(Application& app, Win32Launch& launch) {
     std::vector<char*> argv;
     for (std::string& a : launch.args) argv.push_back(&a[0]);
     argv.push_back(nullptr);
+    app.enable_output_tray();   // the printer on the port, its jobs in the profile's tray
     if (!app.start(int(launch.args.size()), argv.data())) {
         if (!app.last_error().empty()) error_box(nullptr, app.last_error());
         return app.exit_code();

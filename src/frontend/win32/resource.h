@@ -50,6 +50,7 @@
 #define ID_HELP_ABOUT           1040
 #define ID_HELP_LOG             1041
 #define ID_HELP_FOLDER          1042
+#define ID_VIEW_OUTPUT_TRAY     1050
 
 /* Dialogs */
 #define IDD_ROMS                300
@@ -64,6 +65,7 @@
 #define IDD_ABOUT               309
 #define IDD_CERT_INVALID        310
 #define IDD_PROFILE_SESSION     311
+#define IDD_OUTPUT_TRAY         312
 
 /* Controls */
 #define IDC_STATIC_TEXT         2000
@@ -147,6 +149,18 @@
 #define IDC_ABOUT_TEXT          2180
 #define IDC_ABOUT_LINK          2181
 #define IDC_ABOUT_NOTICES       2182
+
+#define IDC_TRAY_LIST           2200
+#define IDC_TRAY_PREV           2201
+#define IDC_TRAY_NEXT           2202
+#define IDC_TRAY_PAGE_LABEL     2203
+#define IDC_TRAY_PAGE           2204
+#define IDC_TRAY_PRINT          2205
+#define IDC_TRAY_SAVE           2206
+#define IDC_TRAY_READ           2207
+#define IDC_TRAY_UNREAD         2208
+#define IDC_TRAY_DELETE         2209
+#define IDC_TRAY_CLEAR          2210
 
 /* Strings */
 #define IDS_APP_TITLE           4000

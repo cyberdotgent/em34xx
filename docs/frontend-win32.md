@@ -133,6 +133,7 @@ root:
   profiles\*.em34xx    connection profiles
   3477.nvram           battery-backed RAM of the terminal (its setup)
   tube.burn            the wear of the tube (docs/burn-in.md)
+  output\              output trays: profiles\<name>\, unsaved\ (docs/output-tray.md)
   em34xxw.log          the log of the last run
 ```
 
@@ -271,6 +272,7 @@ startup profile only open files in `profiles\` and do not ask.
 | Edit | Keymap... | yes | the keymap editor |
 | Edit | Settings... | yes | startup profile, speed, default TLS minimum, screen burn-in, ROM images, file association |
 | View | Zoom > 1x / 1.5x / 2x, Zoom In, Zoom Out | | radio items, and the next level up or down; the picture area becomes the presented frame times the zoom times the DPI scale (shrunk to the work area if it does not fit); manual resizing stays possible and choosing a zoom snaps back. Saved in settings.toml |
+| View | Output Tray... (Ctrl+Shift+T) | | the Output Tray window (below) |
 | View | Burn-in > Off / Slow / Fast / Hyper, Replace CRT... | | screen burn-in (docs/burn-in.md): radio items for the speed, saved in settings.toml; Replace CRT asks, then starts a new tube |
 | Terminal | Attn, SysRq, Reset, Setup | yes (text buttons) | press the terminal's own key through the keyboard model (`Machine::terminal_key()`, set-3 position with the Shift/Alt its legend needs), so the firmware and the controller see the real key |
 | Terminal | Reboot (Power Cycle) | yes | switch the terminal off and on; its sessions end and it comes back to a new sign-on (see "Connecting") |
@@ -280,8 +282,9 @@ startup profile only open files in `profiles\` and do not ask.
 The window title is `<profile>[*] - IBM 3477 - em34xx`; `*` marks a
 profile that differs from its file (or was never saved).
 
-The status bar shows `Profile: <name>[*]` on the left and, on the right,
-per session of the terminal (the profile's model, or the running one
+The status bar shows `Profile: <name>[*]` on the left; "3 new printouts"
+when the output tray has unread jobs (a click opens the tray; its width
+is the text's, none without it); and, on the right, per session of the terminal (the profile's model, or the running one
 without a profile) an orb and a lock (glyphs from `tools/gen_win32_assets.py`,
 `res/status*.bmp`, sized for the DPI):
 
@@ -302,6 +305,45 @@ shows the host:port, the state with the last error, and the TLS state
 user let through the invalid-certificate prompt).
 
 Accelerators use Ctrl+Shift only; every other key belongs to the terminal.
+
+## Output tray
+
+[output-tray.md](output-tray.md): em34xxw puts the printer on the
+terminal's port (`Application::enable_output_tray()` before `start()`)
+and keeps its jobs in the open profile's tray, or the unsaved session's
+(`output\unsaved\`) until it is saved: the first save moves its printouts
+along (`OutputTray::move_all_to`). The tray follows the profile at start,
+New Connection, opening a profile and Save / Save As.
+
+View > Output Tray (`win32_output_tray.cpp`, template `IDD_OUTPUT_TRAY`)
+is a modeless, resizable window beside the terminal (on its right when
+the monitor has room, else on its left; one instance, raised when open;
+its own window class, so the dialog centring hook leaves it alone). The
+message loop runs `IsDialogMessage` for it (Tab, mnemonics, Escape
+closes). It polls `OutputTray::generation()` and
+`TrayPreview::generation()` every 250 ms and follows
+`Application::output_tray()` when the profile changes (the title names
+the tray's folder).
+
+- The list (report view, several selectable, Ctrl+A): Printed, Title,
+  Pages, Source, newest first; unread jobs in bold (`NM_CUSTOMDRAW`,
+  `CDRF_NEWFONT`); a tooltip with the title and size.
+- The preview: the selected job's page, rendered by `TrayPreview` on its
+  worker thread ("Rendering...", or "Cannot show this job: ..."), scaled
+  to the pane's width (`scale_page`) and drawn as an 8-bit grey DIB;
+  taller pages scroll (scroll bar, wheel, arrow and page keys after a
+  click). < Previous / Next > and "Page x of n". A job is marked read once
+  shown.
+- Print... (`PrintDlgW`; the last printer choice is kept while the window
+  is open): the selected jobs, oldest first, in one document; each 300 dpi
+  page is drawn with `StretchDIBits` (halftone) to fit the printable area
+  (`HORZRES` x `VERTRES`), aspect kept. Save Raw... (`GetSaveFileNameW`,
+  `<id>.prn`): the job's bytes without the setup. Mark Read, Mark Unread,
+  Delete (also the Delete key; asks "Delete the selected printout?" /
+  "Delete the N selected printouts?"), Clear Tray... (asks), Close.
+- Fonts: the printer's built-in fallback faces for now; the window passes
+  a null `pcl::FontProvider` to `TrayPreview` (marked TODO where the host
+  fonts go).
 
 ## The profile editor and TLS Settings
 
@@ -499,6 +541,20 @@ composite them. Observed (November 2026, wine 9.0, x86 and x64 builds):
   session (same QPADEVxxxx) stays. Amber -> colour: the question (centred
   on the main window); Yes rebuilds (POST in colour), reconnects as
   `IBM-3477-FC` and shows the sign-on screen in colour.
+
+- Output tray (December 2026, wine 9.0, x86, two jobs seeded in
+  `output\unsaved\`): "2 new printouts" in the status bar, a click opens
+  the window beside the terminal, as does Ctrl+Shift+T; the list newest
+  first; selecting a job previews it ("Page 1 of 2", Next shows page 2,
+  the wheel scrolls the page) and marks it read ("1 new printout", `unread
+  = false` in job.toml); Save Raw writes the job's bytes; Shift+click both
+  and Delete asks "Delete the 2 selected printouts?", Yes empties the list
+  and the folder. New Connection, then Save As moves the unsaved tray's
+  job to `output\profiles\<name>\` and the open window follows (its title
+  names the new folder). Observed: wine's list view does not draw the
+  unread rows bold (it sends the custom-draw notification and ignores
+  `CDRF_NEWFONT`); not tested: bold rows on Windows, printing (no printer
+  in the wine prefix).
 
 Not tested: the invalid-certificate prompt (built for x86 and x64, not yet
 run; its decision path is covered by `tests/test_tn5250_tls.cpp` and the
