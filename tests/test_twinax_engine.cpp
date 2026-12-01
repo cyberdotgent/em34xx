@@ -165,8 +165,7 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
         CHECK(byte2() == 0x00);
     }
     SUBCASE("a byte the firmware never posts reads as the register holds it") {
-        // A printer station's status byte, presumably: no control bit 4.
-        r.desc(0, 0x0D, 0x81);
+        r.desc(0, 0x0D, 0x81);   // no control bit 4
         for (int i = 0; i < 4; ++i) CHECK(byte2() == 0x81);
     }
     SUBCASE("a byte written without a post after an acknowledged one reads as held") {
@@ -177,6 +176,15 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
         for (int i = 0; i < 3; ++i) CHECK(byte2() == 0x81);
         r.desc(0, 0x0D, 0x45);    // the acknowledged value again, still unposted
         CHECK(byte2() == 0x45);
+    }
+    SUBCASE("a byte written after a post but before its first poll is the posted byte") {
+        // The poll program loads the register when the poll arrives, so the
+        // post sends what the register holds then.
+        r.eng->write_control(0, 0x10);
+        r.desc(0, 0x0D, 0x81);    // no control bit 4
+        CHECK(byte2() == 0x81);
+        CHECK(byte2() == 0x00);   // acknowledged like any posted byte
+        CHECK(byte2() == 0x00);
     }
     SUBCASE("loop-back reads the register as it is") {
         r.eng->write_control(0, 0x10);

@@ -720,8 +720,10 @@ the byte itself, but only some 100 ms after the acknowledging poll
 [observed, 3487 firmware], and IBM's 2661 controller code takes every
 non-zero byte 2 it is handed as a keystroke: polling faster than that, it
 took one key dozens of times [observed]. A byte the firmware writes without
-posting it reads as the register holds it, whatever was posted before.
-Loop-back reads the register as it is, and so does the third channel of a
+posting it reads as the register holds it, whatever was posted before, once
+the posted byte has gone out. A write between a post and the poll that first
+sends it is taken as the posted byte: the poll program loads the register
+only when that poll arrives. Loop-back reads the register as it is, and so does the third channel of a
 three-channel board (the 3486 family's printer): the 3487 firmware posts
 the printer status there (`10`, print complete) about every other poll
 while it holds, so under the ACK rule the controller read `10` and `00`

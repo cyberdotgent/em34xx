@@ -81,8 +81,11 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     // 100 ms later [observed, 3487 firmware], and the 2661's code takes
     // every non-zero byte it is handed as a keystroke: polled faster than
     // that, it took one key dozens of times [observed]. A byte the firmware
-    // writes without posting it and the loop-back test read the register
-    // as it is. So does the third channel of a three-channel board, the
+    // writes without posting it, once the posted one has gone out, reads as
+    // the register holds it; one written after a post but before the poll
+    // that first sends it is the posted byte, since the poll program loads
+    // the register only when that poll arrives. Loop-back reads the
+    // register as it is. So does the third channel of a three-channel board, the
     // printer's: the 3487 firmware posts its status (10, print complete)
     // over and over while it holds [observed], and a printer's byte 2 is a
     // status, not a keystroke [doc PAI 3.5.1.1.2]; under the rule above it
@@ -91,7 +94,7 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the third
     // channel: its poll program loads 2002A [observed]).
     const uint8_t byte2 = reg_[ch == 2 ? 0x0A : 7 + ch];
-    const bool printer = ch == 2 && ch_.size() > 2;
+    const bool printer = ch == 2;   // only a three-channel board has one
     if ((cmd & 0x20) && c.carried) {
         c.held = false;
         c.acked = true;
