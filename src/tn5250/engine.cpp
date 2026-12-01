@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn5250/engine.hpp"
 
+#include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "util/log.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 
 namespace em34xx {
 namespace tn5250 {
@@ -203,6 +205,7 @@ int Field::fcw(uint8_t type) const {
 }
 
 Engine::Engine(EngineOptions options) : opt_(std::move(options)) {
+    if (!opt_.codepage) opt_.codepage = ebcdic::CodePage::find("37");
     cells_.assign(size_t(size()), Cell{});
     dirty_.add(0, 0);
     dirty_.add(rows_ - 1, cols_ - 1);
@@ -1331,6 +1334,35 @@ int Engine::progression_source(int fi) const {
     return -1;
 }
 
+// The lowercase letters monocase translates on World Trade keyboards (FR
+// 15-20, Table 15-7: Austria/Germany, Brazil, Denmark, Finland, Norway,
+// Portugal, Spain, Sweden), as far as the OCR of that table can be read:
+// a-umlaut, o-umlaut, u-umlaut, a-tilde, c-cedilla, e-acute, o-tilde,
+// a-ring, ae, o-slash, n-tilde [hyp]. The engine does not know the keyboard's
+// country, so it translates all of them.
+namespace {
+constexpr char32_t kNationalLower[] = {U'\u00E4', U'\u00F6', U'\u00FC', U'\u00E3', U'\u00E7', U'\u00E9',
+                                       U'\u00F5', U'\u00E5', U'\u00E6', U'\u00F8', U'\u00F1'};
+bool is_national_lower(char32_t u) {
+    return std::find(std::begin(kNationalLower), std::end(kNationalLower), u) != std::end(kNationalLower);
+}
+} // namespace
+
+uint8_t Engine::monocase(uint8_t c) const {
+    if (is_lower(c)) return to_upper(c);
+    const char32_t u = opt_.codepage ? opt_.codepage->to_unicode(c) : 0;
+    uint8_t up = c;
+    // Latin-1 lowercase letters are 0x20 above their capitals.
+    if (is_national_lower(u) && opt_.codepage->from_unicode(u - 0x20, up)) return up;
+    return c;
+}
+
+bool Engine::national_letter(uint8_t c) const {
+    if (!opt_.codepage) return false;
+    const char32_t u = opt_.codepage->to_unicode(c);
+    return is_national_lower(u) || is_national_lower(u + 0x20);
+}
+
 bool Engine::input_capable(int addr) const {
     const int fi = field_index_at(addr);
     return fi >= 0 && !fields_[size_t(fi)].bypass();
@@ -1443,10 +1475,12 @@ KeyResult Engine::key_data(uint8_t c) {
     Field& f = fields_[size_t(fi)];
     if (fer_wait_) return post_error(kErrExitKey);
     if (f.signed_numeric() && cursor_ > f.last_enterable()) return post_error(kErrSignPosition);
-    uint8_t ch = f.monocase() ? to_upper(c) : c;
+    uint8_t ch = f.monocase() ? monocase(c) : c;
     switch (f.shift()) {
-    case 1:  // alphabetic only
-        if (!(is_lower(ch) || is_upper(ch) || ch == 0x6B || ch == 0x4B || ch == kMinus || ch == kBlank))
+    case 1:  // alphabetic only: A-Z, comma, period, dash, blank (FR 15-19), the
+             // apostrophe (UG 0008) and World Trade letters (FR 15-19)
+        if (!(is_lower(ch) || is_upper(ch) || national_letter(ch) || ch == 0x6B || ch == 0x4B ||
+              ch == kMinus || ch == kBlank || ch == 0x7D))
             return post_error(kErrAlphaOnly);
         break;
     case 3:  // numeric only

@@ -11,6 +11,7 @@
 // records through the DisplaySession record sink. It owns no I/O.
 #pragma once
 
+#include "ebcdic/codepage.hpp"
 #include "tn5250/session_api.hpp"
 
 #include <cstdint>
@@ -73,6 +74,9 @@ struct EngineOptions {
     std::string machine_type = "3477";
     std::string model = "0FC";        // 3 characters
     uint8_t keyboard_id = 0x02;       // FR Table 89 "Keyboard ID"
+    // The session's EBCDIC code page, for the national letters monocase and
+    // alphabetic-only fields know (FR 15-20); null: CCSID 37.
+    const ebcdic::CodePage* codepage = nullptr;
     // Derive the above from an RFC 1091 terminal type such as IBM-3477-FG.
     static EngineOptions for_terminal_type(const std::string& ttype);
 };
@@ -193,6 +197,8 @@ private:
     int progression_target(int fi) const;   // cursor progression (FCW 88nn) forward
     int progression_source(int fi) const;   // ... and backward
     bool input_capable(int addr) const;
+    uint8_t monocase(uint8_t c) const;
+    bool national_letter(uint8_t c) const;
     int cursor_key_target(int delta) const; // honours SOH flag bit 3
     bool right_adjust(Field& f, uint8_t fill);
     KeyResult send_aid(Aid aid);

@@ -321,3 +321,22 @@ TEST_CASE("FR 15-13: SOH flag bit 3 keeps the cursor keys on input-capable posit
     free.e.key_function(Key::CursorUp);
     CHECK(free.e.cursor_row() == 0);              // without the flag: anywhere
 }
+
+TEST_CASE("FR 15-19/20: monocase translates World Trade letters; alpha-only accepts them") {
+    EngineOptions o;
+    o.codepage = em34xx::ebcdic::CodePage::find("273");             // German EBCDIC
+    REQUIRE(o.codepage != nullptr);
+    uint8_t ae = 0, AE = 0, apos = 0;
+    REQUIRE(o.codepage->from_unicode(U'ä', ae));
+    REQUIRE(o.codepage->from_unicode(U'Ä', AE));
+    REQUIRE(o.codepage->from_unicode(U'\'', apos));
+    Host h(o);
+    h.write(unlocked_field_screen(0x4020));          // alpha shift, monocase
+    h.e.key_data(ae);
+    CHECK(h.e.cell(1, 1).ch == AE);
+    Host a(o);
+    a.write(unlocked_field_screen(0x4100));          // alphabetic only
+    CHECK(a.e.key_data(ae) == KeyResult::Accepted);
+    CHECK(a.e.key_data(apos) == KeyResult::Accepted);
+    CHECK(a.e.key_data(0xF1) == KeyResult::Error);
+}
