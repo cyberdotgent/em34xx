@@ -330,9 +330,14 @@ TEST_CASE("3486 and 3487 models: one board, straps from the display subtype") {
     REQUIRE(m3487);
     CHECK(m3487->info().name == "3487");
     CHECK(m3487->info().status == ModelStatus::Bringup);
+    // One board, two firmware levels: each model runs its own complete image.
     REQUIRE(m3487->info().roms.size() == 1);
-    CHECK(m3487->info().roms[0].file == m3486->info().roms[0].file);
-    CHECK(m3487->info().roms[0].sha256 == m3486->info().roms[0].sha256);
+    REQUIRE(m3486->info().roms.size() == 1);
+    CHECK(m3487->info().roms[0].file == "54g0010.bin");
+    CHECK(m3486->info().roms[0].file == "54G0011.bin");
+    CHECK(m3486->info().roms[0].size == m3487->info().roms[0].size);
+    CHECK(m3486->info().roms[0].base == m3487->info().roms[0].base);
+    CHECK(m3486->info().roms[0].sha256 != m3487->info().roms[0].sha256);
 
     // One monochrome unit whatever its tube; only the 3487 has a colour one.
     REQUIRE(m3486->info().variants.size() == 1);

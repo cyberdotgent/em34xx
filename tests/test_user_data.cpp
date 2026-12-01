@@ -147,10 +147,17 @@ TEST_CASE("user folder: which model a front end starts as") {
     CHECK(text.find("missing") != std::string::npos);
     CHECK(unusable_roms(*m3477, dirs.roms()).size() == m3477->info().roms.size());
 
-    // Only the 3486/3487 image (right size, unknown hash: usable): both of
-    // its models are ready, the 3477 is not, and one set is enough.
-    const RomSpec& shared = m3487->info().roms[0];
-    write_bytes(fs::path(dirs.roms()) / shared.file, std::vector<uint8_t>(shared.size, 0x11));
+    // The 3486 and the 3487 run their own firmware levels: with the 3487's
+    // image only (right size, unknown hash: usable) the 3487 alone is
+    // ready; with the 3486's too, both are, and the 3477 is not.
+    const RomSpec& r3487 = m3487->info().roms[0];
+    const RomSpec& r3486 = m3486->info().roms[0];
+    CHECK(r3486.file != r3487.file);
+    write_bytes(fs::path(dirs.roms()) / r3487.file, std::vector<uint8_t>(r3487.size, 0x11));
+    REQUIRE(ready_models(dirs.roms()).size() == 1);
+    CHECK(ready_models(dirs.roms())[0] == m3487);
+    CHECK(unusable_roms_text(*m3486, dirs.roms()).find(r3486.file) != std::string::npos);
+    write_bytes(fs::path(dirs.roms()) / r3486.file, std::vector<uint8_t>(r3486.size, 0x11));
     const auto ready = ready_models(dirs.roms());
     REQUIRE(ready.size() == 2);
     CHECK(ready[0] == m3486);

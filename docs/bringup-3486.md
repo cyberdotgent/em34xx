@@ -3,10 +3,11 @@
 Hardware facts and hypotheses for the IBM 3486 InfoWindow II and its
 siblings, the 3487 and 3488, which share one firmware. They were first
 worked out from the **partial** content of the 3486's own ROM chip
-(`54G0011`) and compared with the 3477 (`docs/bringup-3477.md`). A complete
-image of the same firmware family, `54g0010.bin` from a 3487 logic module,
-is now available (see `roms/ROMS.md`), and the model
-(`src/models/model_3486.cpp`) runs it; its status is **bring-up**. Each
+(`54G0011`) and compared with the 3477 (`docs/bringup-3477.md`). Complete
+images of two levels of the firmware are now available (see
+`roms/ROMS.md`): `54g0010.bin` from a 3487 logic module, which the 3487
+model runs, and the 3486's own `54G0011.bin`, which the 3486 model runs
+(`src/models/model_3486.cpp`); their status is **bring-up**. Each
 entry is labelled **observed** (seen in emulation or in the firmware's use
 of the hardware), **documented**, or **hypothesis**. This file describes
 hardware only.
@@ -547,6 +548,22 @@ After POST (observed on the 3487 model, straps `4A`, and on colour, `4C`):
 
 Colour needs one more thing, see "EEPROM and monitor alignment".
 
+Observed with `--model 3486` and its own `54G0011.bin` (straps `42`,
+2026-12-01):
+
+- POST passes and an empty battery-backed RAM shows Offline Setup, as with
+  `54g0010`.
+- A setup saved by the 3487 model on `54g0010` (Display-Printer mode,
+  printer LaserJet III) is accepted as it is: the unit goes on line with
+  the display at its address, model ID `10` (the 3477 and 3487 mono report
+  `24`), and the printer station as a 5219.
+- Against OS/400 over TN5250 the display session and a printer session
+  (device `EMPRT02`) start, and spooled files print: a `DSPLIB` listing
+  arrives as PCL and is complete (`docs/printing.md`).
+- Online Setup's "Setup printer" panel is the same; Characters per inch
+  and Lines per inch set to System were saved and used.
+- Not checked: signing on, 27x132, two displays, the pointing device.
+
 Not working (observed): `--straps 44` (type 7, 3488) does not start, and
 not because of the model. See "The 3488 strap code" below.
 
@@ -578,9 +595,9 @@ patch records replace service-table entries by firmware level and could
 supply the type 7 case; or it has a ROM of its own. Either needs a dump
 from a 3488. The model warns when the straps select type 7.
 
-### With the 3486's own chip
+### With the 3486's own chip, partial dump
 
-`54G0011` placed as `54g0010.bin` and loaded with `--allow-bad-rom` is
+The earlier dump of only the 256 KiB chip, placed as `54G0011.bin` and loaded with `--allow-bad-rom`, is
 mapped as its four 64 KiB blocks at their linked segments (`A000`, `B000`,
 `E000`, `F000`); the others stay unmapped. Observed before `54G0010` was
 available: the first read of segment `8000` by the ROM checksum is an

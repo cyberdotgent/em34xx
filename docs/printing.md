@@ -156,7 +156,7 @@ automatic cut sheet feed.
 | 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed); from IBM i over TN5250 as a 5219 |
 | 3477-FC | same | not tried |
 | 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other 15 types not tried |
-| 3486 | same | not tried |
+| 3486 | same | yes, with printer type LaserJet III: PCL 5 from IBM i over TN5250 (observed, firmware `54G0011`); columns line up with Characters per inch at System |
 | 3483, 3472 | not found | no |
 
 Open:
@@ -167,8 +167,9 @@ Open:
   image it starts at 4 lines and 8.5 characters an inch, quality System
   (observed), and prints with `ESC &k14H`, so a 132-column `DSPLIB` listing
   is clipped at the right; set to 12 it sends `ESC &k10H ESC (s12H` and
-  most of the line fits (observed, 2026-12-01). Whether "System" makes it
-  follow the host's CPI is not tried. The 3477 prints double width
+  most of the line fits (observed, 2026-12-01). Set to System it follows
+  the host's pitch (13.3 an inch for the landscape `DSPLIB` listing, 10 for
+  the test job below) and the whole line fits (observed, 2026-12-01). The 3477 prints double width
   condensed (8.57 an inch), wrapped; its setup is not looked at yet.
 - Columns of that listing do not line up on the 3487, and this is the
   firmware's own behaviour, not an emulation fault (2026-12-01). The host
@@ -197,8 +198,9 @@ Open:
     column 21; `7A`/`BBB` get `+576H` and `+504H`). Relative moves (`34
     C8`) and literal spaces come out as before. It assumes 72 decipoints a
     column (10 an inch) while the text prints at the setup's 12, so the
-    columns still drift by 12 decipoints a character; [hypothesis] with
-    "Characters per inch" at System they line up (not tried). A bug fixed
+    columns still drift by 12 decipoints a character; with "Characters per
+    inch" at System the text prints at 10 too and they line up (observed,
+    2026-12-01, on the 3486 model). A bug fixed
     between the two levels, as far as this path goes.
   - **Relative PCL moves** `ESC &a+nH` (observed with `DSPLIB` from OS/400,
     which also selected page orientation 3): another firmware mode, chosen
@@ -206,8 +208,26 @@ Open:
     (`QBASE` + 378, `QBATCH` + 324 decipoints, 7 and 6 columns to column
     16), but at 54 decipoints a column (13.3 an inch) while the text is
     printed at the setup's pitch (`ESC &k14H`, 84 decipoints), so columns
-    still drift. The 54 comes from the firmware's own pitch value for that
-    mode (hypothesis: a reduced-print pitch; not traced further).
+    still drift. The 54 is the host's pitch: with the printer setup's
+    Characters per inch (and Lines per inch) at **System**, both levels
+    print with the host's 13.3 an inch (`ESC (s13H ESC &k9H`, 54
+    decipoints), the moves match the text, and the listing's columns line up
+    (observed, 2026-12-01, the same `DSPLIB QGPL` from OS/400 on the 3486
+    with `54G0011` and on the 3487 with `54g0010`). So in this mode the
+    drift comes from a fixed pitch in the setup, not from the firmware level.
+
+  Comparison of the two levels on the 3486/3487 hardware model, same setup
+  (System), same host (observed, 2026-12-01):
+
+  | | `54g0010` (3487) | `54G0011` (3486) |
+  | --- | --- | --- |
+  | Test job, absolute moves (`34 C0`) | `nn - 1` spaces: columns wrong | relative moves at the host's pitch (`ESC &k12H`, 72 decipoints): every `X` in column 21, `BBB` in column 11 |
+  | `DSPLIB QGPL`, landscape (orientation 3) | columns line up | columns line up |
+  | Page number in the listing's heading | missing (`Page` with nothing after it, on every page) | printed (`Page 1`, `2`, `3`) |
+  | Page start | left offset 216, one line | left offset 360, four lines |
+
+  With a fixed 8.5 an inch in the setup, both levels misplace the columns
+  of the landscape listing alike.
 
   The 3477 (Proprinter output, 5219 emulation) places the same test jobs
   correctly: relative moves `ESC d` of 216, 168 and 120 (1/120 inch, 10 an

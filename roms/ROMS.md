@@ -6,7 +6,8 @@ them by SHA-256 and contains no code or data taken from them.
 
 | Model | File | Size | SHA-256 | Status |
 | --- | --- | ---: | --- | --- |
-| 3486 | `54g0010.bin` | 524288 | `7d04a011c1865c8c0745f9d2bb2948964dcd1ab1d0e8e4fa8cbde3d3b93ef51c` | **Good.** The complete 512 KiB firmware image, dumped from a 3487 logic module (one chip; see below). Maps at physical `0x80000..0xFFFFF`; holds the reset vector. The 3486 model runs it. |
+| 3486 | `54G0011.bin` | 524288 | `02464470645b15b781d6d1a6259dfbd9d58799f94251468de37ff68a88898a8d` | **Good (bring-up).** The 3486's own firmware level, complete 512 KiB image (see below). Maps at physical `0x80000..0xFFFFF`; holds the reset vector. The 3486 model runs it. |
+| 3487 | `54g0010.bin` | 524288 | `7d04a011c1865c8c0745f9d2bb2948964dcd1ab1d0e8e4fa8cbde3d3b93ef51c` | **Good (bring-up).** The complete 512 KiB firmware image, dumped from a 3487 logic module (one chip; see below). Maps at physical `0x80000..0xFFFFF`; holds the reset vector. The 3487 model runs it. |
 | 3477 | `95f4171.bin` | 131072 | `3f7fb58aec7505315ff94206c8dc05102e319944bd0bde55092274777fb39fde` | **Good (primary bring-up target).** Maps at physical `0xE0000..0xFFFFF`; holds the reset vector. No invariant address bit. |
 | 3477 | `95f4172.bin` | 131072 | `290a58cd5db6543957bdcb2c9e92efefd62a54e37bcd239d41d9bd9cdd6be1d0` | **Good.** Maps at physical `0xC0000..0xDFFFF`. No invariant address bit. |
 | 3477-FC | `65f2995.bin` | 131072 | `d5dc45f8e3c632449f17ad1e4dfd37b562aafb1464715bc4ac12df407da381e9` | **Good.** The colour 3477's firmware (variant `3477-FC`). Maps at physical `0xE0000..0xFFFFF`; holds the reset vector. |
@@ -22,7 +23,7 @@ refuses them unless explicitly overridden.
 
 | Model | File | SHA-256 | Problem |
 | --- | --- | --- | --- |
-| 3486 | `54g0011.bin` | `f5d968694fdb3b6991b219460eb0ce5eec131797a9c0ea928ec61a6a5b9291ef` | The 3486's own chip, read as 512 KiB. Not a bad read, but not runnable on its own: segments `8000`, `9000`, `C000` and `D000`, which the firmware calls and checksums, are not in this chip (see below). To experiment with it, place it as `54g0010.bin` and pass `--allow-bad-rom`. |
+| 3486 | (any) | `f5d968694fdb3b6991b219460eb0ce5eec131797a9c0ea928ec61a6a5b9291ef` | The earlier, incomplete dump of `54G0011`: the 3486's 256 KiB mask ROM chip, read as 512 KiB. Not a bad read, but not runnable on its own: segments `8000`, `9000`, `C000` and `D000`, which the firmware calls and checksums, are not in this chip (see below). Superseded by the complete image above. To experiment with it, place it as `54G0011.bin` and pass `--allow-bad-rom`. |
 
 ## 3477 placement
 
@@ -50,6 +51,24 @@ Verify with:
 ```sh
 sha256sum roms/*.bin
 ```
+
+## 3486 `54G0011.bin` (complete)
+
+The complete image of the 3486's firmware level `54G0011`, 512 KiB, linear
+from physical `80000` like `54g0010.bin` (observed). Stored under the
+dumper's file name, with the capital G, so that it does not collide with
+the old partial dump's name on a case-sensitive file system; on a
+case-insensitive one both names are the same file, and the hash tells
+which dump it is.
+
+- Segments `A000`, `B000`, `E000` and `F000` are byte-identical to the
+  earlier partial dump; `8000`, `9000`, `C000` and `D000` are new (observed).
+- The word sum of the whole image is `619A`, as POST requires (observed);
+  the four new segments sum to `85B1`, the value the partial dump's
+  analysis predicted for them.
+- It names itself `54G0011` at physical `FFF6C` (observed) and is a later
+  level than `54g0010`: on the printer port it fixes the absolute
+  horizontal move (`docs/printing.md`).
 
 ## 3487 `54g0010.bin`
 

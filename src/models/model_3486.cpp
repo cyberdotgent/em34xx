@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // IBM 3486 InfoWindow II.
 //
-// Runs the firmware image dumped from a 3487 logic module (54G0010, one
-// 512 KiB chip; roms/ROMS.md). docs/bringup-3486.md gives the evidence for
-// every entry. Summary:
+// The 3486 runs its own firmware, 54G0011 (complete 512 KiB image); the
+// 3487 runs the image dumped from a 3487 logic module, 54G0010 (roms/ROMS.md).
+// Both are levels of one firmware. docs/bringup-3486.md gives the evidence
+// for every entry. Summary:
 //  - One 512 KiB image mapped at 80000-FFFFF, reset vector at the top
 //    [observed: self-referencing pointer tables, reset vector, POST word
 //    sum]. The same firmware identifies as 3486, 3487 or 3488 depending on
@@ -23,11 +24,11 @@
 //    fitted [observed]. 384 KiB (00000-5FFFF) is a hypothesis.
 //  - NEC V20 CPU; no 80186-only opcode in the reachable code, 8086 code
 //    generation (repeated single-bit shifts), no port I/O [observed].
-// The 3486's own chip, 54G0011, holds only half of its firmware. Loaded with
-// --allow-bad-rom, its four 64 KiB blocks are mapped at the segments they
-// were linked for and the four missing segments are left unmapped, so the
-// first access to them stops the machine instead of running code from the
-// wrong segment.
+// An earlier dump of 54G0011 holds only half of the firmware (one 256 KiB
+// chip). Loaded with --allow-bad-rom, its four 64 KiB blocks are mapped at
+// the segments they were linked for and the four missing segments are left
+// unmapped, so the first access to them stops the machine instead of
+// running code from the wrong segment.
 #include "models/model.hpp"
 
 #include "models/alignment_shim_3486.hpp"
@@ -68,7 +69,7 @@ constexpr uint8_t kStraps3487Colour = 0x4C;
 // below.
 class InfoWindow2Board : public Model {
 protected:
-    InfoWindow2Board(const char* name, const char* description, std::vector<ModelVariant> variants) {
+    InfoWindow2Board(const char* name, const char* description, RomSpec rom, std::vector<ModelVariant> variants) {
         info_.name = name;
         info_.description = description;
         info_.variants = std::move(variants);
@@ -91,21 +92,23 @@ protected:
             {"alignment-shim", "TEMPORARY, colour units: mark the monitor alignment done in the EEPROM (off: the "
                                "unit shows its alignment pattern and stays off line)", true},
         };
-        info_.roms = {
-            {"system ROM (80000-FFFFF, reset vector)", "54g0010.bin", 0x80000,
-             "7d04a011c1865c8c0745f9d2bb2948964dcd1ab1d0e8e4fa8cbde3d3b93ef51c", 0x80000},
-        };
+        info_.roms = {std::move(rom)};
         info_.known_bad_roms = {
             {"", "f5d968694fdb3b6991b219460eb0ce5eec131797a9c0ea928ec61a6a5b9291ef",
-             "54G0011, the 3486's 256 KiB chip: segments 8000/9000/C000/D000 are not in it"},
+             "an incomplete dump of 54G0011 (the 3486's 256 KiB mask ROM chip only): segments "
+             "8000/9000/C000/D000 are not in it; the complete image is 512 KiB"},
         };
         info_.notes = {
-            "ROM 54G0010, dumped from a 3487 logic module as one 512 KiB chip (documented by the dumper); "
-            "its word sum over 80000-FFFFF is 619A, which POST requires (observed)",
+            "ROMs: the 3486 runs 54G0011, its own firmware level (complete 512 KiB image); the 3487 runs "
+            "54G0010, dumped from a 3487 logic module as one 512 KiB chip (documented by the dumper). Both "
+            "have the word sum 619A over 80000-FFFFF that POST requires, and share segments A000/B000/E000/F000's "
+            "structure (observed)",
+            "54G0011 is the later level: it fixes the SCS absolute horizontal move (34 C0) on the printer "
+            "port, which 54G0010 turns into spaces counted from column 1 (observed, docs/printing.md)",
             "one firmware for 3486/3487/3488: the straps select the model in the VPD (observed)",
-            "the 3486's own chip, 54G0011, holds segments A000/B000/E000/F000 only and at another "
-            "firmware level (observed: different word sum); it runs only as far as the first call into "
-            "segment D000 and needs --allow-bad-rom",
+            "an incomplete dump of 54G0011 holds segments A000/B000/E000/F000 only (byte-identical to the "
+            "complete image there, observed); it runs only as far as the first call into segment D000 and "
+            "needs --allow-bad-rom",
             "20145 bit 7 selects the interrupt layout (observed code): 1 = keyboard on vector 0Eh as on "
             "the 3477, 0 = keyboard on 0Fh, second serial port on 0Eh and a third Twinax channel. The "
             "second port reads bit 7 as 0, and the interrupt controller has that layout: Twinax events "
@@ -116,8 +119,10 @@ protected:
             "colour also needs EEPROM byte 30 = AA, which the firmware's own defaults leave at 55 (observed); the "
             "model marks it for a colour unit and power-cycles a new one once (temporary alignment stand-in, "
             "--no-alignment-shim)",
+            "3486 on 54G0011 (straps 42): POST, Offline Setup, on line with a setup saved on 54G0010, model "
+            "ID 10; a TN5250 display and printer session from OS/400 print (observed)",
             "44 (3488, type 7) does not start: the firmware's own start-up has no case for type 7 (observed); "
-            "signing on, 27x132, second and printer sessions are untested",
+            "signing on, 27x132 and a second display session are untested",
             "picture on = 20128 bit 6 (hypothesis); bits 4-3 are per-tube constants (observed), so the 3477's "
             "bit 4 video enable does not apply; colour attribute decoding is the 3477 model's and unverified",
             "--display color selects straps 4C (3487 HC0), paperwhite 48 (3487 HW0); green/amber 42 (3486 "
@@ -214,8 +219,14 @@ class Model3486 : public InfoWindow2Board {
 public:
     Model3486()
         : InfoWindow2Board("3486", "IBM 3486 InfoWindow II",
+                           // Its own firmware level, the later one [observed: part number
+                           // at FFF6C; documented by the dumper: a 3486's ROM].
+                           {"system ROM (80000-FFFFF, reset vector)", "54G0011.bin", 0x80000,
+                            "02464470645b15b781d6d1a6259dfbd9d58799f94251468de37ff68a88898a8d", 0x80000},
                            {
                                // The firmware's VPD suffix for these straps is BA0 [observed].
+                               // One monochrome unit whatever tube is fitted, as the
+                               // 3477's [hypothesis: which tubes a 3486 was sold with].
                                {"3486-BA", "monochrome", false, kDefaultStraps, "IBM-5251-11", tubes(), {}},
                            }) {}
 };
@@ -224,6 +235,9 @@ class Model3487 : public InfoWindow2Board {
 public:
     Model3487()
         : InfoWindow2Board("3487", "IBM 3487 InfoWindow II",
+                           // Dumped from a 3487 logic module [documented by the dumper].
+                           {"system ROM (80000-FFFFF, reset vector)", "54g0010.bin", 0x80000,
+                            "7d04a011c1865c8c0745f9d2bb2948964dcd1ab1d0e8e4fa8cbde3d3b93ef51c", 0x80000},
                            {
                                {"3487-HG", "monochrome", false, kStraps3487Mono, "IBM-5251-11", tubes(), {}},
                                {"3487-HC", "colour", true, kStraps3487Colour, "IBM-3179-2", {}, {}},
