@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A standard two-button PS/2 mouse (device side of the protocol): commands
-// from the host, acknowledgements, the power-on self-test report and
-// three-byte movement packets in stream mode. Bit-level framing is the
-// port's business; this class speaks bytes.
+// A standard three-button PS/2 mouse (device side of the protocol):
+// commands from the host, acknowledgements, the power-on self-test report
+// and three-byte movement packets in stream mode. Bit-level framing is the
+// port's business; this class speaks bytes. Left, right and middle are all
+// reported; a three-button and a two-button PS/2 mouse have the same ID
+// (00) and packets, the two-button one never setting M.
 //
 // Packet: byte 1 = YO XO YS XS 1 M R L, byte 2 = X movement, byte 3 = Y
 // movement (positive is up), both 9-bit two's complement with the sign in
