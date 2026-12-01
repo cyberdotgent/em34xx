@@ -159,12 +159,20 @@ automatic cut sheet feed.
 
 Open:
 
-- Wide lines do not fit: for a 132-column `DSPLIB` listing the 3487
-  (LaserJet III) selects landscape but 14/120 inch character spacing
-  (`ESC &k14H`, 8.57 characters an inch), clipped at the right; the 3477
-  prints double width condensed (8.57 an inch too), wrapped. Both may
-  follow the terminal's printer setup ("Characters per inch" on the 3489's
-  panel defaults to 12): to check.
+- Wide lines do not fit. The 3487's pitch comes from its own printer
+  setup (Online Setup, Setup printer, "Characters per inch": System, 5, 6,
+  8.5, 10, 12, 17, PS). Set up for LaserJet III from an all-zero setup
+  image it starts at 4 lines and 8.5 characters an inch, quality System
+  (observed), and prints with `ESC &k14H`, so a 132-column `DSPLIB` listing
+  is clipped at the right; set to 12 it sends `ESC &k10H ESC (s12H` and
+  most of the line fits (observed, 2026-12-01). Whether "System" makes it
+  follow the host's CPI is not tried. The 3477 prints double width
+  condensed (8.57 an inch), wrapped; its setup is not looked at yet.
+- Columns of that listing do not line up: the host places them with
+  absolute moves (`34 C0 nn`), and in the 3487's PCL the gap after a field
+  does not depend on how long the field was (15 spaces after both `QBASE`
+  and `QBATCH`, with 12 characters an inch). Whether the firmware or the
+  emulation is wrong is not known.
 - The 3477 set to 4214 reports invalid parameter on the host's 117-byte
   setup record; the controller clears it, but the host is told the file
   failed. Which command it rejects is not known yet; set to 5219 it prints.
