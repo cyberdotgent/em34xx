@@ -48,7 +48,7 @@ std::string ScriptTwinaxHost::describe() const {
 }
 
 void Tn5250TwinaxHost::from_station(const TwinaxMessage& msg) {
-    LOG_DEBUG("tn5250", "dropping station message (bridge not implemented): %s",
+    LOG_DEBUG("tn5250", "dropping station message (bridge not linked in): %s",
               format_twinax_message(msg).c_str());
 }
 

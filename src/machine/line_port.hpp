@@ -19,7 +19,7 @@ namespace em34xx {
 
 enum class LineKind {
     Twinax,   // IBM 5250 family: polled stations on a twinaxial cable
-    Coax,     // IBM 3270 family: one terminal per coaxial port (no model yet)
+    Coax,     // IBM 3270 family: one terminal per coaxial port (3472, 3483)
 };
 
 inline const char* line_kind_name(LineKind k) { return k == LineKind::Twinax ? "twinax" : "coax"; }

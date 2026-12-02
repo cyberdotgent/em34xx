@@ -5,7 +5,9 @@
 // This is a local seam. The engine's interface is tn5250::DisplaySession
 // (src/tn5250/session_api.hpp); tn5250_adapter.hpp connects it to these
 // ports. Keeping the seam lets either side evolve and lets tests use small
-// doubles. The printer port has no engine counterpart yet.
+// doubles. The printer port's counterpart is tn5250::PrinterClient
+// (src/tn5250/printer_client.hpp), connected to it by PrinterStationPort
+// (tn5250_bridge.hpp).
 #pragma once
 
 #include "host/host_config.hpp"

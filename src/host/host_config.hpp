@@ -65,7 +65,7 @@ struct Tn5250Config {
 enum class TwinaxHostKind {
     None,     // nothing on the line: the terminal sees no controller
     Script,   // frames are injected from the monitor ("twinax send")
-    Tn5250,   // bridge to a TN5250 session (not implemented yet)
+    Tn5250,   // the workstation controller bridged to TN5250 sessions (em34xx_bridge)
     Wsc,      // the workstation controller with a local screen, no TN5250 session
 };
 
