@@ -2,7 +2,7 @@
 
 ```
    Frontend (main thread)            AppTooling: monitor (replxx thread / rc / stdin)
-   SDL3 or Win32 window                   |          ^
+   SDL3, Win32, Cocoa or Qt window        |          ^
         |  frame-ready, render, keys      v          | qRcmd
         v                                                       GDB stub
    Application (config, HostLink, power, settings)              (thread)
@@ -16,8 +16,8 @@
                                          v
             Machine: I86 CPU  <->  Bus  <->  devices (model-specific)
                                     |             |
-                              RAM / ROM      Twinax link device  <->  TwinaxHost
-                                                                     (none / script / tn5250)
+                              RAM / ROM      Twinax link engine  <->  TwinaxHost
+                                                                     (none / script / wsc / tn5250)
                                              coax adapter (3483, 3472) <-> CoaxHost
                                                                      (CUT controller + TN3270)
 ```
@@ -38,13 +38,14 @@ em34xx_emu        util, cpu, bus, rom, machine   (Machine, Emulator, Cpu, interf
   |     ^-- em34xx_tn3270   tn3270 (+ tn5250 telnet/transport)  3270 data stream, TN3270 client
   |     ^-- em34xx_coax     host/coax (+ tn3270)  CUT controller + TN3270 session
   ^-- em34xx_present    present                  CRT rendering, display profiles
-em34xx_runtime    config, app                    Application, HostLink, printer  (-> machines, bridge, present, pcl)
+em34xx_runtime    config, app                    Application, HostLink, printer  (-> machines, host, bridge, coax, present, pcl, tray)
   ^-- em34xx_devtools   monitor, gdb, devtools   monitor, replxx console, GDB stub, probes
   ^-- em34xx_frontend_sdl  frontend/sdl          SDL3 front end
   ^-- em34xx_frontend_win32 frontend/win32       Win32 front end (WIN32 only)
   ^-- em34xx_frontend_cocoa frontend/cocoa       Cocoa front end (APPLE only)
   ^-- em34xx_frontend_qt   frontend/qt           Qt 6 front end (Linux, BSD)
 em34xx_pcl        pcl                            PCL 5 printer (LaserJet III), standalone
+  ^-- em34xx_tray       tray (+ emu)             output tray: stored printer jobs, previews ([output-tray.md](output-tray.md))
 ```
 
 `em34xx_pcl` depends on nothing else in the tree, only the C++17 standard
@@ -53,6 +54,36 @@ keeps it that way and its tests link it alone ([pcl.md](pcl.md)).
 
 Front ends may include everything the runtime links (models, input, the
 TN5250 client's headers) but never the tooling.
+
+### `hw/` and `models/`
+
+Both are in `em34xx_machines`; `models/` may include `hw/`, never the
+reverse. What goes where is decided by what a file *is*, not by which
+terminal it serves:
+
+- **`src/hw/`: device implementations.** Classes that decode registers and
+  behave (`Device`s, interrupt controllers, the link engine), parameterised
+  by layout structs so more than one model can build them:
+  `system_gate_array`, `display_controller`, `twinax_engine`,
+  `i2c_eeprom`, ... for the Twinax family, and `board_3483` /
+  `board_3483_coax` (`Board3483`, configured by `CoaxBoardLayout`) for the
+  coax family. The coax board is one gate array whose display, coax and
+  system blocks are modelled together, so it is one device file rather
+  than several; the 3483 and the 3472 both build it, at their own
+  addresses. Its name is the board it was first modelled from.
+- **`src/models/`: model assemblies and model-specific data.** The
+  `Model` classes that map memory and instantiate the `hw/` devices
+  (`model_*.cpp`, `coax_terminal.cpp`, `parts.cpp`), and the headers that
+  hold one family's parameters for those devices: `board_3477.hpp` and
+  `board_3486.hpp` (straps, `DisplayLayout`, `TwinaxEngineLayout`; constants
+  only, no device code) and `alignment_shim_3486.hpp` (a setup stand-in of
+  the 3486 colour units, built on `hw/i2c_eeprom`). The coax family's
+  equivalent of those parameter headers is `layout_3472()` in
+  `model_3472.cpp` (the 3483 uses `CoaxBoardLayout`'s defaults).
+
+So `hw/board_3483.hpp` and `models/board_3477.hpp` share a prefix but not
+a kind: the first is a device model, the second a table of one board's
+settings for the shared Twinax devices.
 
 Executables, one per front end (names are CMake variables `EM34XX_EXE_*`):
 
@@ -64,8 +95,11 @@ Executables, one per front end (names are CMake variables `EM34XX_EXE_*`):
 | `em34xx.app` | frontend_cocoa, runtime | APPLE only (target `em34xx_app`), MACOSX_BUNDLE, universal arm64 + x86_64 with the macos-* presets, end-user build; see [frontend-cocoa.md](frontend-cocoa.md) |
 | `em34xx-qt` | frontend_qt, runtime | Linux and the BSDs, when the system's Qt 6 is found (`EM34XX_FRONTEND_QT`), end-user build; see [frontend-qt.md](frontend-qt.md) |
 
+Beside them, `tn5250-probe` (`src/tools`, links `em34xx_tn5250` only) is a
+stand-alone TN5250 client for testing ([tn5250.md](tn5250.md)).
+
 End-user GUI builds expose only the emulator (display, keyboard, sound,
-settings) and connect/disconnect to a TN5250 host. Their user interface
+settings) and connect/disconnect to a TN5250 or TN3270 host. Their user interface
 offers no monitor console, GDB stub, probes, memory tools or screenshots.
 They **may** still link `em34xx_devtools` (for example to enable a GDB stub
 from the command line or a config file when diagnosing a problem); the
@@ -171,7 +205,7 @@ constructs the front end and `Application(frontend, nullptr)`, and an
 executable target guarded by its platform. End-user data (settings,
 profiles, the user folder, ROM status, keymap files as text) is platform
 independent in `config/` (`profile.hpp`, `settings.hpp`, `user_dirs.hpp`)
-and `input/host_keymap.hpp`, shared by both GUIs.
+and `input/host_keymap.hpp`, shared by all the GUIs.
 
 `em34xx.app` runs several `Application`s in one process, one per window
 ([frontend-cocoa.md](frontend-cocoa.md)). Nothing in the runtime is a
@@ -263,9 +297,9 @@ display changes, raster fetches and CRT render cost.
 
 `src/host/twinax/twinax_link.hpp` fixes the unit both sides exchange: the 16-bit
 5250 workstation frame (sync, data LSB-first, 3-bit station address with 7 as
-end-of-message, even parity, fill). The model's link device, still unknown,
-will turn firmware register accesses into frames. A `TwinaxHost` plays the
-controller. The TN5250 client (`src/tn5250`, see `docs/tn5250.md`) keeps
+end-of-message, even parity, fill). The terminal's link engine
+(`src/hw/twinax_engine.hpp`) turns the firmware's programs and descriptors
+into frames. A `TwinaxHost` plays the controller. The TN5250 client (`src/tn5250`, see `docs/tn5250.md`) keeps
 the 5250 shadow screen and does the operator field editing; the virtual
 workstation controller (`src/host/twinax/wsc`) drives the station from it through
 `tn5250::DisplaySession`.
