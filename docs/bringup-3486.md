@@ -283,10 +283,17 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   printing, `20` while its receive buffers are full (observed).
 - **From IBM i** (TN5250 printer session, OS/400 V4R4; docs/printing.md):
   the host's SCS for an IBM-3812-1 prints as PCL, two spooled files as two
-  jobs (observed). A `DSPLIB` listing makes the printer report invalid SCS
-  parameter (`40`) and stop (observed; not analysed).
-- Not yet tried: the other printer types, the 3812-SCS emulation choice,
-  the Two-Display-Printer mode, the 3486 itself, and graphics.
+  jobs (observed). A `DSPLIB` listing first made the printer report invalid
+  SCS parameter (`40`) and stop; since the controller paces the spooled
+  file in chunks (docs/printing.md), `DSPLIB QGPL` prints complete
+  (observed, 2026-12-01, 3487 and 3486). The 3486 on `54G0011` prints the
+  same jobs; how its output differs from the 3487's is in docs/printing.md
+  (observed).
+- Out of scope: em34xx attaches one printer, a LaserJet III (that also
+  takes IBM Proprinter commands), so setup's other printer types are not
+  supported; nor is the Two-Display-Printer mode. Graphics is planned for
+  v0.6 (README.md, "Roadmap").
+- Not yet tried: the 3812-SCS emulation choice.
 
 ## Display test
 

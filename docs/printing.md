@@ -155,7 +155,7 @@ automatic cut sheet feed.
 | --- | --- | --- |
 | 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed); from IBM i over TN5250 as a 5219 |
 | 3477-FC | same | not tried |
-| 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other 15 types not tried |
+| 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other printer types are not supported (one printer, README.md "Roadmap") |
 | 3486 | same | yes, with printer type LaserJet III: PCL 5 from IBM i over TN5250 (observed, firmware `54G0011`); columns line up with Characters per inch at System |
 | 3483, 3472 | not found | no |
 

@@ -121,6 +121,19 @@ memory, scripts) and a GDB stub. See [docs/monitor.md](docs/monitor.md),
 controller [docs/bringup-3483.md](docs/bringup-3483.md) and
 [docs/bringup-3472.md](docs/bringup-3472.md).
 
+## Roadmap
+
+- **v0.5, printers** (in progress). The terminal's printer port drives a
+  built-in printer: one type, a LaserJet III that also takes IBM Proprinter
+  commands, with the host's fonts. 5250 printer sessions over TN5250 print
+  on the 3477, 3486 and 3487; 3270 printer sessions (TN3270E) are still to
+  come. The terminals' other printer types and the 3486/3487
+  Two-Display-Printer mode are not supported. Status:
+  [docs/printing.md](docs/printing.md).
+- **v0.6, graphics.** Graphics on the 5250 terminals, together with test
+  programs on IBM i that produce known graphics, so that the emulator's
+  output can be checked against them.
+
 ## Contributing
 
 Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: it
