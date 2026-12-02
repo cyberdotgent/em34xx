@@ -9,7 +9,7 @@
 
 namespace em34xx {
 
-void TlsTrustBroker::set_handler(tn5250::TlsTrustHandler fn) {
+void TlsTrustBroker::set_handler(telnet::TlsTrustHandler fn) {
     std::lock_guard<std::mutex> g(mu_);
     handler_ = std::move(fn);
 }
@@ -19,8 +19,8 @@ bool TlsTrustBroker::has_handler() const {
     return static_cast<bool>(handler_);
 }
 
-tn5250::TlsTrustHandler TlsTrustBroker::for_new_bridge() {
-    tn5250::TlsTrustHandler fn;
+telnet::TlsTrustHandler TlsTrustBroker::for_new_bridge() {
+    telnet::TlsTrustHandler fn;
     {
         std::lock_guard<std::mutex> g(mu_);
         fn = handler_;
@@ -31,18 +31,18 @@ tn5250::TlsTrustHandler TlsTrustBroker::for_new_bridge() {
         std::set<std::string> fingerprints;   // host:port fingerprint
     };
     auto accepted = std::make_shared<Accepted>();
-    return [fn, accepted](const tn5250::TlsTrustRequest& req) {
+    return [fn, accepted](const telnet::TlsTrustRequest& req) {
         // An expired, not yet valid or revoked certificate is asked about
         // every time: neither answered from the memory nor added to it.
-        if (req.problem == tn5250::TlsTrustProblem::Invalid) return fn(req);
+        if (req.problem == telnet::TlsTrustProblem::Invalid) return fn(req);
         const std::string key =
             format("%s:%u %s", req.host.c_str(), req.port, format_sha256_fingerprint(req.peer.sha256).c_str());
         {
             std::lock_guard<std::mutex> g(accepted->mu);
-            if (accepted->fingerprints.count(key)) return tn5250::TlsTrustDecision::AcceptOnce;
+            if (accepted->fingerprints.count(key)) return telnet::TlsTrustDecision::AcceptOnce;
         }
-        const tn5250::TlsTrustDecision d = fn(req);
-        if (d != tn5250::TlsTrustDecision::Reject) {
+        const telnet::TlsTrustDecision d = fn(req);
+        if (d != telnet::TlsTrustDecision::Reject) {
             std::lock_guard<std::mutex> g(accepted->mu);
             accepted->fingerprints.insert(key);
         }

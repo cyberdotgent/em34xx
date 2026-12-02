@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 
 #include "util/strings.hpp"
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 std::string tls_fingerprint_line(const Sha256Digest& digest) {
     return "TLS server certificate SHA-256 fingerprint: " + format_sha256_fingerprint(digest) +
@@ -190,5 +190,5 @@ bool tls_fetch_certificate(const Tn5250Config& cfg_in, PeerCertificate& out, std
     return true;
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

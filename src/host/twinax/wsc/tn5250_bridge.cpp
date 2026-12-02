@@ -105,10 +105,10 @@ void DisplayStationPort::new_client() {
     if (client_) generation_base_ += client_->generation() + 1;
     client_ = std::make_unique<tn5250::Client>(cfg_, transport_for(opt_, station_));
     if (opt_.tls_trust) {
-        const tn5250::TlsTrustHandler ask = opt_.tls_trust;
+        const telnet::TlsTrustHandler ask = opt_.tls_trust;
         const unsigned address = station_.address;
-        client_->set_tls_trust_handler([ask, address](const tn5250::TlsTrustRequest& req) {
-            tn5250::TlsTrustRequest r = req;
+        client_->set_tls_trust_handler([ask, address](const telnet::TlsTrustRequest& req) {
+            telnet::TlsTrustRequest r = req;
             r.station = address;
             return ask(r);
         });
@@ -201,10 +201,10 @@ void PrinterStationPort::new_client() {
     client_ = std::make_unique<tn5250::PrinterClient>(cfg_, transport_for(opt_, station_));
     reset_stream();
     if (opt_.tls_trust) {
-        const tn5250::TlsTrustHandler ask = opt_.tls_trust;
+        const telnet::TlsTrustHandler ask = opt_.tls_trust;
         const unsigned address = station_.address;
-        client_->set_tls_trust_handler([ask, address](const tn5250::TlsTrustRequest& req) {
-            tn5250::TlsTrustRequest r = req;
+        client_->set_tls_trust_handler([ask, address](const telnet::TlsTrustRequest& req) {
+            telnet::TlsTrustRequest r = req;
             r.station = address;
             return ask(r);
         });

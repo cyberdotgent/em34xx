@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn3270/client.hpp"
 
-#include "tn5250/telnet.hpp"
+#include "telnet/telnet.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
 
@@ -96,9 +96,9 @@ void Client::queue_outbound(const std::vector<uint8_t>& record) {
         // number 0 (no RESPONSES function) [RFC 2355 section 8].
         std::vector<uint8_t> r = {0, 0, 0, 0, 0};
         r.insert(r.end(), record.begin(), record.end());
-        framed = tn5250::TelnetCodec::frame(r);
+        framed = telnet::TelnetCodec::frame(r);
     } else {
-        framed = tn5250::TelnetCodec::frame(record);
+        framed = telnet::TelnetCodec::frame(record);
     }
     log(format("send record, %zu bytes, AID %02X", record.size(), record.empty() ? 0 : record[0]));
     std::lock_guard<std::mutex> g(mu_);
@@ -119,7 +119,7 @@ void Client::send_command(uint8_t command, const char* what) {
         return;
     }
     outbound_bytes_ += 2;
-    outbound_.push_back({tn5250::telnet::IAC, command});
+    outbound_.push_back({telnet::IAC, command});
 }
 
 void Client::pump() {
@@ -164,7 +164,7 @@ void Client::run() {
 
 void Client::run_session() {
     std::string err;
-    std::unique_ptr<tn5250::Transport> t = factory_ ? factory_(err) : tn5250::make_transport(cfg_, err);
+    std::unique_ptr<telnet::Transport> t = factory_ ? factory_(err) : telnet::make_transport(cfg_, err);
     if (!t) {
         fail(err);
         return;
@@ -184,13 +184,13 @@ void Client::run_session() {
     log("connected (" + t->describe() + ")");
     state_ = ConnState::Negotiating;
 
-    tn5250::TelnetSettings settings;
+    telnet::TelnetSettings settings;
     settings.terminal_type = cfg_.terminal_type.empty() ? kDefaultTerminalType : cfg_.terminal_type;
     // TN3270E when the server offers it, asking for the configured device
     // name as the LU (the same setting as a TN5250 session's DEVNAME).
     settings.tn3270e = true;
     settings.device_name = cfg_.device_name;
-    tn5250::TelnetCodec codec(settings);
+    telnet::TelnetCodec codec(settings);
     std::vector<uint8_t> buf(8192), reply;
     std::vector<std::vector<uint8_t>> records;
     while (!stop_) {

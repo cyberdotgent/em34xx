@@ -11,14 +11,14 @@
 #pragma once
 
 #include "host/host_config.hpp"
-#include "tn5250/tls_trust.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/tls_trust.hpp"
+#include "telnet/transport.hpp"
 #include "util/fingerprint.hpp"
 
 #include <string>
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 // Applies tls_verify / tls_cert_sha256. Logs through `note`; returns false
 // with `error` set when the connection must be dropped. When the
@@ -51,5 +51,5 @@ void tls_note_legacy(const Tn5250Config& cfg, const Transport::LogFn& note);
 // or nullptr when this build has no TLS (make_tls_transport then always fails).
 const char* tls_backend_name();
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

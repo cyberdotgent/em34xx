@@ -4,7 +4,7 @@
 #include "frontend/win32/resource.h"
 #include "em34xx_version.h"
 #include "models/model.hpp"
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
 
@@ -102,7 +102,7 @@ std::string tls_version_label(TlsVersion v) {
     return "?";
 }
 
-std::string certificate_text(const tn5250::PeerCertificate& c) {
+std::string certificate_text(const telnet::PeerCertificate& c) {
     std::string t;
     t += "Subject:\t" + c.subject + "\r\n";
     t += "Issuer:\t" + c.issuer + "\r\n";
@@ -112,7 +112,7 @@ std::string certificate_text(const tn5250::PeerCertificate& c) {
     t += c.chain_ok ? std::string("Verification:\tOK\r\n") : "Verification:\tfailed: " + c.chain_error + "\r\n";
     // Validity period and revocation, apart from trust: a pin does not
     // settle these.
-    for (const std::string& e : tn5250::tls_validity_errors(c)) t += "NOT VALID:\t" + e + "\r\n";
+    for (const std::string& e : telnet::tls_validity_errors(c)) t += "NOT VALID:\t" + e + "\r\n";
     if (!c.revoked)
         t += c.revocation_checked ? std::string("Revocation:\tnot revoked\r\n")
                                   : "Revocation:\tnot checked" +
@@ -406,7 +406,7 @@ struct FetchJob {
     std::mutex mu;
     HWND target = nullptr;   // null once the dialog is gone
     bool ok = false;
-    tn5250::PeerCertificate peer;
+    telnet::PeerCertificate peer;
     std::string error;
 };
 
@@ -510,9 +510,9 @@ INT_PTR CALLBACK tls_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             EnableWindow(GetDlgItem(dlg, IDC_TLS_FETCH), FALSE);
             set_text(dlg, IDC_TLS_CERT, format("Connecting to %s:%u...", cfg.host.c_str(), cfg.port));
             std::thread([job, cfg] {
-                tn5250::PeerCertificate peer;
+                telnet::PeerCertificate peer;
                 std::string error;
-                const bool ok = tn5250::tls_fetch_certificate(cfg, peer, error);
+                const bool ok = telnet::tls_fetch_certificate(cfg, peer, error);
                 std::lock_guard<std::mutex> g(job->mu);
                 job->ok = ok;
                 job->peer = peer;
@@ -1042,7 +1042,7 @@ std::string profile_manager_dialog(HWND owner, const UserDirs& dirs, const AppSe
 
 namespace {
 struct TrustDlg {
-    const tn5250::TlsTrustRequest* req;
+    const telnet::TlsTrustRequest* req;
     std::string profile;
 };
 
@@ -1050,13 +1050,13 @@ INT_PTR CALLBACK trust_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_INITDIALOG: {
         TrustDlg* d = init_dialog_data<TrustDlg>(dlg, lp);
-        const tn5250::TlsTrustRequest& r = *d->req;
+        const telnet::TlsTrustRequest& r = *d->req;
         SendDlgItemMessageW(dlg, IDC_TRUST_ICON, STM_SETICON,
                             reinterpret_cast<WPARAM>(LoadIconW(nullptr, MAKEINTRESOURCEW(32515) /* IDI_WARNING */)),
                             0);
         std::string text = format("The server certificate of %s:%u (session %u) is not trusted", r.host.c_str(),
                                   r.port, r.station + 1);
-        text += r.problem == tn5250::TlsTrustProblem::PinMismatch
+        text += r.problem == telnet::TlsTrustProblem::PinMismatch
                     ? ": it is not the certificate this profile trusts. The server may have a new certificate, or "
                       "someone may be intercepting the connection."
                     : ". Someone may be intercepting the connection; connect only if you know this certificate.";
@@ -1074,13 +1074,13 @@ INT_PTR CALLBACK trust_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDC_TRUST_ONCE:
-            EndDialog(dlg, int(tn5250::TlsTrustDecision::AcceptOnce) + 100);
+            EndDialog(dlg, int(telnet::TlsTrustDecision::AcceptOnce) + 100);
             return TRUE;
         case IDC_TRUST_ALWAYS:
-            EndDialog(dlg, int(tn5250::TlsTrustDecision::AcceptPermanently) + 100);
+            EndDialog(dlg, int(telnet::TlsTrustDecision::AcceptPermanently) + 100);
             return TRUE;
         case IDCANCEL:
-            EndDialog(dlg, int(tn5250::TlsTrustDecision::Reject) + 100);
+            EndDialog(dlg, int(telnet::TlsTrustDecision::Reject) + 100);
             return TRUE;
         }
         break;
@@ -1089,13 +1089,13 @@ INT_PTR CALLBACK trust_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 
-tn5250::TlsTrustDecision trust_dialog(HWND owner, const tn5250::TlsTrustRequest& req, const std::string& profile) {
+telnet::TlsTrustDecision trust_dialog(HWND owner, const telnet::TlsTrustRequest& req, const std::string& profile) {
     TrustDlg d{&req, profile};
     const INT_PTR r = DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_TRUST), owner, guarded_dialog<trust_proc>,
                                       reinterpret_cast<LPARAM>(&d));
-    if (r == int(tn5250::TlsTrustDecision::AcceptOnce) + 100) return tn5250::TlsTrustDecision::AcceptOnce;
-    if (r == int(tn5250::TlsTrustDecision::AcceptPermanently) + 100) return tn5250::TlsTrustDecision::AcceptPermanently;
-    return tn5250::TlsTrustDecision::Reject;
+    if (r == int(telnet::TlsTrustDecision::AcceptOnce) + 100) return telnet::TlsTrustDecision::AcceptOnce;
+    if (r == int(telnet::TlsTrustDecision::AcceptPermanently) + 100) return telnet::TlsTrustDecision::AcceptPermanently;
+    return telnet::TlsTrustDecision::Reject;
 }
 
 // ---------------------------------------------------------------------------
@@ -1105,7 +1105,7 @@ namespace {
 INT_PTR CALLBACK invalid_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_INITDIALOG: {
-        const tn5250::TlsTrustRequest& r = *init_dialog_data<const tn5250::TlsTrustRequest>(dlg, lp);
+        const telnet::TlsTrustRequest& r = *init_dialog_data<const telnet::TlsTrustRequest>(dlg, lp);
         SendDlgItemMessageW(dlg, IDC_INVALID_ICON, STM_SETICON,
                             reinterpret_cast<WPARAM>(LoadIconW(nullptr, MAKEINTRESOURCEW(32515) /* IDI_WARNING */)),
                             0);
@@ -1147,7 +1147,7 @@ INT_PTR CALLBACK invalid_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 
-bool certificate_invalid_dialog(HWND owner, const tn5250::TlsTrustRequest& req) {
+bool certificate_invalid_dialog(HWND owner, const telnet::TlsTrustRequest& req) {
     return DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_CERT_INVALID), owner, guarded_dialog<invalid_proc>,
                            reinterpret_cast<LPARAM>(&req)) == IDOK;
 }
@@ -1442,7 +1442,7 @@ INT_PTR CALLBACK about_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                      "\r\nIBM 34xx Display Station Emulator"
                      "\r\nFree software under the GNU GPL, version 3 or later; no warranty."
                      "\r\n\r\nUser folder: " +
-                     dirs->root() + "\r\nTLS: " + (tn5250::tls_backend_name() ? tn5250::tls_backend_name() : "none"));
+                     dirs->root() + "\r\nTLS: " + (telnet::tls_backend_name() ? telnet::tls_backend_name() : "none"));
         const std::string url = EM34XX_HOMEPAGE_URL;
         set_text(dlg, IDC_ABOUT_LINK,
                  url.empty() ? std::string("Project page: to be announced")

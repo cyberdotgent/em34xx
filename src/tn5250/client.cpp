@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn5250/client.hpp"
 
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
@@ -32,11 +32,11 @@ std::string effective_type(const Tn5250Config& cfg) {
 }
 } // namespace
 
-TelnetSettings telnet_settings_for(const Tn5250Config& cfg) {
-    TelnetSettings s;
+telnet::TelnetSettings telnet_settings_for(const Tn5250Config& cfg) {
+    telnet::TelnetSettings s;
     s.terminal_type = effective_type(cfg);
     auto add = [&](const std::string& name, const std::string& value, bool user) {
-        s.environment.push_back(EnvVariable{name, std::vector<uint8_t>(value.begin(), value.end()), user});
+        s.environment.push_back(telnet::EnvVariable{name, std::vector<uint8_t>(value.begin(), value.end()), user});
     };
     auto env = cfg.env;
     auto take = [&](const char* name, std::string fallback) {
@@ -48,7 +48,7 @@ TelnetSettings telnet_settings_for(const Tn5250Config& cfg) {
     };
     if (!cfg.device_name.empty()) add("DEVNAME", cfg.device_name, true);
     env.erase("DEVNAME");
-    const CodePage* cp = CodePage::find(cfg.codepage);
+    const ebcdic::CodePage* cp = ebcdic::CodePage::find(cfg.codepage);
     const std::string kbd = take("KBDTYPE", cp ? cp->kbdtype() : "");
     const std::string codepage = take("CODEPAGE", cfg.codepage);
     const std::string charset = take("CHARSET", cp ? cp->charset() : "");
@@ -140,7 +140,7 @@ void Client::queue_outbound(const Record& rec) {
         log(format("reply of %zu data bytes does not fit a record; dropped", rec.data.size()));
         return;
     }
-    auto framed = TelnetCodec::frame(encoded);
+    auto framed = telnet::TelnetCodec::frame(encoded);
     log(format("send record %s flags %s, %zu data bytes", opcode_name(rec.opcode), flags_text(rec.flags).c_str(),
                rec.data.size()));
     std::lock_guard<std::mutex> g(mu_);
@@ -193,7 +193,7 @@ void Client::run() {
 
 void Client::run_session() {
     std::string err;
-    std::unique_ptr<Transport> t = factory_ ? factory_(err) : make_transport(cfg_, err);
+    std::unique_ptr<telnet::Transport> t = factory_ ? factory_(err) : telnet::make_transport(cfg_, err);
     if (!t) { fail(err); return; }
     // Transport diagnostics (TLS certificate details) go to the session log,
     // and to the tn5250 log category at their own level, so that a
@@ -211,7 +211,7 @@ void Client::run_session() {
     log("connected (" + t->describe() + ")");
     state_ = ConnState::Negotiating;
 
-    TelnetCodec codec(telnet_settings_for(cfg_));
+    telnet::TelnetCodec codec(telnet_settings_for(cfg_));
     std::vector<uint8_t> buf(8192), reply;
     std::vector<std::vector<uint8_t>> records;
     while (!stop_) {

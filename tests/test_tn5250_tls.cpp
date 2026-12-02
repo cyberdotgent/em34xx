@@ -5,9 +5,9 @@
 #include "app/host_link.hpp"
 #include "config/config.hpp"
 #include "host/host_config.hpp"
-#include "net/socket.hpp"
-#include "tn5250/tls_policy.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/socket.hpp"
+#include "telnet/tls_policy.hpp"
+#include "telnet/transport.hpp"
 #include "util/fingerprint.hpp"
 
 #include <doctest/doctest.h>
@@ -20,7 +20,7 @@
 #include <vector>
 
 using namespace em34xx;
-using namespace em34xx::tn5250;
+using namespace em34xx::telnet;
 
 namespace {
 
@@ -51,7 +51,7 @@ bool fingerprint_from_log(const std::vector<std::string>& log, Sha256Digest& out
 struct LogCapture {
     std::vector<std::string> lines;
     std::vector<LogLevel> levels;
-    Transport::LogFn fn() {
+    telnet::Transport::LogFn fn() {
         return [this](LogLevel l, const std::string& s) {
             levels.push_back(l);
             lines.push_back(s);
@@ -249,26 +249,26 @@ TEST_CASE("TLS certificate decision: system, insecure and pinned modes") {
     Tn5250Config cfg;
     cfg.host = "h";
     cfg.tls = true;
-    PeerCertificate good;
+    telnet::PeerCertificate good;
     good.have_digest = true;
     good.sha256 = sample_digest();
     good.subject = "CN=h";
     good.issuer = "CN=Test CA";
     good.expires = "2030-01-01 00:00:00 UTC";
     good.chain_ok = true;
-    PeerCertificate bad = good;
+    telnet::PeerCertificate bad = good;
     bad.chain_ok = false;
     bad.chain_error = "self-signed certificate (depth 0)";
     std::string err;
 
     SUBCASE("system: a verified chain is accepted quietly") {
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", good, log.fn(), err));
+        CHECK(telnet::tls_accept_peer(cfg, "h", good, log.fn(), err));
         for (LogLevel l : log.levels) CHECK(l == LogLevel::Info);
     }
     SUBCASE("system: a failed chain is refused and the fingerprint logged as a warning") {
         LogCapture log;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", bad, log.fn(), err));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", bad, log.fn(), err));
         CHECK(err.find("self-signed") != std::string::npos);
         Sha256Digest fp{};
         REQUIRE(fingerprint_from_log(log.lines, fp));
@@ -278,7 +278,7 @@ TEST_CASE("TLS certificate decision: system, insecure and pinned modes") {
     SUBCASE("insecure: accepted, with the fingerprint and the chain status") {
         cfg.tls_verify = TlsVerify::None;
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", bad, log.fn(), err));
+        CHECK(telnet::tls_accept_peer(cfg, "h", bad, log.fn(), err));
         Sha256Digest fp{};
         REQUIRE(fingerprint_from_log(log.lines, fp));
         CHECK(fp == good.sha256);
@@ -288,23 +288,23 @@ TEST_CASE("TLS certificate decision: system, insecure and pinned modes") {
     SUBCASE("pinned: a match wins over a failed chain, a mismatch loses to a good one") {
         cfg.tls_cert_sha256 = format_sha256_fingerprint(good.sha256);
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", bad, log.fn(), err));
+        CHECK(telnet::tls_accept_peer(cfg, "h", bad, log.fn(), err));
         CHECK(log.has("matches the pinned"));
         Sha256Digest other = good.sha256;
         other[0] ^= 1;
         cfg.tls_cert_sha256 = format_sha256_fingerprint(other);
         LogCapture log2;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", good, log2.fn(), err));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", good, log2.fn(), err));
         Sha256Digest fp{};
         REQUIRE(fingerprint_from_log(log2.lines, fp));
         CHECK(fp == good.sha256);
     }
     SUBCASE("legacy protocols are announced") {
         LogCapture log;
-        tls_note_legacy(cfg, log.fn());
+        telnet::tls_note_legacy(cfg, log.fn());
         CHECK(log.lines.empty());
         cfg.tls_min_version = TlsVersion::Tls1_0;
-        tls_note_legacy(cfg, log.fn());
+        telnet::tls_note_legacy(cfg, log.fn());
         REQUIRE(log.lines.size() == 1);
         CHECK(log.levels[0] == LogLevel::Warn);
     }
@@ -314,59 +314,59 @@ TEST_CASE("TLS trust hook: the handler decides what the configuration refuses") 
     Tn5250Config cfg;
     cfg.host = "h";
     cfg.tls = true;
-    PeerCertificate bad;
+    telnet::PeerCertificate bad;
     bad.have_digest = true;
     bad.sha256 = sample_digest();
     bad.subject = "CN=h";
     bad.chain_ok = false;
     bad.chain_error = "self-signed certificate (depth 0)";
     std::string err;
-    std::vector<TlsTrustRequest> asked;
-    TlsTrustDecision answer = TlsTrustDecision::Reject;
-    TlsTrustHandler ask = [&](const TlsTrustRequest& r) {
+    std::vector<telnet::TlsTrustRequest> asked;
+    telnet::TlsTrustDecision answer = telnet::TlsTrustDecision::Reject;
+    telnet::TlsTrustHandler ask = [&](const telnet::TlsTrustRequest& r) {
         asked.push_back(r);
         return answer;
     };
 
     SUBCASE("rejecting keeps the configured error") {
         LogCapture log;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", bad, log.fn(), err, ask, 992));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", bad, log.fn(), err, ask, 992));
         REQUIRE(asked.size() == 1);
         CHECK(asked[0].host == "h");
         CHECK(asked[0].port == 992);
-        CHECK(asked[0].problem == TlsTrustProblem::Unverified);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Unverified);
         CHECK(asked[0].reason == bad.chain_error);
         CHECK(asked[0].peer.sha256 == bad.sha256);
         CHECK(err.find("rejected") != std::string::npos);
         CHECK(log.has("rejected by the user"));
     }
     SUBCASE("accepting connects, once or permanently") {
-        for (TlsTrustDecision d : {TlsTrustDecision::AcceptOnce, TlsTrustDecision::AcceptPermanently}) {
+        for (telnet::TlsTrustDecision d : {telnet::TlsTrustDecision::AcceptOnce, telnet::TlsTrustDecision::AcceptPermanently}) {
             answer = d;
             LogCapture log;
-            CHECK(tls_accept_peer(cfg, "h", bad, log.fn(), err, ask, 992));
+            CHECK(telnet::tls_accept_peer(cfg, "h", bad, log.fn(), err, ask, 992));
             CHECK(log.has("accepted by the user"));
         }
         CHECK(asked.size() == 2);
     }
     SUBCASE("a verified certificate, or verification off, never asks") {
-        PeerCertificate good = bad;
+        telnet::PeerCertificate good = bad;
         good.chain_ok = true;
-        CHECK(tls_accept_peer(cfg, "h", good, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", good, nullptr, err, ask, 992));
         cfg.tls_verify = TlsVerify::None;
-        CHECK(tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
         CHECK(asked.empty());
     }
     SUBCASE("a pin mismatch asks too; a pin match does not") {
         Sha256Digest other = bad.sha256;
         other[0] ^= 1;
         cfg.tls_cert_sha256 = format_sha256_fingerprint(other);
-        answer = TlsTrustDecision::AcceptPermanently;
-        CHECK(tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
+        answer = telnet::TlsTrustDecision::AcceptPermanently;
+        CHECK(telnet::tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::PinMismatch);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::PinMismatch);
         cfg.tls_cert_sha256 = format_sha256_fingerprint(bad.sha256);
-        CHECK(tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", bad, nullptr, err, ask, 992));
         CHECK(asked.size() == 1);
     }
 }
@@ -375,32 +375,32 @@ TEST_CASE("TLS trust broker: one handler per bridge, accepted certificates remem
     TlsTrustBroker broker;
     CHECK_FALSE(broker.for_new_bridge());   // no handler: the configuration decides
     int calls = 0;
-    TlsTrustDecision answer = TlsTrustDecision::AcceptOnce;
-    broker.set_handler([&](const TlsTrustRequest&) {
+    telnet::TlsTrustDecision answer = telnet::TlsTrustDecision::AcceptOnce;
+    broker.set_handler([&](const telnet::TlsTrustRequest&) {
         ++calls;
         return answer;
     });
-    TlsTrustRequest req;
+    telnet::TlsTrustRequest req;
     req.host = "h";
     req.port = 992;
     req.peer.have_digest = true;
     req.peer.sha256 = sample_digest();
 
-    TlsTrustHandler bridge1 = broker.for_new_bridge();
+    telnet::TlsTrustHandler bridge1 = broker.for_new_bridge();
     REQUIRE(bridge1);
-    CHECK(bridge1(req) == TlsTrustDecision::AcceptOnce);
-    CHECK(bridge1(req) == TlsTrustDecision::AcceptOnce);   // a reconnect of the same bridge
+    CHECK(bridge1(req) == telnet::TlsTrustDecision::AcceptOnce);
+    CHECK(bridge1(req) == telnet::TlsTrustDecision::AcceptOnce);   // a reconnect of the same bridge
     CHECK(calls == 1);
-    TlsTrustRequest other = req;
+    telnet::TlsTrustRequest other = req;
     other.peer.sha256[5] ^= 1;
-    answer = TlsTrustDecision::Reject;
-    CHECK(bridge1(other) == TlsTrustDecision::Reject);
-    CHECK(bridge1(other) == TlsTrustDecision::Reject);     // rejections are not remembered
+    answer = telnet::TlsTrustDecision::Reject;
+    CHECK(bridge1(other) == telnet::TlsTrustDecision::Reject);
+    CHECK(bridge1(other) == telnet::TlsTrustDecision::Reject);     // rejections are not remembered
     CHECK(calls == 3);
 
-    TlsTrustHandler bridge2 = broker.for_new_bridge();      // a new connect asks again
-    answer = TlsTrustDecision::AcceptOnce;
-    CHECK(bridge2(req) == TlsTrustDecision::AcceptOnce);
+    telnet::TlsTrustHandler bridge2 = broker.for_new_bridge();      // a new connect asks again
+    answer = telnet::TlsTrustDecision::AcceptOnce;
+    CHECK(bridge2(req) == telnet::TlsTrustDecision::AcceptOnce);
     CHECK(calls == 4);
 }
 
@@ -408,7 +408,7 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
     Tn5250Config cfg;
     cfg.host = "h";
     cfg.tls = true;
-    PeerCertificate good;
+    telnet::PeerCertificate good;
     good.have_digest = true;
     good.sha256 = sample_digest();
     good.subject = "CN=h";
@@ -417,16 +417,16 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
     good.expires = "2024-03-01 12:00:00 UTC";
     good.chain_ok = true;
     good.revocation_checked = true;
-    PeerCertificate expired = good;
+    telnet::PeerCertificate expired = good;
     expired.expired = true;
     expired.validity_errors = {"The certificate expired on 2024-03-01 12:00:00 UTC (test code 10)"};
-    PeerCertificate revoked = good;
+    telnet::PeerCertificate revoked = good;
     revoked.revoked = true;
     revoked.validity_errors = {"The certificate has been revoked by its issuer (test code 23)"};
     std::string err;
-    std::vector<TlsTrustRequest> asked;
-    TlsTrustDecision answer = TlsTrustDecision::Reject;
-    TlsTrustHandler ask = [&](const TlsTrustRequest& r) {
+    std::vector<telnet::TlsTrustRequest> asked;
+    telnet::TlsTrustDecision answer = telnet::TlsTrustDecision::Reject;
+    telnet::TlsTrustHandler ask = [&](const telnet::TlsTrustRequest& r) {
         asked.push_back(r);
         return answer;
     };
@@ -434,16 +434,16 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
 
     SUBCASE("expired but trusted, nobody to ask: refused with the exact error") {
         LogCapture log;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", expired, log.fn(), err));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", expired, log.fn(), err));
         CHECK(err.find("expired on 2024-03-01 12:00:00 UTC (test code 10)") != std::string::npos);
         CHECK(log.has("TLS certificate is not valid: The certificate expired on"));
         CHECK(log.has("(expired)"));
     }
     SUBCASE("expired, with a handler: asked as Invalid; rejecting fails, accepting connects") {
         LogCapture log;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Invalid);
         CHECK(asked[0].host == "h");
         CHECK(asked[0].port == 992);
         CHECK(asked[0].errors == expired.validity_errors);   // trusted: nothing else to say
@@ -451,27 +451,27 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
         CHECK(asked[0].peer.chain_ok);
         CHECK(err.find("expired on") != std::string::npos);
         CHECK(log.has("rejected by the user"));
-        answer = TlsTrustDecision::AcceptOnce;
+        answer = telnet::TlsTrustDecision::AcceptOnce;
         LogCapture log2;
-        CHECK(tls_accept_peer(cfg, "h", expired, log2.fn(), err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, log2.fn(), err, ask, 992));
         CHECK(asked.size() == 2);
         CHECK(log2.has("for this connection only"));
     }
     SUBCASE("accept permanently counts as once: nothing says permanent") {
-        answer = TlsTrustDecision::AcceptPermanently;
+        answer = telnet::TlsTrustDecision::AcceptPermanently;
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
         REQUIRE(asked.size() == 1);
         CHECK(log.has("for this connection only"));
         CHECK_FALSE(log.has("permanently"));
     }
     SUBCASE("expired and untrusted: one Invalid request with both errors") {
-        PeerCertificate both = expired;
+        telnet::PeerCertificate both = expired;
         both.chain_ok = false;
         both.chain_error = "self-signed certificate (depth 0)";
-        CHECK_FALSE(tls_accept_peer(cfg, "h", both, nullptr, err, ask, 992));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", both, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Invalid);
         REQUIRE(asked[0].errors.size() == 2);
         CHECK(asked[0].errors[0] == expired.validity_errors[0]);
         CHECK(asked[0].errors[1].find("not trusted: self-signed") != std::string::npos);
@@ -480,30 +480,30 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
     }
     SUBCASE("a pin match on an expired certificate still asks, every time") {
         cfg.tls_cert_sha256 = pin;
-        answer = TlsTrustDecision::AcceptOnce;
-        CHECK(tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
-        CHECK(tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
+        answer = telnet::TlsTrustDecision::AcceptOnce;
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 2);
-        CHECK(asked[1].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[1].problem == telnet::TlsTrustProblem::Invalid);
         CHECK(asked[1].errors == expired.validity_errors);   // the pin matches: no trust error
-        answer = TlsTrustDecision::Reject;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
+        answer = telnet::TlsTrustDecision::Reject;
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
     }
     SUBCASE("a pin mismatch on an expired certificate: Invalid, with the mismatch listed") {
         Sha256Digest other = good.sha256;
         other[0] ^= 1;
         cfg.tls_cert_sha256 = format_sha256_fingerprint(other);
-        CHECK_FALSE(tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", expired, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Invalid);
         REQUIRE(asked[0].errors.size() == 2);
         CHECK(asked[0].errors[1].find("does not match the trusted SHA-256") != std::string::npos);
-        CHECK_FALSE(tls_accept_peer(cfg, "h", expired, nullptr, err));   // and nobody to ask: refused
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", expired, nullptr, err));   // and nobody to ask: refused
     }
     SUBCASE("a pin match on an expired certificate, nobody to ask: accepted with a warning") {
         cfg.tls_cert_sha256 = pin;
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", expired, log.fn(), err));
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, log.fn(), err));
         CHECK(log.has("matches the pinned"));
         CHECK(log.has("although it is not valid: The certificate expired on"));
         bool warned = false;
@@ -511,104 +511,104 @@ TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are the
         CHECK(warned);
     }
     SUBCASE("revoked: refused without a handler, pin or not; asked with one") {
-        CHECK_FALSE(tls_accept_peer(cfg, "h", revoked, nullptr, err));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", revoked, nullptr, err));
         CHECK(err.find("revoked by its issuer") != std::string::npos);
         cfg.tls_cert_sha256 = pin;
         LogCapture log;
-        CHECK_FALSE(tls_accept_peer(cfg, "h", revoked, log.fn(), err));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", revoked, log.fn(), err));
         CHECK(err.find("revoked by its issuer") != std::string::npos);
         CHECK(log.has("(revoked)"));
-        answer = TlsTrustDecision::AcceptOnce;
-        CHECK(tls_accept_peer(cfg, "h", revoked, nullptr, err, ask, 992));
+        answer = telnet::TlsTrustDecision::AcceptOnce;
+        CHECK(telnet::tls_accept_peer(cfg, "h", revoked, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Invalid);
     }
     SUBCASE("not yet valid: the same class") {
-        PeerCertificate early = good;
+        telnet::PeerCertificate early = good;
         early.not_yet_valid = true;   // flags alone: the policy words the line
-        CHECK_FALSE(tls_accept_peer(cfg, "h", early, nullptr, err, ask, 992));
+        CHECK_FALSE(telnet::tls_accept_peer(cfg, "h", early, nullptr, err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Invalid);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Invalid);
         REQUIRE(asked[0].errors.size() == 1);
         CHECK(asked[0].errors[0] == "The certificate is not valid before 2020-01-01 00:00:00 UTC");
     }
     SUBCASE("revocation status unknown: accepted, not asked, one info line") {
-        PeerCertificate unknown = good;
+        telnet::PeerCertificate unknown = good;
         unknown.revocation_checked = false;
         unknown.revocation_note = "the revocation server could not be reached";
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", unknown, log.fn(), err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", unknown, log.fn(), err, ask, 992));
         CHECK(asked.empty());
         CHECK(log.has("revocation status not checked: the revocation server could not be reached"));
         for (LogLevel l : log.levels) CHECK(l == LogLevel::Info);
         cfg.tls_cert_sha256 = pin;
-        CHECK(tls_accept_peer(cfg, "h", unknown, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", unknown, nullptr, err, ask, 992));
         CHECK(asked.empty());
     }
     SUBCASE("verification off: accepted without asking, the errors logged") {
         cfg.tls_verify = TlsVerify::None;
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
-        CHECK(tls_accept_peer(cfg, "h", revoked, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", expired, log.fn(), err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", revoked, nullptr, err, ask, 992));
         CHECK(asked.empty());
         CHECK(log.has("verification is OFF"));
         CHECK(log.has("TLS certificate is not valid: The certificate expired on"));
     }
     SUBCASE("no validity error: the trust decisions are what they were") {
-        PeerCertificate untrusted = good;
+        telnet::PeerCertificate untrusted = good;
         untrusted.chain_ok = false;
         untrusted.chain_error = "self-signed certificate (depth 0)";
-        CHECK(tls_accept_peer(cfg, "h", good, nullptr, err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", good, nullptr, err, ask, 992));
         CHECK(asked.empty());
-        answer = TlsTrustDecision::AcceptPermanently;
+        answer = telnet::TlsTrustDecision::AcceptPermanently;
         LogCapture log;
-        CHECK(tls_accept_peer(cfg, "h", untrusted, log.fn(), err, ask, 992));
+        CHECK(telnet::tls_accept_peer(cfg, "h", untrusted, log.fn(), err, ask, 992));
         REQUIRE(asked.size() == 1);
-        CHECK(asked[0].problem == TlsTrustProblem::Unverified);
+        CHECK(asked[0].problem == telnet::TlsTrustProblem::Unverified);
         CHECK(asked[0].reason == untrusted.chain_error);
         REQUIRE(asked[0].errors.size() == 1);
         CHECK(log.has("accept permanently"));
         cfg.tls_cert_sha256 = pin;
-        CHECK(tls_accept_peer(cfg, "h", untrusted, nullptr, err, ask, 992));   // the pin: no question
+        CHECK(telnet::tls_accept_peer(cfg, "h", untrusted, nullptr, err, ask, 992));   // the pin: no question
         CHECK(asked.size() == 1);
     }
 }
 
 TEST_CASE("TLS trust broker: a certificate that is not valid is asked about every time") {
     TlsTrustBroker broker;
-    std::vector<TlsTrustProblem> calls;
-    TlsTrustDecision answer = TlsTrustDecision::AcceptOnce;
-    broker.set_handler([&](const TlsTrustRequest& r) {
+    std::vector<telnet::TlsTrustProblem> calls;
+    telnet::TlsTrustDecision answer = telnet::TlsTrustDecision::AcceptOnce;
+    broker.set_handler([&](const telnet::TlsTrustRequest& r) {
         calls.push_back(r.problem);
         return answer;
     });
-    TlsTrustRequest invalid;
+    telnet::TlsTrustRequest invalid;
     invalid.host = "h";
     invalid.port = 992;
     invalid.peer.have_digest = true;
     invalid.peer.sha256 = sample_digest();
-    invalid.problem = TlsTrustProblem::Invalid;
-    TlsTrustRequest unverified = invalid;   // the same host, port and certificate
-    unverified.problem = TlsTrustProblem::Unverified;
+    invalid.problem = telnet::TlsTrustProblem::Invalid;
+    telnet::TlsTrustRequest unverified = invalid;   // the same host, port and certificate
+    unverified.problem = telnet::TlsTrustProblem::Unverified;
 
-    TlsTrustHandler bridge = broker.for_new_bridge();
+    telnet::TlsTrustHandler bridge = broker.for_new_bridge();
     REQUIRE(bridge);
-    CHECK(bridge(invalid) == TlsTrustDecision::AcceptOnce);
-    CHECK(bridge(invalid) == TlsTrustDecision::AcceptOnce);      // a reconnect: asked again
+    CHECK(bridge(invalid) == telnet::TlsTrustDecision::AcceptOnce);
+    CHECK(bridge(invalid) == telnet::TlsTrustDecision::AcceptOnce);      // a reconnect: asked again
     CHECK(calls.size() == 2);
     // Accepting an invalid certificate put nothing in the memory...
-    CHECK(bridge(unverified) == TlsTrustDecision::AcceptOnce);
+    CHECK(bridge(unverified) == telnet::TlsTrustDecision::AcceptOnce);
     CHECK(calls.size() == 3);
-    CHECK(bridge(unverified) == TlsTrustDecision::AcceptOnce);   // ...an ordinary decision is remembered...
+    CHECK(bridge(unverified) == telnet::TlsTrustDecision::AcceptOnce);   // ...an ordinary decision is remembered...
     CHECK(calls.size() == 3);
     // ...and does not answer for the certificate once it is not valid.
-    answer = TlsTrustDecision::Reject;
-    CHECK(bridge(invalid) == TlsTrustDecision::Reject);
+    answer = telnet::TlsTrustDecision::Reject;
+    CHECK(bridge(invalid) == telnet::TlsTrustDecision::Reject);
     CHECK(calls.size() == 4);
-    CHECK(calls.back() == TlsTrustProblem::Invalid);
-    answer = TlsTrustDecision::AcceptPermanently;
-    CHECK(bridge(invalid) == TlsTrustDecision::AcceptPermanently);   // passed through; the policy treats it as once
-    CHECK(bridge(invalid) == TlsTrustDecision::AcceptPermanently);
+    CHECK(calls.back() == telnet::TlsTrustProblem::Invalid);
+    answer = telnet::TlsTrustDecision::AcceptPermanently;
+    CHECK(bridge(invalid) == telnet::TlsTrustDecision::AcceptPermanently);   // passed through; the policy treats it as once
+    CHECK(bridge(invalid) == telnet::TlsTrustDecision::AcceptPermanently);
     CHECK(calls.size() == 6);
 }
 
@@ -616,29 +616,29 @@ TEST_CASE("TLS transport: plain TCP stays the default") {
     Tn5250Config cfg;
     cfg.host = "h";
     std::string err;
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     CHECK(t->describe().rfind("tcp", 0) == 0);
-    if (!tls_backend_name()) {
+    if (!telnet::tls_backend_name()) {
         cfg.tls = true;
-        CHECK(make_transport(cfg, err) == nullptr);
+        CHECK(telnet::make_transport(cfg, err) == nullptr);
         CHECK(err.find("no TLS support") != std::string::npos);
     }
 }
 
 TEST_CASE("TCP socket: loopback connect, and a cancel flag abandons the attempt") {
-    // No ephemeral-port query in TcpSocket: try a few fixed ports.
-    TcpSocket listener;
+    // No ephemeral-port query in telnet::TcpSocket: try a few fixed ports.
+    telnet::TcpSocket listener;
     uint16_t port = 0;
     std::string err;
     for (uint16_t p = 47361; p < 47369 && !port; ++p)
         if (listener.listen(p, true, err)) port = p;
     REQUIRE_MESSAGE(port != 0, err);
 
-    TcpSocket client;
+    telnet::TcpSocket client;
     REQUIRE_MESSAGE(client.connect("127.0.0.1", port, err), err);
     CHECK(err.empty());
-    TcpSocket served = listener.accept(5000);
+    telnet::TcpSocket served = listener.accept(5000);
     REQUIRE(served.valid());
     REQUIRE(client.send_all("ping", 4));
     char buf[8] = {};
@@ -656,7 +656,7 @@ TEST_CASE("TCP socket: loopback connect, and a cancel flag abandons the attempt"
     // A flag that is already set: no attempt is made, the listener sees
     // nobody.
     const std::atomic<bool> cancel{true};
-    TcpSocket refused;
+    telnet::TcpSocket refused;
     CHECK_FALSE(refused.connect("127.0.0.1", port, err, &cancel));
     CHECK_FALSE(refused.valid());
     CHECK(err.find("cancelled") != std::string::npos);
@@ -665,7 +665,7 @@ TEST_CASE("TCP socket: loopback connect, and a cancel flag abandons the attempt"
     // The plain transport hands its flag to the socket.
     Tn5250Config cfg;
     cfg.host = "127.0.0.1";
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     t->set_cancel(&cancel);
     CHECK_FALSE(t->connect("127.0.0.1", port, err));
@@ -680,8 +680,8 @@ TEST_CASE("TCP socket: loopback connect, and a cancel flag abandons the attempt"
 // The Apple backend waits for Network.framework's handshake itself and
 // polls the cancel flag meanwhile.
 TEST_CASE("TLS transport (Apple): a cancel flag abandons a handshake the server never answers") {
-    CHECK(std::string(tls_backend_name()) == "Network.framework");
-    TcpSocket listener;
+    CHECK(std::string(telnet::tls_backend_name()) == "Network.framework");
+    telnet::TcpSocket listener;
     uint16_t port = 0;
     std::string err;
     for (uint16_t p = 47371; p < 47379 && !port; ++p)
@@ -692,11 +692,11 @@ TEST_CASE("TLS transport (Apple): a cancel flag abandons a handshake the server 
     cfg.host = "127.0.0.1";
     cfg.port = port;
     cfg.tls = true;
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     std::atomic<bool> cancel{false};
     t->set_cancel(&cancel);
-    TcpSocket served;
+    telnet::TcpSocket served;
     std::thread server([&] {
         served = listener.accept(5000);   // accepts and never answers the ClientHello
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
@@ -715,7 +715,7 @@ TEST_CASE("TLS transport (Apple): a cancel flag abandons a handshake the server 
 }
 
 TEST_CASE("TLS transport (Apple): a server that closes during the handshake fails the connect") {
-    TcpSocket listener;
+    telnet::TcpSocket listener;
     uint16_t port = 0;
     std::string err;
     for (uint16_t p = 47381; p < 47389 && !port; ++p)
@@ -725,10 +725,10 @@ TEST_CASE("TLS transport (Apple): a server that closes during the handshake fail
     cfg.host = "127.0.0.1";
     cfg.port = port;
     cfg.tls = true;
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     std::thread server([&] {
-        TcpSocket s = listener.accept(5000);
+        telnet::TcpSocket s = listener.accept(5000);
         char buf[512];
         s.recv(buf, sizeof buf, 2000);   // the ClientHello
         s.close();
@@ -916,7 +916,7 @@ Outcome run_client(Tn5250Config cfg, const std::string& host, uint16_t port) {
     cfg.port = port;
     cfg.tls = true;
     std::string err;
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     t->set_log(o.log.fn());
     o.connected = t->connect(host, port, o.error);
@@ -937,7 +937,7 @@ Outcome run_client(Tn5250Config cfg, const std::string& host, uint16_t port) {
 
 TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certificate") {
     std::signal(SIGPIPE, SIG_IGN);
-    REQUIRE(std::string(tls_backend_name()) == "openssl");
+    REQUIRE(std::string(telnet::tls_backend_name()) == "openssl");
     const TestCert tc("DNS:localhost");
     Tn5250Config base;
 
@@ -1008,12 +1008,12 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
         c.port = srv.port;
         c.tls = true;
         std::string err;
-        auto t = make_transport(c, err);
+        auto t = telnet::make_transport(c, err);
         REQUIRE(t);
-        std::vector<TlsTrustRequest> asked;
-        t->set_trust_handler([&](const TlsTrustRequest& r) {
+        std::vector<telnet::TlsTrustRequest> asked;
+        t->set_trust_handler([&](const telnet::TlsTrustRequest& r) {
             asked.push_back(r);
-            return TlsTrustDecision::AcceptOnce;
+            return telnet::TlsTrustDecision::AcceptOnce;
         });
         CHECK(t->connect(c.host, c.port, err));
         REQUIRE(asked.size() == 1);
@@ -1034,9 +1034,9 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
         c.port = srv.port;
         c.tls = true;
         std::string err;
-        auto t = make_transport(c, err);
+        auto t = telnet::make_transport(c, err);
         REQUIRE(t);
-        t->set_trust_handler([](const TlsTrustRequest&) { return TlsTrustDecision::Reject; });
+        t->set_trust_handler([](const telnet::TlsTrustRequest&) { return telnet::TlsTrustDecision::Reject; });
         CHECK_FALSE(t->connect(c.host, c.port, err));
         CHECK(err.find("rejected") != std::string::npos);
         t->close();
@@ -1046,9 +1046,9 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
         Tn5250Config c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
-        PeerCertificate peer;
+        telnet::PeerCertificate peer;
         std::string err;
-        REQUIRE(tls_fetch_certificate(c, peer, err));
+        REQUIRE(telnet::tls_fetch_certificate(c, peer, err));
         CHECK(peer.have_digest);
         CHECK(peer.sha256 == tc.sha256);
         CHECK_FALSE(peer.chain_ok);
@@ -1109,21 +1109,21 @@ namespace {
 struct Asked {
     bool connected = false;
     std::string error;
-    std::vector<TlsTrustRequest> requests;
+    std::vector<telnet::TlsTrustRequest> requests;
     LogCapture log;
-    PeerCertificate peer;
+    telnet::PeerCertificate peer;
 };
 
-Asked run_client_asking(Tn5250Config cfg, const std::string& host, uint16_t port, TlsTrustDecision answer) {
+Asked run_client_asking(Tn5250Config cfg, const std::string& host, uint16_t port, telnet::TlsTrustDecision answer) {
     Asked a;
     cfg.host = host;
     cfg.port = port;
     cfg.tls = true;
     std::string err;
-    auto t = make_transport(cfg, err);
+    auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
     t->set_log(a.log.fn());
-    t->set_trust_handler([&](const TlsTrustRequest& r) {
+    t->set_trust_handler([&](const telnet::TlsTrustRequest& r) {
         a.requests.push_back(r);
         return answer;
     });
@@ -1150,11 +1150,11 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         }
         {
             TestServer srv(tc, TLS1_2_VERSION, 0);
-            Asked a = run_client_asking(base, "127.0.0.1", srv.port, TlsTrustDecision::AcceptOnce);
+            Asked a = run_client_asking(base, "127.0.0.1", srv.port, telnet::TlsTrustDecision::AcceptOnce);
             CHECK(a.connected);
             REQUIRE(a.requests.size() == 1);
-            const TlsTrustRequest& r = a.requests[0];
-            CHECK(r.problem == TlsTrustProblem::Invalid);
+            const telnet::TlsTrustRequest& r = a.requests[0];
+            CHECK(r.problem == telnet::TlsTrustProblem::Invalid);
             CHECK(r.peer.expired);
             CHECK_FALSE(r.peer.not_yet_valid);
             CHECK_FALSE(r.peer.chain_ok);
@@ -1172,10 +1172,10 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         c.ca_file = ca.pem_path;
         {
             TestServer srv(leaf, TLS1_2_VERSION, 0);
-            Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::Reject);
+            Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
             CHECK_FALSE(a.connected);
             REQUIRE(a.requests.size() == 1);
-            CHECK(a.requests[0].problem == TlsTrustProblem::Invalid);
+            CHECK(a.requests[0].problem == telnet::TlsTrustProblem::Invalid);
             CHECK(a.requests[0].peer.chain_ok);
             CHECK(a.requests[0].peer.chain_error.empty());
             CHECK(a.requests[0].errors.size() == 1);
@@ -1184,10 +1184,10 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
             TestServer srv(leaf, TLS1_2_VERSION, 0);
             Tn5250Config p = c;
             p.tls_cert_sha256 = format_sha256_fingerprint(leaf.sha256);
-            Asked a = run_client_asking(p, "localhost", srv.port, TlsTrustDecision::AcceptOnce);
+            Asked a = run_client_asking(p, "localhost", srv.port, telnet::TlsTrustDecision::AcceptOnce);
             CHECK(a.connected);
             REQUIRE(a.requests.size() == 1);
-            CHECK(a.requests[0].problem == TlsTrustProblem::Invalid);
+            CHECK(a.requests[0].problem == telnet::TlsTrustProblem::Invalid);
         }
         {   // pinned, nobody to ask: accepted with the warning
             TestServer srv(leaf, TLS1_2_VERSION, 0);
@@ -1204,7 +1204,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         Tn5250Config c = base;
         c.ca_file = ca.pem_path;
         TestServer srv(leaf, TLS1_2_VERSION, 0);
-        Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::Reject);
+        Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
         CHECK_FALSE(a.connected);
         REQUIRE(a.requests.size() == 1);
         CHECK(a.requests[0].peer.not_yet_valid);
@@ -1219,9 +1219,9 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         Tn5250Config c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
-        PeerCertificate peer;
+        telnet::PeerCertificate peer;
         std::string err;
-        REQUIRE(tls_fetch_certificate(c, peer, err));
+        REQUIRE(telnet::tls_fetch_certificate(c, peer, err));
         CHECK(peer.expired);
         CHECK(peer.validity_errors.size() == 1);
         CHECK_FALSE(peer.chain_ok);
@@ -1237,7 +1237,7 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
 
     SUBCASE("no staple: not checked, and that is not an error") {
         TestServer srv(leaf, TLS1_2_VERSION, 0);
-        Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::Reject);
+        Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
         CHECK(a.connected);
         CHECK(a.requests.empty());
         CHECK_FALSE(a.peer.revocation_checked);
@@ -1247,7 +1247,7 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
     SUBCASE("good staple: checked") {
         for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
             TestServer srv(leaf, version, version, ocsp_response(leaf, ca, V_OCSP_CERTSTATUS_GOOD));
-            Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::Reject);
+            Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
             CHECK(a.connected);
             CHECK(a.requests.empty());
             CHECK(a.peer.revocation_checked);
@@ -1259,10 +1259,10 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
         for (int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
             {
                 TestServer srv(leaf, version, version, ocsp_response(leaf, ca, V_OCSP_CERTSTATUS_REVOKED));
-                Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::AcceptOnce);
+                Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::AcceptOnce);
                 CHECK(a.connected);
                 REQUIRE(a.requests.size() == 1);
-                CHECK(a.requests[0].problem == TlsTrustProblem::Invalid);
+                CHECK(a.requests[0].problem == telnet::TlsTrustProblem::Invalid);
                 CHECK(a.requests[0].peer.revoked);
                 CHECK(a.requests[0].peer.chain_ok);
                 REQUIRE(a.requests[0].errors.size() == 1);
@@ -1282,7 +1282,7 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
     SUBCASE("a staple signed by someone else: not usable, so not checked") {
         const TestCert other_ca(nullptr);   // same name, another key
         TestServer srv(leaf, TLS1_2_VERSION, 0, ocsp_response(leaf, other_ca, V_OCSP_CERTSTATUS_REVOKED));
-        Asked a = run_client_asking(c, "localhost", srv.port, TlsTrustDecision::Reject);
+        Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
         CHECK(a.connected);
         CHECK(a.requests.empty());
         CHECK_FALSE(a.peer.revocation_checked);

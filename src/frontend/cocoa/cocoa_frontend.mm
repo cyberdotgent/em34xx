@@ -56,9 +56,9 @@ constexpr CGFloat kStatusBarHeight = 24;
 class TrustQueue {
 public:
     struct Pending {
-        tn5250::TlsTrustRequest req;
+        telnet::TlsTrustRequest req;
         bool done = false;
-        tn5250::TlsTrustDecision decision = tn5250::TlsTrustDecision::Reject;
+        telnet::TlsTrustDecision decision = telnet::TlsTrustDecision::Reject;
     };
 
     // `wake` is called (on the asking thread) when a request is queued.
@@ -68,9 +68,9 @@ public:
     }
 
     // On a session's I/O thread.
-    tn5250::TlsTrustDecision ask(const tn5250::TlsTrustRequest& req) {
+    telnet::TlsTrustDecision ask(const telnet::TlsTrustRequest& req) {
         std::unique_lock<std::mutex> lock(mu_);
-        if (closed_ || draining_ || !wake_) return tn5250::TlsTrustDecision::Reject;
+        if (closed_ || draining_ || !wake_) return telnet::TlsTrustDecision::Reject;
         auto p = std::make_shared<Pending>();
         p->req = req;
         queue_.push_back(p);
@@ -79,7 +79,7 @@ public:
         cv_.wait_for(lock, std::chrono::minutes(10), [&] { return p->done || closed_; });
         if (!p->done) {
             queue_.erase(std::remove(queue_.begin(), queue_.end(), p), queue_.end());
-            return tn5250::TlsTrustDecision::Reject;
+            return telnet::TlsTrustDecision::Reject;
         }
         return p->decision;
     }
@@ -97,7 +97,7 @@ public:
         return p;
     }
 
-    void answer(const std::shared_ptr<Pending>& p, tn5250::TlsTrustDecision d) {
+    void answer(const std::shared_ptr<Pending>& p, telnet::TlsTrustDecision d) {
         std::lock_guard<std::mutex> g(mu_);
         p->decision = d;
         p->done = true;
@@ -652,7 +652,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             });
         });
         auto q = _trust;
-        _app->host_link().set_tls_trust_handler([q](const tn5250::TlsTrustRequest& r) { return q->ask(r); });
+        _app->host_link().set_tls_trust_handler([q](const telnet::TlsTrustRequest& r) { return q->ask(r); });
     }
     [self updateUi];
     [_win makeKeyAndOrderFront:nil];
@@ -1539,24 +1539,24 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         while (auto p = _trust->take()) {
             const std::string name = _cur.active ? [self profileName] : std::string("(none)");
             _trustStation = p->req.station;
-            _trustInvalid = p->req.problem == tn5250::TlsTrustProblem::Invalid;
+            _trustInvalid = p->req.problem == telnet::TlsTrustProblem::Invalid;
             [self updateStatus];   // that session's orb: waiting for the answer
             // A certificate that is not valid has its own prompt, with no way
             // to remember the answer.
-            tn5250::TlsTrustDecision d;
+            telnet::TlsTrustDecision d;
             if (_trustInvalid) {
-                d = certificate_invalid_dialog(_win, p->req) ? tn5250::TlsTrustDecision::AcceptOnce
-                                                                : tn5250::TlsTrustDecision::Reject;
+                d = certificate_invalid_dialog(_win, p->req) ? telnet::TlsTrustDecision::AcceptOnce
+                                                                : telnet::TlsTrustDecision::Reject;
                 if (p->req.station < Profile::kMaxSessions)
-                    _cur.overridden[p->req.station] = d == tn5250::TlsTrustDecision::AcceptOnce;
+                    _cur.overridden[p->req.station] = d == telnet::TlsTrustDecision::AcceptOnce;
             } else {
                 d = trust_dialog(_win, p->req, name);
-                if (p->req.station < Profile::kMaxSessions && d != tn5250::TlsTrustDecision::Reject)
+                if (p->req.station < Profile::kMaxSessions && d != telnet::TlsTrustDecision::Reject)
                     _cur.overridden[p->req.station] = false;
             }
             if (_trustInvalid) {
                 // Nothing to record.
-            } else if (d == tn5250::TlsTrustDecision::AcceptPermanently && _cur.active) {
+            } else if (d == telnet::TlsTrustDecision::AcceptPermanently && _cur.active) {
                 profile_trust_certificate(_cur.p, p->req.station, p->req.peer.sha256);
                 std::string error;
                 if (!_cur.untitled && save_profile(_cur.path, _cur.p, error)) {
@@ -1565,13 +1565,13 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
                     _cur.modified = true;
                     if (!error.empty()) error_alert(_win, "Cannot save the profile", error);
                 }
-            } else if (d == tn5250::TlsTrustDecision::AcceptOnce) {
+            } else if (d == telnet::TlsTrustDecision::AcceptOnce) {
                 _cur.accepted_once = true;
             }
             _trust->answer(p, d);
             // Rejected: keep the session closed instead of reconnecting into
             // the same question.
-            if (d == tn5250::TlsTrustDecision::Reject) {
+            if (d == telnet::TlsTrustDecision::Reject) {
                 const unsigned station = p->req.station;
                 __weak EMMainController* weak = self;
                 dispatch_async(dispatch_get_main_queue(), ^{

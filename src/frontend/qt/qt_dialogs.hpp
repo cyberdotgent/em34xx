@@ -10,7 +10,7 @@
 #include "config/settings.hpp"
 #include "config/user_dirs.hpp"
 #include "input/host_keymap.hpp"
-#include "tn5250/tls_trust.hpp"
+#include "telnet/tls_trust.hpp"
 
 #include <string>
 
@@ -63,13 +63,13 @@ bool name_dialog(QWidget* owner, const std::string& title, const std::string& pr
 
 // The TLS trust prompt: certificate details and Stop / Connect / Trust
 // Permanently.
-tn5250::TlsTrustDecision trust_dialog(QWidget* owner, const tn5250::TlsTrustRequest& req,
+telnet::TlsTrustDecision trust_dialog(QWidget* owner, const telnet::TlsTrustRequest& req,
                                       const std::string& profile);
 
 // A certificate that is expired, not yet valid or revoked: every error, the
 // certificate, Cancel or Connect Anyway behind "I understand the risk".
 // True: connect, this once.
-bool certificate_invalid_dialog(QWidget* owner, const tn5250::TlsTrustRequest& req);
+bool certificate_invalid_dialog(QWidget* owner, const telnet::TlsTrustRequest& req);
 
 // Edit > Keymap: the global keymap's entries; add, edit (with key
 // capture), remove, reset to the PCOMM default, the tn5250 layout.

@@ -13,7 +13,7 @@
 #include "config/config.hpp"
 #include "host/twinax/twinax_link.hpp"
 #include "machine/coax_port.hpp"
-#include "tn5250/tls_trust.hpp"
+#include "telnet/tls_trust.hpp"
 
 #include <memory>
 #include <mutex>
@@ -33,15 +33,15 @@ class Emulator;
 // bypass that memory in both directions: every one reaches the handler.
 class TlsTrustBroker {
 public:
-    void set_handler(tn5250::TlsTrustHandler fn);
+    void set_handler(telnet::TlsTrustHandler fn);
     bool has_handler() const;
     // The handler for one new bridge, or an empty function when none is set
     // (the configuration then decides alone).
-    tn5250::TlsTrustHandler for_new_bridge();
+    telnet::TlsTrustHandler for_new_bridge();
 
 private:
     mutable std::mutex mu_;
-    tn5250::TlsTrustHandler handler_;
+    telnet::TlsTrustHandler handler_;
 };
 
 // Builds the controller for a coax terminal with a TN3270 session behind it
@@ -93,10 +93,10 @@ public:
     bool disconnect_station(unsigned address, std::string& error);
 
     // Ask `fn` when a TLS certificate is refused by the configuration
-    // (tn5250/tls_trust.hpp): it runs on a session's I/O thread and may
+    // (telnet/tls_trust.hpp): it runs on a session's I/O thread and may
     // block until the user decides. Applies to the next connect(); null
     // restores the configured behaviour. Any thread.
-    void set_tls_trust_handler(tn5250::TlsTrustHandler fn) { trust_->set_handler(std::move(fn)); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_->set_handler(std::move(fn)); }
 
     // True while a controller that carries host sessions is on the line,
     // whatever its kind: what a front end's Disconnect / Reconnect follows.

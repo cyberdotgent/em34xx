@@ -15,9 +15,9 @@
 
 #include "host/host_config.hpp"
 #include "tn3270/engine.hpp"
-#include "tn5250/telnet.hpp"
-#include "tn5250/tls_trust.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/telnet.hpp"
+#include "telnet/tls_trust.hpp"
+#include "telnet/transport.hpp"
 
 #include <atomic>
 #include <deque>
@@ -36,7 +36,7 @@ const char* conn_state_name(ConnState s);
 
 class Client {
 public:
-    using TransportFactory = std::function<std::unique_ptr<tn5250::Transport>(std::string& error)>;
+    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
     static constexpr size_t kMaxQueuedBytes = 4u << 20;
     static constexpr size_t kMaxLogLines = 500;
     static constexpr const char* kDefaultTerminalType = "IBM-3279-2-E";
@@ -46,7 +46,7 @@ public:
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    void set_tls_trust_handler(tn5250::TlsTrustHandler fn) { trust_ = std::move(fn); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
     bool start(std::string& error);
     void stop();
     ConnState state() const { return state_.load(); }
@@ -67,11 +67,11 @@ public:
     void key(Key k) { engine_.key(k); }
     void aid(uint8_t aid);
     // The ATTN key: a Telnet IP command [documented: RFC 2355 section 11].
-    void attn() { send_command(tn5250::telnet::IP, "ATTN"); }
+    void attn() { send_command(telnet::IP, "ATTN"); }
     // The SYSREQ key: a Telnet AO command [documented: RFC 2355 section
     // 10.5.2, for the SYSREQ function; a server that has not agreed to it
     // ignores the command]. The keyboard is not locked.
-    void sysreq() { send_command(tn5250::telnet::AO, "SYSREQ"); }
+    void sysreq() { send_command(telnet::AO, "SYSREQ"); }
 
 private:
     void run();
@@ -84,7 +84,7 @@ private:
 
     Tn5250Config cfg_;
     TransportFactory factory_;
-    tn5250::TlsTrustHandler trust_;
+    telnet::TlsTrustHandler trust_;
     Engine engine_;
     std::thread thread_;
     std::atomic<bool> stop_{false};

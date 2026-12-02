@@ -25,7 +25,7 @@ ARC, AppKit, everything built in code: no nib or storyboard):
 
 TLS uses the system's own frameworks: Network.framework for the connection
 and Security.framework for trust and certificate details
-(`src/tn5250/tls_apple.mm`, [tn5250.md](tn5250.md)). The app imports
+(`src/telnet/tls_apple.mm`, [tn5250.md](tn5250.md)). The app imports
 system libraries and frameworks only (`otool -L`).
 
 ## Building

@@ -69,15 +69,15 @@ struct BridgeOptions {
     unsigned reconnect_min_ms = 2000;               // wall clock
     unsigned reconnect_max_ms = 60000;
     // Asked when a session's TLS certificate is refused by the configuration
-    // (tn5250/tls_trust.hpp); the request carries the station address.
+    // (telnet/tls_trust.hpp); the request carries the station address.
     // Called on the session's I/O thread. Unset: the configuration decides.
-    tn5250::TlsTrustHandler tls_trust;
+    telnet::TlsTrustHandler tls_trust;
     // A spooled file has been printed: its last record reached the printer
     // and the printer reported it printed. Called on the emulation thread
     // with the station's address.
     std::function<void(unsigned station)> print_job_end;
     // Tests replace the network: one transport per session start.
-    std::function<std::unique_ptr<tn5250::Transport>(const StationConfig&, std::string& error)> transport;
+    std::function<std::unique_ptr<telnet::Transport>(const StationConfig&, std::string& error)> transport;
 };
 
 // The Tn5250Config one display station's session uses: the shared settings

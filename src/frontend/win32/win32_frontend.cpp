@@ -59,9 +59,9 @@ const wchar_t kWindowClass[] = L"em34xxw.Terminal";
 class TrustQueue {
 public:
     struct Pending {
-        tn5250::TlsTrustRequest req;
+        telnet::TlsTrustRequest req;
         bool done = false;
-        tn5250::TlsTrustDecision decision = tn5250::TlsTrustDecision::Reject;
+        telnet::TlsTrustDecision decision = telnet::TlsTrustDecision::Reject;
     };
 
     void attach(HWND hwnd) {
@@ -70,9 +70,9 @@ public:
     }
 
     // On a session's I/O thread.
-    tn5250::TlsTrustDecision ask(const tn5250::TlsTrustRequest& req) {
+    telnet::TlsTrustDecision ask(const telnet::TlsTrustRequest& req) {
         std::unique_lock<std::mutex> lock(mu_);
-        if (closed_ || draining_ || !hwnd_) return tn5250::TlsTrustDecision::Reject;
+        if (closed_ || draining_ || !hwnd_) return telnet::TlsTrustDecision::Reject;
         auto p = std::make_shared<Pending>();
         p->req = req;
         queue_.push_back(p);
@@ -81,7 +81,7 @@ public:
         cv_.wait_for(lock, std::chrono::minutes(10), [&] { return p->done || closed_; });
         if (!p->done) {
             queue_.erase(std::remove(queue_.begin(), queue_.end(), p), queue_.end());
-            return tn5250::TlsTrustDecision::Reject;
+            return telnet::TlsTrustDecision::Reject;
         }
         return p->decision;
     }
@@ -99,7 +99,7 @@ public:
         return p;
     }
 
-    void answer(const std::shared_ptr<Pending>& p, tn5250::TlsTrustDecision d) {
+    void answer(const std::shared_ptr<Pending>& p, telnet::TlsTrustDecision d) {
         std::lock_guard<std::mutex> g(mu_);
         p->decision = d;
         p->done = true;
@@ -1329,26 +1329,26 @@ void Win32Frontend::handle_trust_requests() {
         const std::string name = cur_.active ? (cur_.untitled ? narrow(load_string(IDS_UNTITLED)) : cur_.name)
                                              : std::string("(none)");
         trust_station_ = p->req.station;
-        trust_invalid_ = p->req.problem == tn5250::TlsTrustProblem::Invalid;
+        trust_invalid_ = p->req.problem == telnet::TlsTrustProblem::Invalid;
         update_status();   // that session's orb: waiting for the answer
         // A certificate that is not valid has its own prompt, with no way
         // to remember the answer: nothing below touches the profile for it,
         // and every connection attempt comes back here.
-        tn5250::TlsTrustDecision d;
+        telnet::TlsTrustDecision d;
         if (trust_invalid_) {
-            d = certificate_invalid_dialog(hwnd_.load(), p->req) ? tn5250::TlsTrustDecision::AcceptOnce
-                                                                 : tn5250::TlsTrustDecision::Reject;
+            d = certificate_invalid_dialog(hwnd_.load(), p->req) ? telnet::TlsTrustDecision::AcceptOnce
+                                                                 : telnet::TlsTrustDecision::Reject;
             if (p->req.station < Profile::kMaxSessions)
-                cur_.overridden[p->req.station] = d == tn5250::TlsTrustDecision::AcceptOnce;
+                cur_.overridden[p->req.station] = d == telnet::TlsTrustDecision::AcceptOnce;
         } else {
             d = trust_dialog(hwnd_.load(), p->req, name);
             // A later connection of this session that needed no override.
-            if (p->req.station < Profile::kMaxSessions && d != tn5250::TlsTrustDecision::Reject)
+            if (p->req.station < Profile::kMaxSessions && d != telnet::TlsTrustDecision::Reject)
                 cur_.overridden[p->req.station] = false;
         }
         if (trust_invalid_) {
             // Nothing to record.
-        } else if (d == tn5250::TlsTrustDecision::AcceptPermanently && cur_.active) {
+        } else if (d == telnet::TlsTrustDecision::AcceptPermanently && cur_.active) {
             profile_trust_certificate(cur_.p, p->req.station, p->req.peer.sha256);
             std::string error;
             if (!cur_.untitled && save_profile(cur_.path, cur_.p, error)) {
@@ -1357,13 +1357,13 @@ void Win32Frontend::handle_trust_requests() {
                 cur_.modified = true;
                 if (!error.empty()) error_box(hwnd_.load(), error);
             }
-        } else if (d == tn5250::TlsTrustDecision::AcceptOnce) {
+        } else if (d == telnet::TlsTrustDecision::AcceptOnce) {
             cur_.accepted_once = true;
         }
         trust_->answer(p, d);
         // Rejected: keep the session closed instead of reconnecting into the
         // same question.
-        if (d == tn5250::TlsTrustDecision::Reject) PostMessageW(hwnd_.load(), WM_APP_HOLD, p->req.station, 0);
+        if (d == telnet::TlsTrustDecision::Reject) PostMessageW(hwnd_.load(), WM_APP_HOLD, p->req.station, 0);
         update_ui_state();
     }
     showing_trust_ = false;
@@ -1755,7 +1755,7 @@ bool Win32Frontend::run(Application& app, const FrontendOptions& opts, std::stri
     trust_->attach(h);
     {
         auto q = trust_;
-        app.host_link().set_tls_trust_handler([q](const tn5250::TlsTrustRequest& r) { return q->ask(r); });
+        app.host_link().set_tls_trust_handler([q](const telnet::TlsTrustRequest& r) { return q->ask(r); });
     }
     emu_->set_display_callback([this](uint64_t) {
         if (display_pending_.exchange(true)) return;

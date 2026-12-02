@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Built when no TLS stack was found at configure time (EM34XX_TLS=AUTO
 // without the OpenSSL development files, or EM34XX_TLS=OFF).
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 const char* tls_backend_name() { return nullptr; }
 
@@ -14,5 +14,5 @@ std::unique_ptr<Transport> make_tls_transport(const Tn5250Config&, std::string& 
     return nullptr;
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

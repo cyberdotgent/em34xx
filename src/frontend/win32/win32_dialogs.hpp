@@ -9,7 +9,7 @@
 #include "config/user_dirs.hpp"
 #include "frontend/win32/win32_util.hpp"
 #include "input/host_keymap.hpp"
-#include "tn5250/tls_trust.hpp"
+#include "telnet/tls_trust.hpp"
 
 #include <string>
 
@@ -66,13 +66,13 @@ bool name_dialog(HWND owner, const std::wstring& title, const std::wstring& prom
 
 // The TLS trust prompt: certificate details and Stop / Connect / Trust
 // Permanently.
-tn5250::TlsTrustDecision trust_dialog(HWND owner, const tn5250::TlsTrustRequest& req, const std::string& profile);
+telnet::TlsTrustDecision trust_dialog(HWND owner, const telnet::TlsTrustRequest& req, const std::string& profile);
 
 // The prompt for a certificate that is expired, not yet valid or revoked
 // (TlsTrustProblem::Invalid): every error, the certificate, and Cancel or
 // Connect Anyway behind an "I understand the risk" box. True: connect, this
 // once. There is no way to remember the answer.
-bool certificate_invalid_dialog(HWND owner, const tn5250::TlsTrustRequest& req);
+bool certificate_invalid_dialog(HWND owner, const telnet::TlsTrustRequest& req);
 
 // Edit > Keymap: the global keymap's entries; add, edit (with key
 // capture), remove, reset to the PCOMM default.

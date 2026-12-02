@@ -163,7 +163,7 @@ TEST_CASE("CUT controller: feature 79 is an EAB with colour, 78 one without") {
 
 namespace {
 // A host that accepts the connection and closes it at once.
-class ClosingTransport : public tn5250::Transport {
+class ClosingTransport : public telnet::Transport {
 public:
     bool connect(const std::string&, uint16_t, std::string&) override { return true; }
     int recv(uint8_t*, size_t, int) override { return -1; }
@@ -179,7 +179,7 @@ TEST_CASE("CUT controller: a session the host closes is opened again; a hold las
     cfg.tls = true;
     CutController::ClientFactory make = [cfg] {
         return std::make_unique<tn3270::Client>(
-            cfg, [](std::string&) { return std::unique_ptr<tn5250::Transport>(new ClosingTransport); });
+            cfg, [](std::string&) { return std::unique_ptr<telnet::Transport>(new ClosingTransport); });
     };
     SessionCycleOptions opt;
     opt.reconnect_min_ms = 1;

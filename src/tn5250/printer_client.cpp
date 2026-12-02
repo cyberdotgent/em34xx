@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn5250/printer_client.hpp"
 
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "util/log.hpp"
 #include "util/strings.hpp"
@@ -24,7 +24,7 @@ constexpr uint8_t kOpPrint = 0x01;
 constexpr uint8_t kOpClearBuffers = 0x02;
 
 std::string ebcdic_text(const std::vector<uint8_t>& b, size_t from, size_t n) {
-    const CodePage* cp = CodePage::find("37");
+    const ebcdic::CodePage* cp = ebcdic::CodePage::find("37");
     std::string s;
     for (size_t i = from; i < from + n && i < b.size(); ++i) {
         const char32_t c = cp->to_unicode(b[i]);
@@ -39,15 +39,15 @@ bool startup_ok(const std::string& code) { return code.size() == 4 && code[0] ==
 
 } // namespace
 
-TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
-    TelnetSettings s;
+telnet::TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
+    telnet::TelnetSettings s;
     s.terminal_type = "IBM-3812-1";
     auto env = cfg.env;
     auto add = [&](const std::string& name, const std::string& fallback) {
         auto it = env.find(name);
         const std::string v = it == env.end() ? fallback : it->second;
         if (it != env.end()) env.erase(it);
-        if (!v.empty()) s.environment.push_back(EnvVariable{name, std::vector<uint8_t>(v.begin(), v.end()), true});
+        if (!v.empty()) s.environment.push_back(telnet::EnvVariable{name, std::vector<uint8_t>(v.begin(), v.end()), true});
     };
     add("DEVNAME", cfg.device_name);
     add("IBMMSGQNAME", "QSYSOPR");
@@ -60,7 +60,7 @@ TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
     // stop it; automatic cut sheet does not) [observed].
     add("IBMFORMFEED", "A");
     for (const auto& e : env)
-        s.environment.push_back(EnvVariable{e.first, std::vector<uint8_t>(e.second.begin(), e.second.end()), true});
+        s.environment.push_back(telnet::EnvVariable{e.first, std::vector<uint8_t>(e.second.begin(), e.second.end()), true});
     return s;
 }
 
@@ -130,7 +130,7 @@ void PrinterClient::reject(PrintError why) {
                                       0x08, 0x11, 0x02, code};
     LOG_INFO("tn5250", "printer session: print record rejected (sense 081102%02X)", code);
     std::lock_guard<std::mutex> g(mu_);
-    outbound_.push_back(TelnetCodec::frame(rec));
+    outbound_.push_back(telnet::TelnetCodec::frame(rec));
 }
 
 // Print Complete, good response: 000A 12A0 0102 04 00 00 01 (RFC 4777
@@ -138,7 +138,7 @@ void PrinterClient::reject(PrintError why) {
 void PrinterClient::send_print_complete() {
     static const std::vector<uint8_t> rec = {0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpPrint};
     std::lock_guard<std::mutex> g(mu_);
-    outbound_.push_back(TelnetCodec::frame(rec));
+    outbound_.push_back(telnet::TelnetCodec::frame(rec));
 }
 
 void PrinterClient::fail(const std::string& why) {
@@ -189,7 +189,7 @@ void PrinterClient::record(const std::vector<uint8_t>& raw) {
         std::lock_guard<std::mutex> g(mu_);
         inbound_.clear();
         inbound_bytes_ = 0;
-        outbound_.push_back(TelnetCodec::frame(
+        outbound_.push_back(telnet::TelnetCodec::frame(
             {0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpClearBuffers}));
         return;
     }
@@ -224,7 +224,7 @@ void PrinterClient::run() {
 
 void PrinterClient::run_session() {
     std::string err;
-    std::unique_ptr<Transport> t = factory_ ? factory_(err) : make_transport(cfg_, err);
+    std::unique_ptr<telnet::Transport> t = factory_ ? factory_(err) : telnet::make_transport(cfg_, err);
     if (!t) { fail(err); return; }
     t->set_log([](LogLevel level, const std::string& line) {
         if (log_enabled("tn5250", level)) log_write("tn5250", level, "%s", line.c_str());
@@ -234,7 +234,7 @@ void PrinterClient::run_session() {
     if (!t->connect(cfg_.host, cfg_.port, err)) { fail(err); return; }
     state_ = ConnState::Negotiating;
 
-    TelnetCodec codec(printer_telnet_settings(cfg_));
+    telnet::TelnetCodec codec(printer_telnet_settings(cfg_));
     std::vector<uint8_t> buf(8192), reply;
     std::vector<std::vector<uint8_t>> records;
     while (!stop_ && state_ != ConnState::Failed) {

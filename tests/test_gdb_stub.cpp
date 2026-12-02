@@ -24,7 +24,7 @@ ModelInfo test_model() {
 
 // Send one packet (the stub does not verify checksums) and return the
 // payload of the reply, or "<closed>" when the link drops or stays silent.
-std::string transact(TcpSocket& s, const std::string& payload) {
+std::string transact(telnet::TcpSocket& s, const std::string& payload) {
     const std::string frame = "$" + payload + "#00";
     if (!s.send_all(frame.data(), frame.size())) return "<closed>";
     std::string reply;
@@ -56,7 +56,7 @@ TEST_CASE("gdb stub: received packets are bounded by the advertised PacketSize")
         if (stub.start(p, error)) port = p;
     REQUIRE_MESSAGE(port != 0, error);
 
-    TcpSocket client;
+    telnet::TcpSocket client;
     REQUIRE_MESSAGE(client.connect("127.0.0.1", port, error), error);
 
     const std::string supported = transact(client, "qSupported");

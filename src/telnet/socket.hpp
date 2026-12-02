@@ -10,6 +10,7 @@
 #include <string>
 
 namespace em34xx {
+namespace telnet {
 
 class TcpSocket {
 public:
@@ -52,4 +53,5 @@ private:
     std::string peer_;
 };
 
+} // namespace telnet
 } // namespace em34xx

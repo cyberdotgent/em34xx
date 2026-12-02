@@ -14,8 +14,8 @@
 
 #include "host/host_config.hpp"
 #include "tn5250/engine.hpp"
-#include "tn5250/telnet.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/telnet.hpp"
+#include "telnet/transport.hpp"
 
 #include <atomic>
 #include <deque>
@@ -37,11 +37,11 @@ const char* conn_state_name(ConnState s);
 // page (or given in env), then the remaining env entries; RFC 1572's
 // standard names (USER, JOB, ACCT, PRINTER, SYSTEMTYPE, DISPLAY) go as
 // VAR, everything else as USERVAR.
-TelnetSettings telnet_settings_for(const Tn5250Config& cfg);
+telnet::TelnetSettings telnet_settings_for(const Tn5250Config& cfg);
 
 class Client : public DisplaySession {
 public:
-    using TransportFactory = std::function<std::unique_ptr<Transport>(std::string& error)>;
+    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
     static constexpr size_t kMaxQueuedBytes = 4u << 20;
     static constexpr size_t kMaxLogLines = 500;
 
@@ -52,7 +52,7 @@ public:
 
     // Who decides about a TLS certificate the configuration refuses
     // (tls_trust.hpp); called on the I/O thread. Set before start().
-    void set_tls_trust_handler(TlsTrustHandler fn) { trust_ = std::move(fn); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
 
     // Validate the configuration and start the I/O thread.
     bool start(std::string& error);
@@ -94,7 +94,7 @@ private:
 
     Tn5250Config cfg_;
     TransportFactory factory_;
-    TlsTrustHandler trust_;
+    telnet::TlsTrustHandler trust_;
     Engine engine_;
     std::thread thread_;
     std::atomic<bool> stop_{false};

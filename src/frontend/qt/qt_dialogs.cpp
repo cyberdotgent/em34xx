@@ -5,7 +5,7 @@
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "models/model.hpp"
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
 
@@ -68,7 +68,7 @@ std::string tls_version_label(TlsVersion v) {
     return "?";
 }
 
-std::string certificate_text(const tn5250::PeerCertificate& c) {
+std::string certificate_text(const telnet::PeerCertificate& c) {
     std::string t;
     t += "Subject:\t" + c.subject + "\n";
     t += "Issuer:\t" + c.issuer + "\n";
@@ -78,7 +78,7 @@ std::string certificate_text(const tn5250::PeerCertificate& c) {
     t += c.chain_ok ? std::string("Verification:\tOK\n") : "Verification:\tfailed: " + c.chain_error + "\n";
     // Validity period and revocation, apart from trust: a pin does not
     // settle these.
-    for (const std::string& e : tn5250::tls_validity_errors(c)) t += "NOT VALID:\t" + e + "\n";
+    for (const std::string& e : telnet::tls_validity_errors(c)) t += "NOT VALID:\t" + e + "\n";
     if (!c.revoked)
         t += c.revocation_checked ? std::string("Revocation:\tnot revoked\n")
                                   : "Revocation:\tnot checked" +
@@ -373,7 +373,7 @@ struct FetchJob {
     std::mutex mu;
     QPointer<QDialog> target;   // null once the dialog is gone or another fetch started
     bool ok = false;
-    tn5250::PeerCertificate peer;
+    telnet::PeerCertificate peer;
     std::string error;
 };
 
@@ -456,9 +456,9 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
         cert->setPlainText(qs(format("Connecting to %s:%u...", cfg.host.c_str(), unsigned(cfg.port))));
         auto j = job;
         std::thread([j, cfg, cert, fetch, hash, hash_edit] {
-            tn5250::PeerCertificate peer;
+            telnet::PeerCertificate peer;
             std::string error;
-            const bool ok = tn5250::tls_fetch_certificate(cfg, peer, error);
+            const bool ok = telnet::tls_fetch_certificate(cfg, peer, error);
             std::lock_guard<std::mutex> g(j->mu);
             j->ok = ok;
             j->peer = peer;
@@ -958,7 +958,7 @@ QLabel* warning_icon(QWidget* parent) {
 
 } // namespace
 
-tn5250::TlsTrustDecision trust_dialog(QWidget* owner, const tn5250::TlsTrustRequest& r, const std::string& profile) {
+telnet::TlsTrustDecision trust_dialog(QWidget* owner, const telnet::TlsTrustRequest& r, const std::string& profile) {
     DialogPtr dlg(make_dialog(owner, "Untrusted Certificate"));
     QDialog* self = dlg.get();
     auto* layout = new QVBoxLayout(self);
@@ -966,7 +966,7 @@ tn5250::TlsTrustDecision trust_dialog(QWidget* owner, const tn5250::TlsTrustRequ
     top->addWidget(warning_icon(self));
     std::string text = format("The server certificate of %s:%u (session %u) is not trusted", r.host.c_str(),
                               unsigned(r.port), r.station + 1);
-    text += r.problem == tn5250::TlsTrustProblem::PinMismatch
+    text += r.problem == telnet::TlsTrustProblem::PinMismatch
                 ? ": it is not the certificate this profile trusts. The server may have a new certificate, or "
                   "someone may be intercepting the connection."
                 : ". Someone may be intercepting the connection; connect only if you know this certificate.";
@@ -984,23 +984,23 @@ tn5250::TlsTrustDecision trust_dialog(QWidget* owner, const tn5250::TlsTrustRequ
     QPushButton* always = add_button(buttons, "&Trust Permanently", QDialogButtonBox::AcceptRole);
     stop->setDefault(true);
     layout->addWidget(buttons);
-    tn5250::TlsTrustDecision decision = tn5250::TlsTrustDecision::Reject;
+    telnet::TlsTrustDecision decision = telnet::TlsTrustDecision::Reject;
     QObject::connect(stop, &QPushButton::clicked, self, &QDialog::reject);
     QObject::connect(once, &QPushButton::clicked, self, [&] {
-        decision = tn5250::TlsTrustDecision::AcceptOnce;
+        decision = telnet::TlsTrustDecision::AcceptOnce;
         self->accept();
     });
     QObject::connect(always, &QPushButton::clicked, self, [&] {
-        decision = tn5250::TlsTrustDecision::AcceptPermanently;
+        decision = telnet::TlsTrustDecision::AcceptPermanently;
         self->accept();
     });
     stop->setFocus();
     QApplication::beep();
-    if (dlg->exec() != QDialog::Accepted) return tn5250::TlsTrustDecision::Reject;
+    if (dlg->exec() != QDialog::Accepted) return telnet::TlsTrustDecision::Reject;
     return decision;
 }
 
-bool certificate_invalid_dialog(QWidget* owner, const tn5250::TlsTrustRequest& r) {
+bool certificate_invalid_dialog(QWidget* owner, const telnet::TlsTrustRequest& r) {
     DialogPtr dlg(make_dialog(owner, "Certificate Not Valid"));
     QDialog* self = dlg.get();
     auto* layout = new QVBoxLayout(self);
@@ -1324,7 +1324,7 @@ void about_dialog(QWidget* owner, const UserDirs& dirs) {
     icon->setPixmap(QApplication::windowIcon().pixmap(64, 64));
     icon->setAlignment(Qt::AlignTop);
     top->addWidget(icon);
-    const char* tls = tn5250::tls_backend_name();
+    const char* tls = telnet::tls_backend_name();
     const std::string url = EM34XX_HOMEPAGE_URL;
     QString html =
         QStringLiteral("<b>em34xx-qt version %1</b><br>IBM 34xx Display Station Emulator<br>Free software under the GNU GPL, version 3 or later; no warranty.<br><br>"

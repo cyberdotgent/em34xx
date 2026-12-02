@@ -3,7 +3,7 @@
 // libssl/libcrypto, found by CMake outside vcpkg (EM34XX_TLS). Implicit TLS
 // from the first byte, port 992 by convention.
 //
-// The socket stays in net/socket.cpp; OpenSSL reaches it through a small
+// The socket stays in telnet/socket.cpp; OpenSSL reaches it through a small
 // source/sink BIO, so recv() keeps its timeout semantics.
 //
 // Trust: OpenSSL's default verify paths (SSL_CERT_FILE / SSL_CERT_DIR, else
@@ -23,9 +23,9 @@
 // contacted. A staple that verifies against the trust store and says
 // "revoked" is a validity error; no staple, or one that cannot be used,
 // leaves the status undetermined, which is not an error.
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 
-#include "net/socket.hpp"
+#include "telnet/socket.hpp"
 #include "util/strings.hpp"
 
 #include <openssl/bio.h>
@@ -53,7 +53,7 @@
 #endif
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 namespace {
 
@@ -609,5 +609,5 @@ std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::stri
     return std::unique_ptr<Transport>(new OpenSslTransport(cfg));
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

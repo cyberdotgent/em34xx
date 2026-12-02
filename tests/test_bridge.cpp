@@ -6,10 +6,10 @@
 #include "tn5250_test_util.hpp"
 
 #include "host/twinax/wsc/tn5250_bridge.hpp"
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
-#include "tn5250/telnet.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/telnet.hpp"
+#include "telnet/transport.hpp"
 
 #include <doctest/doctest.h>
 
@@ -26,7 +26,7 @@
 
 using namespace em34xx;
 using namespace em34xx::wsc;
-using namespace em34xx::tn5250::telnet;
+using namespace em34xx::telnet;
 using em34xx::test::FakeStation;
 using em34xx::test::FakeStationOptions;
 using tn5250_test::Bytes;
@@ -56,7 +56,7 @@ struct ServerScript {
     }
 };
 
-class ScriptTransport : public em34xx::tn5250::Transport {
+class ScriptTransport : public em34xx::telnet::Transport {
 public:
     explicit ScriptTransport(std::shared_ptr<ServerScript> s) : s_(std::move(s)) {}
     bool connect(const std::string& host, uint16_t port, std::string&) override {
@@ -109,7 +109,7 @@ Bytes framed_record(const Bytes& data, uint8_t opcode = em34xx::tn5250::kOpPutGe
     em34xx::tn5250::Record r;
     r.opcode = opcode;
     r.data = data;
-    return em34xx::tn5250::TelnetCodec::frame(encode_record(r));
+    return em34xx::telnet::TelnetCodec::frame(encode_record(r));
 }
 
 // Records in the client's byte stream (telnet commands skipped).
@@ -186,7 +186,7 @@ struct Bench {
 };
 
 std::string row_text(const FakeStation& f, unsigned row, unsigned col, size_t n) {
-    const auto* cp = em34xx::tn5250::CodePage::find("37");
+    const auto* cp = em34xx::ebcdic::CodePage::find("37");
     std::string s;
     for (size_t k = 0; k < n; ++k) {
         const uint8_t b = f.cell(row, unsigned(col + k));
@@ -213,7 +213,7 @@ TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the 
     BridgeOptions opt;
     opt.terminal_type = "IBM-3477-FG";
     opt.reconnect_min_ms = 400;
-    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         if (st.type == StationType::Printer) return std::make_unique<ScriptTransport>(printer_server);
         ++connects;
         station_devnames.push_back(st.device_name);
@@ -371,7 +371,7 @@ TEST_CASE("tn5250 bridge: a reset ends the session the terminal was using, and o
     auto server = std::make_shared<ServerScript>();
     int connects = 0;
     BridgeOptions opt;
-    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         ++connects;
         return std::make_unique<ScriptTransport>(server);
     };
@@ -470,7 +470,7 @@ TEST_CASE("tn5250 bridge: make_twinax_host uses the bridge factory") {
     auto h = make_twinax_host(tw, tn, err, [&](const TwinaxConfig& t, const Tn5250Config& c, std::string& e) {
         called = true;
         BridgeOptions o;
-        o.transport = [](const StationConfig&, std::string& why) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        o.transport = [](const StationConfig&, std::string& why) -> std::unique_ptr<em34xx::telnet::Transport> {
             why = "no network in this test";
             return nullptr;
         };
@@ -492,7 +492,7 @@ TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the 
     server->push(negotiation());
     server->push(framed_record(tn5250_test::signon_stream()));
     BridgeOptions opt;
-    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         return std::make_unique<ScriptTransport>(server);
     };
     std::string err;
@@ -553,7 +553,7 @@ TEST_CASE("tn5250 bridge: the first paint of a long run arrives whole by Activat
                                                   tn5250_test::eb("Welcome")})));
     BridgeOptions opt;
     opt.terminal_type = "IBM-3477-FC";
-    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         return std::make_unique<ScriptTransport>(server);
     };
     std::string err;
@@ -579,7 +579,7 @@ TEST_CASE("tn5250 bridge: session status for a status bar") {
     tn.port = 2323;
     wsc::BridgeOptions opt;
     opt.reconnect = false;
-    opt.transport = [](const StationConfig&, std::string& error) -> std::unique_ptr<tn5250::Transport> {
+    opt.transport = [](const StationConfig&, std::string& error) -> std::unique_ptr<telnet::Transport> {
         error = "no network in this test";
         return nullptr;
     };
@@ -619,7 +619,7 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
         std::mutex servers_mu;
         std::vector<std::shared_ptr<ServerScript>> servers;
         BridgeOptions opt;
-        opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+        opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
             auto server = std::make_shared<ServerScript>();
             server->push(negotiation());
             server->push(framed_record(tn5250_test::signon_stream()));
@@ -670,7 +670,7 @@ namespace {
 // RFC 4777 section 10: a startup response record with code `code`.
 Bytes startup_response(const char* code) {
     Bytes r = {0x00, 0x49, 0x12, 0xA0, 0x90, 0x00, 0x05, 0x60, 0x06, 0x00, 0x20, 0xC0, 0x00, 0x3D, 0x00, 0x00};
-    const em34xx::tn5250::CodePage* cp = em34xx::tn5250::CodePage::find("37");
+    const em34xx::ebcdic::CodePage* cp = em34xx::ebcdic::CodePage::find("37");
     auto put = [&](const std::string& s, size_t n) {
         for (size_t i = 0; i < n; ++i) {
             uint8_t e = 0x40;
@@ -682,7 +682,7 @@ Bytes startup_response(const char* code) {
     put("TESTSYS", 8);
     put("EM34XXP", 10);
     r.resize(0x49, 0x00);
-    return em34xx::tn5250::TelnetCodec::frame(r);
+    return em34xx::telnet::TelnetCodec::frame(r);
 }
 
 // RFC 4777 section 11: a print record (flow 0101, header length 0A).
@@ -691,7 +691,7 @@ Bytes print_record(const Bytes& scs, uint8_t flags) {
     r.insert(r.end(), scs.begin(), scs.end());
     r[0] = uint8_t(r.size() >> 8);
     r[1] = uint8_t(r.size());
-    return em34xx::tn5250::TelnetCodec::frame(r);
+    return em34xx::telnet::TelnetCodec::frame(r);
 }
 
 size_t print_completes(const Bytes& sent) {
@@ -713,7 +713,7 @@ TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledg
     auto printer_server = std::make_shared<ServerScript>();
     std::vector<unsigned> jobs;
     BridgeOptions opt;
-    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
     };
     opt.print_job_end = [&](unsigned station) { jobs.push_back(station); };
@@ -775,7 +775,7 @@ TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host
     auto printer_server = std::make_shared<ServerScript>();
     std::vector<unsigned> jobs;
     BridgeOptions opt;
-    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
     };
     opt.print_job_end = [&](unsigned station) { jobs.push_back(station); };
@@ -836,7 +836,7 @@ TEST_CASE("tn5250 bridge: a printer session the host refuses fails with its code
     auto printer_server = std::make_shared<ServerScript>();
     BridgeOptions opt;
     opt.reconnect = false;
-    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::tn5250::Transport> {
+    opt.transport = [&](const StationConfig& st, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
         return std::make_unique<ScriptTransport>(st.type == StationType::Printer ? printer_server : server);
     };
     std::string err;

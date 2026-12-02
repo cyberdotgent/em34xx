@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "tn5250/transport.hpp"
+#include "telnet/transport.hpp"
 
-#include "net/socket.hpp"
+#include "telnet/socket.hpp"
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 namespace {
 
@@ -29,5 +29,5 @@ std::unique_ptr<Transport> make_transport(const Tn5250Config& cfg, std::string& 
     return std::unique_ptr<Transport>(new PlainTcpTransport());
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

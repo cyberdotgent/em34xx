@@ -10,9 +10,9 @@
 #include "host/host_config.hpp"
 #include "tn5250/client.hpp"
 #include "tn5250/session_api.hpp"
-#include "tn5250/telnet.hpp"
-#include "tn5250/tls_trust.hpp"
-#include "tn5250/transport.hpp"
+#include "telnet/telnet.hpp"
+#include "telnet/tls_trust.hpp"
+#include "telnet/transport.hpp"
 
 #include <atomic>
 #include <deque>
@@ -30,11 +30,11 @@ namespace tn5250 {
 // configured, the message queue QSYSOPR in *LIBL, no host print transform
 // (the terminal formats SCS itself), font 11, automatic cut sheet feed; cfg.env
 // overrides or adds variables.
-TelnetSettings printer_telnet_settings(const Tn5250Config& cfg);
+telnet::TelnetSettings printer_telnet_settings(const Tn5250Config& cfg);
 
 class PrinterClient : public PrinterSession {
 public:
-    using TransportFactory = std::function<std::unique_ptr<Transport>(std::string& error)>;
+    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
     // The host waits for Print Complete before it sends more, so little is
     // ever queued; this only bounds a misbehaving host.
     static constexpr size_t kMaxQueuedBytes = 4u << 20;
@@ -44,7 +44,7 @@ public:
     PrinterClient(const PrinterClient&) = delete;
     PrinterClient& operator=(const PrinterClient&) = delete;
 
-    void set_tls_trust_handler(TlsTrustHandler fn) { trust_ = std::move(fn); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
     bool start(std::string& error);
     void stop();
     // Ready once the host's startup response says the session started.
@@ -67,7 +67,7 @@ private:
 
     Tn5250Config cfg_;
     TransportFactory factory_;
-    TlsTrustHandler trust_;
+    telnet::TlsTrustHandler trust_;
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<ConnState> state_{ConnState::Idle};

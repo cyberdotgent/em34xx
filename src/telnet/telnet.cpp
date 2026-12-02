@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "tn5250/telnet.hpp"
+#include "telnet/telnet.hpp"
 
 #include "util/strings.hpp"
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
-using namespace telnet;
-
-const char* telnet::option_name(uint8_t opt) {
+const char* option_name(uint8_t opt) {
     switch (opt) {
     case OPT_BINARY: return "BINARY";
     case OPT_ECHO: return "ECHO";
@@ -373,5 +371,5 @@ std::vector<uint8_t> TelnetCodec::frame(const std::vector<uint8_t>& record) {
     return out;
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

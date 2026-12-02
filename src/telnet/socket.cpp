@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "net/socket.hpp"
+#include "telnet/socket.hpp"
 
 #include "util/strings.hpp"
 
@@ -57,6 +57,7 @@ static const int kSendFlags = 0;
 #endif
 
 namespace em34xx {
+namespace telnet {
 
 namespace {
 
@@ -284,4 +285,5 @@ bool TcpSocket::send_all(const void* buf, size_t len) {
     return true;
 }
 
+} // namespace telnet
 } // namespace em34xx

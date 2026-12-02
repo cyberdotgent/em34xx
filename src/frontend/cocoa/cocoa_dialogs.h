@@ -13,7 +13,7 @@
 #include "config/settings.hpp"
 #include "config/user_dirs.hpp"
 #include "input/host_keymap.hpp"
-#include "tn5250/tls_trust.hpp"
+#include "telnet/tls_trust.hpp"
 
 #include <functional>
 #include <string>
@@ -82,14 +82,14 @@ bool name_dialog(NSWindow* parent, const std::string& title, const std::string& 
 
 // The TLS trust prompt: certificate details and Stop / Connect / Trust
 // Permanently. Stop is the default.
-tn5250::TlsTrustDecision trust_dialog(NSWindow* parent, const tn5250::TlsTrustRequest& req,
+telnet::TlsTrustDecision trust_dialog(NSWindow* parent, const telnet::TlsTrustRequest& req,
                                       const std::string& profile);
 
 // The prompt for a certificate that is expired, not yet valid or revoked
 // (TlsTrustProblem::Invalid): every error, the certificate, and Cancel or
 // Connect Anyway behind an "I understand the risk" box. True: connect, this
 // once. There is no way to remember the answer.
-bool certificate_invalid_dialog(NSWindow* parent, const tn5250::TlsTrustRequest& req);
+bool certificate_invalid_dialog(NSWindow* parent, const telnet::TlsTrustRequest& req);
 
 // Edit > Keymap: the global keymap's entries; add, edit (with key
 // capture), remove, reset to the default (`default_file`: the Mac map).

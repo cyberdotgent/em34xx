@@ -12,7 +12,7 @@
 // runs, followed by a final "OK".
 #pragma once
 
-#include "net/socket.hpp"
+#include "telnet/socket.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -38,11 +38,11 @@ public:
 
 private:
     void thread_main();
-    void serve(TcpSocket& client);
-    bool read_packet(TcpSocket& client, std::string& packet, bool& interrupted);
-    bool send_packet(TcpSocket& client, const std::string& payload);
-    std::string handle(const std::string& packet, TcpSocket& client, bool& detach);
-    std::string resume_and_report(TcpSocket& client, bool single_step);
+    void serve(telnet::TcpSocket& client);
+    bool read_packet(telnet::TcpSocket& client, std::string& packet, bool& interrupted);
+    bool send_packet(telnet::TcpSocket& client, const std::string& payload);
+    std::string handle(const std::string& packet, telnet::TcpSocket& client, bool& detach);
+    std::string resume_and_report(telnet::TcpSocket& client, bool single_step);
     std::string stop_reply();
     std::string read_registers();
     bool write_registers(const std::string& hex);
@@ -51,11 +51,11 @@ private:
     std::string read_memory(uint32_t addr, uint32_t len);
     bool write_memory(uint32_t addr, const std::string& hex);
     std::string query(const std::string& packet);
-    std::string monitor_command(const std::string& hex_cmd, TcpSocket& client);
+    std::string monitor_command(const std::string& hex_cmd, telnet::TcpSocket& client);
 
     Emulator& emu_;
     Monitor* monitor_;
-    TcpSocket listener_;
+    telnet::TcpSocket listener_;
     std::thread thread_;
     std::atomic<bool> stopping_{false};
     std::atomic<bool> connected_{false};

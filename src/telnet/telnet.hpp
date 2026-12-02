@@ -30,9 +30,9 @@
 #include <vector>
 
 namespace em34xx {
-namespace tn5250 {
-
 namespace telnet {
+
+// Protocol constants (RFC 854, 855 and the option RFCs).
 constexpr uint8_t IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, GA = 249,
                   EL = 248, EC = 247, AYT = 246, AO = 245, IP = 244, BRK = 243, DM = 242, NOP = 241,
                   SE = 240, EOR = 239;
@@ -46,7 +46,6 @@ constexpr uint8_t TT_IS = 0, TT_SEND = 1;
 constexpr uint8_t ENV_IS = 0, ENV_SEND = 1, ENV_INFO = 2;
 constexpr uint8_t ENV_VAR = 0, ENV_VALUE = 1, ENV_ESC = 2, ENV_USERVAR = 3;
 const char* option_name(uint8_t opt);
-} // namespace telnet
 
 struct EnvVariable {
     std::string name;
@@ -131,5 +130,5 @@ private:
     std::string error_;
 };
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

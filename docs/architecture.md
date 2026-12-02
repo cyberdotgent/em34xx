@@ -30,13 +30,11 @@ an `#include` crosses the layering.
 
 ```
 em34xx_emu        util, cpu, bus, rom, machine   (Machine, Emulator, Cpu, interfaces)
-  ^-- em34xx_net        net                      sockets
   ^-- em34xx_machines   hw, models, input        terminal hardware, model registry
   ^-- em34xx_host       host (minus the bridge)  Twinax hosts, workstation controller
-  |     ^-- em34xx_tn5250   tn5250 (+ net)       TN5250 client, TLS
+  |     ^-- em34xx_telnet   telnet, ebcdic, tn5250, tn3270   every host session (below)
   |     ^-- em34xx_bridge   host/twinax/wsc/tn5250_bridge  controller + TN5250 sessions
-  |     ^-- em34xx_tn3270   tn3270 (+ tn5250 telnet/transport)  3270 data stream, TN3270 client
-  |     ^-- em34xx_coax     host/coax (+ tn3270)  CUT controller + TN3270 session
+  |     ^-- em34xx_coax     host/coax            CUT controller + TN3270 session
   ^-- em34xx_present    present                  CRT rendering, display profiles
 em34xx_runtime    config, app                    Application, HostLink, printer  (-> machines, host, bridge, coax, present, pcl, tray)
   ^-- em34xx_devtools   monitor, gdb, devtools   monitor, replxx console, GDB stub, probes
@@ -54,6 +52,25 @@ keeps it that way and its tests link it alone ([pcl.md](pcl.md)).
 
 Front ends may include everything the runtime links (models, input, the
 TN5250 client's headers) but never the tooling.
+
+### `em34xx_telnet`
+
+Every host session goes through one library, because the protocols meet
+(a 3270 terminal's printer session, a 5250 display and printer on one
+line) and share all of their plumbing. TLS is part of it: it is a property
+of the telnet connection and nothing else in the tree uses it; so are the
+sockets (the GDB stub borrows `telnet::TcpSocket`). Inside, the
+directories are walled by the `layering` test:
+
+| Directory | Holds | May include |
+| --- | --- | --- |
+| `telnet/` | sockets, `Transport` and the TLS backends, certificate policy and trust hook, `TelnetCodec` (option negotiation) | util |
+| `ebcdic/` | EBCDIC code pages (CCSIDs) | util |
+| `tn5250/` | 5250 data stream, display and printer sessions | telnet, ebcdic |
+| `tn3270/` | 3270 data stream and its session | telnet, ebcdic |
+
+`tn5250/` and `tn3270/` never include each other: what both need belongs
+in `telnet/` or `ebcdic/`.
 
 ### `hw/` and `models/`
 
@@ -95,7 +112,7 @@ Executables, one per front end (names are CMake variables `EM34XX_EXE_*`):
 | `em34xx.app` | frontend_cocoa, runtime | APPLE only (target `em34xx_app`), MACOSX_BUNDLE, universal arm64 + x86_64 with the macos-* presets, end-user build; see [frontend-cocoa.md](frontend-cocoa.md) |
 | `em34xx-qt` | frontend_qt, runtime | Linux and the BSDs, when the system's Qt 6 is found (`EM34XX_FRONTEND_QT`), end-user build; see [frontend-qt.md](frontend-qt.md) |
 
-Beside them, `tn5250-probe` (`src/tools`, links `em34xx_tn5250` only) is a
+Beside them, `tn5250-probe` (`src/tools`, links `em34xx_telnet` only) is a
 stand-alone TN5250 client for testing ([tn5250.md](tn5250.md)).
 
 End-user GUI builds expose only the emulator (display, keyboard, sound,
@@ -182,13 +199,13 @@ What it uses:
   keymap at run time.
 - **TLS trust.** `HostLink::set_tls_trust_handler()`: when TLS is on and
   the configuration refuses the server certificate (verification failed,
-  or not the pinned one), the handler gets a `tn5250::TlsTrustRequest`
+  or not the pinned one), the handler gets a `telnet::TlsTrustRequest`
   (host, port, station, certificate details, reason) on the session's I/O
   thread and returns Reject, AcceptOnce or AcceptPermanently; it may block
   while the UI asks. The front end records a permanent decision itself
   (em34xxw pins the fingerprint in the profile). It must answer pending
   requests before it disconnects (the session threads are joined). The
-  layers: `tn5250/tls_trust.hpp` (types), `Transport::set_trust_handler()`
+  layers: `telnet/tls_trust.hpp` (types), `Transport::set_trust_handler()`
   and `tls_accept_peer()` (every backend), `tn5250::Client`,
   `wsc::BridgeOptions::tls_trust`, `TlsTrustBroker` in `app/host_link.hpp`
   (per-bridge memory of accepted certificates). Without a handler (SDL,

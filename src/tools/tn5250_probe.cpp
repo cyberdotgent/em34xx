@@ -7,7 +7,7 @@
 // and disconnects.
 #include "host/host_config.hpp"
 #include "tn5250/client.hpp"
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 #include "util/strings.hpp"
 
 #include <chrono>
@@ -36,13 +36,13 @@ void usage() {
                  "               minimum), 1.3\n");
 }
 
-std::string row_text(const Engine& e, int r, const CodePage& cp) {
+std::string row_text(const Engine& e, int r, const ebcdic::CodePage& cp) {
     std::string s;
     for (int c = 0; c < e.cols(); ++c) {
         const Cell& x = e.cell(r, c);
         char32_t u = U' ';
         if (!x.is_attribute() && x.ch >= 0x40 && x.ch != 0xFF && !attr_nondisplay(x.attr)) u = cp.to_unicode(x.ch);
-        append_utf8(s, u);
+        ebcdic::append_utf8(s, u);
     }
     while (!s.empty() && s.back() == ' ') s.pop_back();
     return s;
@@ -92,7 +92,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "tn5250-probe: %s\n", invalid.c_str());
         return 2;
     }
-    const CodePage* cp = CodePage::find(cfg.codepage);
+    const ebcdic::CodePage* cp = ebcdic::CodePage::find(cfg.codepage);
     if (!cp) {
         std::fprintf(stderr, "unsupported codepage %s (37, 500, 273)\n", cfg.codepage.c_str());
         return 2;

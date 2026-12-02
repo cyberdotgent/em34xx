@@ -94,11 +94,11 @@ else()
   message(STATUS "TN5250 TLS: disabled (EM34XX_TLS=${EM34XX_TLS}); install the OpenSSL development "
                  "files (libssl-dev / openssl-devel) and reconfigure to enable it")
 endif()
-set(_em34xx_tls_source src/tn5250/tls_${EM34XX_TLS_BACKEND}.cpp)
+set(_em34xx_tls_source src/telnet/tls_${EM34XX_TLS_BACKEND}.cpp)
 if(EM34XX_TLS_BACKEND STREQUAL "apple")
   # Objective-C++ with ARC (Network.framework blocks and objects).
   enable_language(OBJCXX)
-  set(_em34xx_tls_source src/tn5250/tls_apple.mm)
+  set(_em34xx_tls_source src/telnet/tls_apple.mm)
 endif()
 
 # Front ends: each is its own executable, configured only where it applies.
@@ -220,15 +220,16 @@ endif()
 # Layered; each library links only the layers below it (docs/architecture.md):
 #
 #   em34xx_emu       util, cpu, bus, rom, machine (Machine, Emulator, interfaces)
-#   em34xx_net       sockets                                   -> emu
 #   em34xx_machines  devices, models, input                    -> emu
 #   em34xx_host      Twinax hosts, workstation controller      -> emu
-#   em34xx_tn5250    TN5250 client (TLS)                       -> host, net
-#   em34xx_bridge    TN5250 bridge (controller + sessions)     -> host, tn5250
+#   em34xx_telnet    telnet core, TLS, sockets, EBCDIC code pages,
+#                    TN5250 and TN3270 sessions                -> host
+#   em34xx_bridge    TN5250 bridge (controller + sessions)     -> host, telnet
+#   em34xx_coax      CUT controller + TN3270 session           -> host, telnet
 #   em34xx_present   CRT rendering, display profiles           -> emu
 #   em34xx_tray      output tray: stored printer jobs            -> emu (util), pcl
 #   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray
-#   em34xx_devtools  monitor, console (replxx), GDB stub, probes -> runtime, net
+#   em34xx_devtools  monitor, console (replxx), GDB stub, probes -> runtime, telnet (sockets)
 #   em34xx_frontend_sdl  SDL3 front end                        -> runtime
 #   em34xx_frontend_qt   Qt 6 front end (Linux, BSD)           -> runtime
 #   em34xx_frontend_win32  Win32 front end (WIN32 only)        -> runtime
@@ -267,12 +268,6 @@ endif()
 if(MINGW)
   # C99 printf family (%zu, %llu) instead of msvcrt's; see util/strings.hpp.
   target_compile_definitions(em34xx_emu PUBLIC __USE_MINGW_ANSI_STDIO=1)
-endif()
-
-em34xx_library(em34xx_net src/net/socket.cpp)
-target_link_libraries(em34xx_net PUBLIC em34xx_emu)
-if(WIN32)
-  target_link_libraries(em34xx_net PUBLIC ws2_32)
 endif()
 
 em34xx_library(em34xx_machines
@@ -315,44 +310,50 @@ em34xx_library(em34xx_host
 )
 target_link_libraries(em34xx_host PUBLIC em34xx_emu)
 
-# --- TN3270: the 3270 data stream and its session (src/tn3270) ------------
-em34xx_library(em34xx_tn3270
+# --- Telnet: every host session (src/telnet, src/ebcdic, src/tn5250, src/tn3270)
+# One library, walled inside by directory (cmake/check_layers.cmake):
+#   telnet/  sockets, the transport and its TLS backends, the certificate
+#            policy and trust hook, the telnet codec (option negotiation)
+#   ebcdic/  EBCDIC code pages, shared by the 5250 and 3270 sessions
+#   tn5250/  the 5250 data stream, display and printer sessions
+#   tn3270/  the 3270 data stream and its session
+# tn5250/ and tn3270/ build on telnet/ and ebcdic/, never on each other.
+em34xx_library(em34xx_telnet
+  src/telnet/socket.cpp
+  src/telnet/telnet.cpp
+  src/telnet/tls_policy.cpp
+  ${_em34xx_tls_source}
+  src/telnet/transport.cpp
+  src/ebcdic/codepage.cpp
+  src/tn5250/client.cpp
+  src/tn5250/engine.cpp
+  src/tn5250/record.cpp
+  src/tn5250/printer_client.cpp
   src/tn3270/client.cpp
   src/tn3270/display_code.cpp
   src/tn3270/engine.cpp
 )
-target_link_libraries(em34xx_tn3270 PUBLIC em34xx_tn5250)
-
-# --- TN5250 client: the host side of the Twinax bridge (src/tn5250) --------
-em34xx_library(em34xx_tn5250
-  src/tn5250/client.cpp
-  src/tn5250/codepage.cpp
-  src/tn5250/engine.cpp
-  src/tn5250/record.cpp
-  src/tn5250/printer_client.cpp
-  src/tn5250/telnet.cpp
-  src/tn5250/tls_policy.cpp
-  ${_em34xx_tls_source}
-  src/tn5250/transport.cpp
-)
-target_link_libraries(em34xx_tn5250 PUBLIC em34xx_host em34xx_net Threads::Threads)
+target_link_libraries(em34xx_telnet PUBLIC em34xx_host Threads::Threads)
+if(WIN32)
+  target_link_libraries(em34xx_telnet PUBLIC ws2_32)
+endif()
 if(EM34XX_TLS_BACKEND STREQUAL "openssl")
-  target_link_libraries(em34xx_tn5250 PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+  target_link_libraries(em34xx_telnet PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 elseif(EM34XX_TLS_BACKEND STREQUAL "schannel")
-  target_link_libraries(em34xx_tn5250 PRIVATE secur32 crypt32)
+  target_link_libraries(em34xx_telnet PRIVATE secur32 crypt32)
 elseif(EM34XX_TLS_BACKEND STREQUAL "apple")
-  set_source_files_properties(src/tn5250/tls_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(em34xx_tn5250 PRIVATE
+  set_source_files_properties(src/telnet/tls_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(em34xx_telnet PRIVATE
     "-framework Network" "-framework Security" "-framework CoreFoundation" "-framework Foundation")
 endif()
 
 # --- TN5250 bridge: the workstation controller with TN5250 sessions --------
 em34xx_library(em34xx_bridge src/host/twinax/wsc/tn5250_bridge.cpp)
-target_link_libraries(em34xx_bridge PUBLIC em34xx_tn5250 em34xx_host)
+target_link_libraries(em34xx_bridge PUBLIC em34xx_telnet em34xx_host)
 
 # The coax CUT controller with its TN3270 session (src/host/coax).
 em34xx_library(em34xx_coax src/host/coax/cut_controller.cpp)
-target_link_libraries(em34xx_coax PUBLIC em34xx_tn3270 em34xx_host)
+target_link_libraries(em34xx_coax PUBLIC em34xx_telnet em34xx_host)
 
 em34xx_library(em34xx_present
   src/present/burn_in.cpp
@@ -437,10 +438,10 @@ em34xx_library(em34xx_devtools
   src/monitor/monitor.cpp
   src/gdb/gdb_stub.cpp
 )
-target_link_libraries(em34xx_devtools PUBLIC em34xx_runtime em34xx_net PRIVATE replxx::replxx)
+target_link_libraries(em34xx_devtools PUBLIC em34xx_runtime em34xx_telnet PRIVATE replxx::replxx)
 
 add_executable(tn5250-probe src/tools/tn5250_probe.cpp)
-target_link_libraries(tn5250-probe PRIVATE em34xx_tn5250 em34xx_warnings)
+target_link_libraries(tn5250-probe PRIVATE em34xx_telnet em34xx_warnings)
 
 # --- Executables: one per front end ----------------------------------------
 add_executable(${EM34XX_EXE_HEADLESS} src/main_headless.cpp)

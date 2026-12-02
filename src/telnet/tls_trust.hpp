@@ -31,7 +31,7 @@
 #include <vector>
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 struct PeerCertificate {
     bool have_digest = false;
@@ -97,5 +97,5 @@ const char* tls_trust_decision_name(TlsTrustDecision d);
 // Called on the session's I/O thread; may block until the user decides.
 using TlsTrustHandler = std::function<TlsTrustDecision(const TlsTrustRequest&)>;
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

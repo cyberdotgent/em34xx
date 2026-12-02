@@ -5,7 +5,7 @@
 
 #include "em34xx_version.h"
 #include "models/model.hpp"
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
 
@@ -44,7 +44,7 @@ std::string field(const std::string& name, const std::string& value) {
     return n + value + "\n";
 }
 
-std::string certificate_text(const tn5250::PeerCertificate& c) {
+std::string certificate_text(const telnet::PeerCertificate& c) {
     std::string t;
     t += field("Subject", c.subject);
     t += field("Issuer", c.issuer);
@@ -54,7 +54,7 @@ std::string certificate_text(const tn5250::PeerCertificate& c) {
     t += field("Verification", c.chain_ok ? std::string("OK") : "failed: " + c.chain_error);
     // Validity period and revocation, apart from trust: a pin does not
     // settle these.
-    for (const std::string& e : tn5250::tls_validity_errors(c)) t += field("NOT VALID", e);
+    for (const std::string& e : telnet::tls_validity_errors(c)) t += field("NOT VALID", e);
     if (!c.revoked)
         t += field("Revocation", c.revocation_checked ? std::string("not revoked")
                                                       : "not checked" + (c.revocation_note.empty()
@@ -656,9 +656,9 @@ size_t tls_fetch_session(const Profile& p) {
         set_text(_cert, format("Connecting to %s:%u…", cfg.host.c_str(), unsigned(cfg.port)));
         __weak EMTlsController* weak = self;
         std::thread([job, cfg, weak] {
-            auto peer = std::make_shared<tn5250::PeerCertificate>();
+            auto peer = std::make_shared<telnet::PeerCertificate>();
             auto error = std::make_shared<std::string>();
-            const bool ok = tn5250::tls_fetch_certificate(cfg, *peer, *error);
+            const bool ok = telnet::tls_fetch_certificate(cfg, *peer, *error);
             dispatch_async(dispatch_get_main_queue(), ^{
               EMTlsController* c = weak;
               {
@@ -671,7 +671,7 @@ size_t tls_fetch_session(const Profile& p) {
     });
 }
 
-- (void)fetched:(bool)ok peer:(const tn5250::PeerCertificate&)peer error:(const std::string&)error {
+- (void)fetched:(bool)ok peer:(const telnet::PeerCertificate&)peer error:(const std::string&)error {
     _fetch.enabled = YES;
     if (!ok) {
         set_text(_cert, "Could not fetch the certificate:\n" + error);
@@ -1321,14 +1321,14 @@ NSScrollView* details_view(const std::string& text, CGFloat height) {
 }
 } // namespace
 
-tn5250::TlsTrustDecision em34xx::cocoa::trust_dialog(NSWindow* parent, const tn5250::TlsTrustRequest& r,
+telnet::TlsTrustDecision em34xx::cocoa::trust_dialog(NSWindow* parent, const telnet::TlsTrustRequest& r,
                                                       const std::string& profile) {
     NSAlert* a = [NSAlert new];
     a.alertStyle = NSAlertStyleWarning;
     a.messageText = ns(format("The certificate of %s:%u (session %u) is not trusted", r.host.c_str(),
                               unsigned(r.port), r.station + 1));
     a.informativeText =
-        r.problem == tn5250::TlsTrustProblem::PinMismatch
+        r.problem == telnet::TlsTrustProblem::PinMismatch
             ? @"It is not the certificate this profile trusts. The server may have a new certificate, or someone "
               @"may be intercepting the connection."
             : @"Someone may be intercepting the connection; connect only if you know this certificate.";
@@ -1343,9 +1343,9 @@ tn5250::TlsTrustDecision em34xx::cocoa::trust_dialog(NSWindow* parent, const tn5
     [a addButtonWithTitle:@"Trust Permanently"].keyEquivalent = @"";
     NSBeep();
     const NSModalResponse resp = run_alert(a, parent);
-    if (resp == NSAlertSecondButtonReturn) return tn5250::TlsTrustDecision::AcceptOnce;
-    if (resp == NSAlertThirdButtonReturn) return tn5250::TlsTrustDecision::AcceptPermanently;
-    return tn5250::TlsTrustDecision::Reject;
+    if (resp == NSAlertSecondButtonReturn) return telnet::TlsTrustDecision::AcceptOnce;
+    if (resp == NSAlertThirdButtonReturn) return telnet::TlsTrustDecision::AcceptPermanently;
+    return telnet::TlsTrustDecision::Reject;
 }
 
 @interface EMRiskToggle : NSObject
@@ -1359,7 +1359,7 @@ tn5250::TlsTrustDecision em34xx::cocoa::trust_dialog(NSWindow* parent, const tn5
 }
 @end
 
-bool em34xx::cocoa::certificate_invalid_dialog(NSWindow* parent, const tn5250::TlsTrustRequest& r) {
+bool em34xx::cocoa::certificate_invalid_dialog(NSWindow* parent, const telnet::TlsTrustRequest& r) {
     NSAlert* a = [NSAlert new];
     a.alertStyle = NSAlertStyleCritical;
     a.messageText = ns(format("The certificate of %s:%u (session %u) is not valid", r.host.c_str(),
@@ -1802,7 +1802,7 @@ void em34xx::cocoa::show_about_panel(const UserDirs& dirs) {
     centred.alignment = NSTextAlignmentCenter;
     NSMutableDictionary* head = [body mutableCopy];
     head[NSParagraphStyleAttributeName] = centred;
-    const char* tls = tn5250::tls_backend_name();
+    const char* tls = telnet::tls_backend_name();
     const std::string text = "IBM 34xx Display Station Emulator\n"
                              "Free software under the GNU GPL, version 3 or later; no warranty.\n\n"
                              "User folder: " + dirs.root() + "\nTLS: " + (tls ? tls : "none") + "\n";

@@ -34,7 +34,7 @@
 // definite answer leaves the status undetermined, which is not an error.
 // It runs after the handshake on the session's I/O thread, so a slow
 // revocation server delays the connect.
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 
 #include "util/strings.hpp"
 
@@ -57,7 +57,7 @@
 #include <vector>
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 namespace {
 
@@ -770,5 +770,5 @@ std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::stri
     return std::unique_ptr<Transport>(new AppleTransport(cfg));
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

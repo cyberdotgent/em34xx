@@ -9,32 +9,35 @@ set(allowed_bus ${emu})
 set(allowed_cpu ${emu})
 set(allowed_rom ${emu})
 set(allowed_machine ${emu})
-set(allowed_net ${emu} net)
 set(allowed_input ${emu} input)
 set(allowed_hw ${emu} input hw)
 set(allowed_models ${emu} input hw models)
 # The workstation controller drives a tn5250::DisplaySession, a header-only
 # interface (tn5250/session_api.hpp); em34xx_host does not link the client.
 set(allowed_host ${emu} host tn5250/session_api.hpp)
-set(allowed_tn5250 ${emu} net host tn5250)
-# TN3270 reuses the TN5250 telnet codec and transport.
-set(allowed_tn3270 ${emu} net host tn5250 tn3270)
-set(allowed_bridge ${emu} host tn5250)
-set(allowed_coax ${emu} host tn5250 tn3270)
+# em34xx_telnet: one library, walled by directory. telnet/ (sockets,
+# transport, TLS, the codec) and ebcdic/ (code pages) are the shared base;
+# the 5250 and 3270 sessions build on them and never on each other.
+set(allowed_telnet ${emu} host telnet)
+set(allowed_ebcdic ${emu} ebcdic)
+set(allowed_tn5250 ${emu} host telnet ebcdic tn5250)
+set(allowed_tn3270 ${emu} host telnet ebcdic tn3270)
+set(allowed_bridge ${emu} host telnet tn5250)
+set(allowed_coax ${emu} host telnet tn3270)
 set(allowed_present ${emu} present)
 # The runtime: everything an end-user GUI build links. No monitor, no GDB.
-set(app_layer ${emu} input hw models host tn5250 tn3270 coax present pcl tray config app)
+set(app_layer ${emu} input hw models host telnet ebcdic tn5250 tn3270 coax present pcl tray config app)
 set(allowed_config ${app_layer})
 set(allowed_app ${app_layer} frontend/frontend.hpp)
 # Front ends see the runtime (Application, HostLink, everything it links:
 # models, input, the TN5250 client) but never the tooling.
 set(allowed_frontend ${app_layer} frontend)
 # Developer tooling (em34xx_devtools): may use everything but front ends.
-set(devtools_layer ${app_layer} net monitor gdb devtools)
+set(devtools_layer ${app_layer} monitor gdb devtools)
 set(allowed_monitor ${devtools_layer})
 set(allowed_gdb ${devtools_layer})
 set(allowed_devtools ${devtools_layer})
-set(allowed_tools ${emu} net host tn5250)
+set(allowed_tools ${emu} host telnet ebcdic tn5250)
 # The PCL printer is standalone (docs/pcl.md): nothing from the rest of the tree.
 set(allowed_pcl pcl)
 # The output tray: the PCL printer and util only, no machine, no front end.

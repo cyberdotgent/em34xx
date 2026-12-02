@@ -12,7 +12,7 @@
 #include <string>
 
 namespace em34xx {
-namespace tn5250 {
+namespace ebcdic {
 
 class CodePage {
 public:
@@ -42,5 +42,5 @@ private:
 // Append a code point to a UTF-8 string.
 void append_utf8(std::string& out, char32_t cp);
 
-} // namespace tn5250
+} // namespace ebcdic
 } // namespace em34xx

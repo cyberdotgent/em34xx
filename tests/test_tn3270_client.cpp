@@ -3,7 +3,7 @@
 // (RFC 1576: TERMINAL-TYPE, BINARY, EOR), a host write, a Query, and an
 // attention key going back.
 #include "tn3270/client.hpp"
-#include "tn5250/telnet.hpp"
+#include "telnet/telnet.hpp"
 
 #include <doctest/doctest.h>
 
@@ -15,7 +15,7 @@
 #include <thread>
 
 using namespace em34xx;
-using namespace em34xx::tn5250::telnet;
+using namespace em34xx::telnet;
 
 namespace {
 
@@ -26,7 +26,7 @@ struct Wire {
     std::vector<uint8_t> from_client;
 };
 
-class WireTransport : public tn5250::Transport {
+class WireTransport : public telnet::Transport {
 public:
     explicit WireTransport(Wire& w) : w_(w) {}
     bool connect(const std::string&, uint16_t, std::string&) override { return true; }

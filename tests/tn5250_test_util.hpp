@@ -3,7 +3,7 @@
 // hand-written 5250 data streams and collects the engine's replies.
 #pragma once
 
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 #include "tn5250/engine.hpp"
 
 #include <initializer_list>
@@ -17,7 +17,7 @@ using namespace em34xx::tn5250;
 
 // ASCII text to EBCDIC (CCSID 37).
 inline Bytes eb(const std::string& s) {
-    const CodePage* cp = CodePage::find("37");
+    const em34xx::ebcdic::CodePage* cp = em34xx::ebcdic::CodePage::find("37");
     Bytes out;
     for (char c : s) {
         uint8_t b = 0x6F;
@@ -48,7 +48,7 @@ struct Host {
     }
     // Row as ASCII: attributes and nulls as blanks, trailing blanks trimmed.
     std::string row(int r) const {
-        const CodePage* cp = CodePage::find("37");
+        const em34xx::ebcdic::CodePage* cp = em34xx::ebcdic::CodePage::find("37");
         std::string s;
         for (int c = 0; c < e.cols(); ++c) {
             const Cell& x = e.cell(r, c);

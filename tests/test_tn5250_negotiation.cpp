@@ -4,7 +4,7 @@
 // examples and option definitions.
 #include "tn5250/client.hpp"
 #include "tn5250/record.hpp"
-#include "tn5250/telnet.hpp"
+#include "telnet/telnet.hpp"
 
 #include <doctest/doctest.h>
 
@@ -20,7 +20,7 @@
 
 using namespace em34xx;
 using namespace em34xx::tn5250;
-using namespace em34xx::tn5250::telnet;
+using namespace em34xx::telnet;
 
 namespace {
 
@@ -35,9 +35,9 @@ Bytes cat(std::initializer_list<Bytes> parts) {
 }
 
 struct Harness {
-    TelnetCodec codec;
+    telnet::TelnetCodec codec;
     std::vector<Bytes> records;
-    explicit Harness(TelnetSettings s) : codec(std::move(s)) {}
+    explicit Harness(telnet::TelnetSettings s) : codec(std::move(s)) {}
     Bytes feed(const Bytes& in) {
         Bytes reply;
         codec.receive(in.data(), in.size(), reply, records);
@@ -46,7 +46,7 @@ struct Harness {
 };
 
 // A transport whose recv() is a function; everything sent is discarded.
-class FnTransport : public Transport {
+class FnTransport : public telnet::Transport {
 public:
     using Recv = std::function<int(uint8_t* buf, size_t len)>;
     FnTransport(Recv fn, const std::atomic<bool>* hold = nullptr) : fn_(std::move(fn)), hold_(hold) {}
@@ -75,7 +75,7 @@ Tn5250Config test_config() {
 }
 
 Client::TransportFactory factory_for(FnTransport::Recv fn, const std::atomic<bool>* hold = nullptr) {
-    return [fn, hold](std::string&) { return std::unique_ptr<Transport>(new FnTransport(fn, hold)); };
+    return [fn, hold](std::string&) { return std::unique_ptr<telnet::Transport>(new FnTransport(fn, hold)); };
 }
 
 bool wait_for(const std::function<bool()>& cond, int ms = 10000) {
@@ -87,7 +87,7 @@ bool wait_for(const std::function<bool()>& cond, int ms = 10000) {
     return true;
 }
 
-TelnetSettings settings_3477() {
+telnet::TelnetSettings settings_3477() {
     Tn5250Config cfg;
     cfg.host = "example";
     cfg.device_name = "EM34XX01";
@@ -126,7 +126,7 @@ TEST_CASE("tn5250 negotiation: iSeries-style bundled transcript (RFC 4777 sectio
 }
 
 TEST_CASE("tn5250 negotiation: RFC 1205 order and no loops") {
-    Harness h(TelnetSettings{});
+    Harness h(telnet::TelnetSettings{});
     CHECK(h.feed({IAC, DO, OPT_TTYPE}) == Bytes{IAC, WILL, OPT_TTYPE});
     // A repeated request for an enabled option is not answered (RFC 854).
     CHECK(h.feed({IAC, DO, OPT_TTYPE}).empty());
@@ -175,7 +175,7 @@ TEST_CASE("tn5250 negotiation: SEND for one variable answers only that one") {
 TEST_CASE("tn5250 settings: DEVNAME only when configured; KBDTYPE only when known") {
     Tn5250Config cfg;
     cfg.host = "h";
-    auto names = [](const TelnetSettings& s) {
+    auto names = [](const telnet::TelnetSettings& s) {
         std::string n;
         for (const auto& v : s.environment) n += (v.user ? "U:" : "V:") + v.name + " ";
         return n;
@@ -190,8 +190,8 @@ TEST_CASE("tn5250 settings: DEVNAME only when configured; KBDTYPE only when know
 }
 
 TEST_CASE("tn5250 environment values with VAR/VALUE/ESC/USERVAR bytes are ESC-quoted") {
-    TelnetSettings s;
-    s.environment.push_back(EnvVariable{"X", {0x00, 0x01, 0x41, 0x02, 0x03, 0xFF}, true});
+    telnet::TelnetSettings s;
+    s.environment.push_back(telnet::EnvVariable{"X", {0x00, 0x01, 0x41, 0x02, 0x03, 0xFF}, true});
     Harness h(s);
     h.feed({IAC, DO, OPT_NEW_ENVIRON});
     CHECK(h.feed({IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, IAC, SE}) ==
@@ -200,7 +200,7 @@ TEST_CASE("tn5250 environment values with VAR/VALUE/ESC/USERVAR bytes are ESC-qu
 }
 
 TEST_CASE("tn5250 records: IAC EOR splits, IAC IAC undoubles, split reads join") {
-    Harness h(TelnetSettings{});
+    Harness h(telnet::TelnetSettings{});
     h.feed({0x00, 0x0B, 0x12, 0xA0, 0x00, 0x00, 0x04, 0x00, 0x00, 0x03, IAC});
     CHECK(h.records.empty());
     h.feed({IAC, IAC, NOP, IAC, EOR, 0x01});
@@ -210,7 +210,7 @@ TEST_CASE("tn5250 records: IAC EOR splits, IAC IAC undoubles, split reads join")
     h.feed({0x02, IAC, DO, OPT_BINARY, 0x03, IAC, EOR});
     REQUIRE(h.records.size() == 2);
     CHECK(h.records[1] == Bytes{0x01, 0x02, 0x03});
-    CHECK(TelnetCodec::frame({0x01, 0xFF, 0x02}) == Bytes{0x01, 0xFF, 0xFF, 0x02, IAC, EOR});
+    CHECK(telnet::TelnetCodec::frame({0x01, 0xFF, 0x02}) == Bytes{0x01, 0xFF, 0xFF, 0x02, IAC, EOR});
 }
 
 TEST_CASE("tn5250 records: header encode/decode, RFC 1205 message light example") {
@@ -251,7 +251,7 @@ TEST_CASE("tn5250 records: data too long for the 16-bit length is refused, not w
 
 TEST_CASE("tn5250 records: a record or subnegotiation without its end fails the codec") {
     {
-        Harness h(TelnetSettings{});
+        Harness h(telnet::TelnetSettings{});
         Bytes big(0xFFFF, 0x00);             // the largest record a length field can describe
         big.insert(big.end(), {IAC, EOR});
         h.feed(big);
@@ -260,7 +260,7 @@ TEST_CASE("tn5250 records: a record or subnegotiation without its end fails the 
         CHECK(h.records[0].size() == 0xFFFF);
     }
     {
-        Harness h(TelnetSettings{});
+        Harness h(telnet::TelnetSettings{});
         const Bytes chunk(8192, 0x00);
         for (int k = 0; k < 20 && !h.codec.failed(); ++k) h.feed(chunk);
         CHECK(h.codec.failed());
@@ -270,10 +270,10 @@ TEST_CASE("tn5250 records: a record or subnegotiation without its end fails the 
         CHECK_FALSE(h.codec.local_enabled(OPT_BINARY));
     }
     {
-        Harness h(TelnetSettings{});
+        Harness h(telnet::TelnetSettings{});
         h.feed({IAC, SB, OPT_NEW_ENVIRON, ENV_SEND});
         CHECK_FALSE(h.codec.failed());
-        h.feed(Bytes(TelnetCodec::kMaxSubnegotiation + 1, 0x41));
+        h.feed(Bytes(telnet::TelnetCodec::kMaxSubnegotiation + 1, 0x41));
         CHECK(h.codec.failed());
         CHECK(h.codec.error().find("IAC SE") != std::string::npos);
     }
@@ -324,7 +324,7 @@ TEST_CASE("tn5250 client: host records wait in the socket while the owner does n
     light.opcode = kOpMessageOn;
     light.data = {0x04, 0x11, 0x00, 0x00, 0x11, 0x01, 0x01};
     light.data.insert(light.data.end(), 1000, 0x40);
-    const Bytes frame = TelnetCodec::frame(encode_record(light));
+    const Bytes frame = telnet::TelnetCodec::frame(encode_record(light));
     std::atomic<size_t> delivered{0};
     Client c(test_config(), factory_for([&](uint8_t* buf, size_t len) {
         size_t n = 0;
@@ -408,7 +408,7 @@ bool contains(const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needl
 } // namespace
 
 TEST_CASE("TN3270E is refused unless enabled") {
-    tn5250::TelnetCodec codec(tn5250::TelnetSettings{});
+    telnet::TelnetCodec codec(telnet::TelnetSettings{});
     std::vector<uint8_t> reply;
     std::vector<std::vector<uint8_t>> recs;
     const uint8_t in[] = {IAC, DO, OPT_TN3270E};
@@ -417,11 +417,11 @@ TEST_CASE("TN3270E is refused unless enabled") {
 }
 
 TEST_CASE("TN3270E: device type with a name, a reject, then the server's LU") {
-    tn5250::TelnetSettings s;
+    telnet::TelnetSettings s;
     s.terminal_type = "IBM-3279-2-E";
     s.tn3270e = true;
     s.device_name = "MYLU";
-    tn5250::TelnetCodec codec(s);
+    telnet::TelnetCodec codec(s);
     std::vector<uint8_t> reply;
     std::vector<std::vector<uint8_t>> recs;
     auto feed = [&](const std::vector<uint8_t>& in) {
@@ -445,9 +445,9 @@ TEST_CASE("TN3270E: device type with a name, a reject, then the server's LU") {
 }
 
 TEST_CASE("TN3270E: a server's function request is answered with none") {
-    tn5250::TelnetSettings s;
+    telnet::TelnetSettings s;
     s.tn3270e = true;
-    tn5250::TelnetCodec codec(s);
+    telnet::TelnetCodec codec(s);
     std::vector<uint8_t> reply;
     std::vector<std::vector<uint8_t>> recs;
     const std::vector<uint8_t> d = {IAC, DO, OPT_TN3270E};

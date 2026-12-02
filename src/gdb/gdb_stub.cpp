@@ -158,7 +158,7 @@ void GdbStub::wait_for_client() {
 
 void GdbStub::thread_main() {
     while (!stopping_.load()) {
-        TcpSocket client = listener_.accept(200);
+        telnet::TcpSocket client = listener_.accept(200);
         if (!client.valid()) continue;
         LOG_INFO("gdb", "debugger connected from %s", client.peer_name().c_str());
         // Attaching stops the machine.
@@ -175,7 +175,7 @@ void GdbStub::thread_main() {
     }
 }
 
-void GdbStub::serve(TcpSocket& client) {
+void GdbStub::serve(telnet::TcpSocket& client) {
     while (!stopping_.load()) {
         std::string packet;
         bool interrupted = false;
@@ -192,7 +192,7 @@ void GdbStub::serve(TcpSocket& client) {
     }
 }
 
-bool GdbStub::read_packet(TcpSocket& client, std::string& packet, bool& interrupted) {
+bool GdbStub::read_packet(telnet::TcpSocket& client, std::string& packet, bool& interrupted) {
     packet.clear();
     interrupted = false;
     enum { Idle, Body, Sum1, Sum2 } st = Idle;
@@ -226,7 +226,7 @@ bool GdbStub::read_packet(TcpSocket& client, std::string& packet, bool& interrup
     }
 }
 
-bool GdbStub::send_packet(TcpSocket& client, const std::string& payload) {
+bool GdbStub::send_packet(telnet::TcpSocket& client, const std::string& payload) {
     uint8_t sum = 0;
     for (char ch : payload) sum = uint8_t(sum + uint8_t(ch));
     std::string frame = "$" + payload + "#" + kHex[sum >> 4] + kHex[sum & 15];
@@ -262,7 +262,7 @@ std::string GdbStub::stop_reply() {
     return format("S%02x", last_signal_);
 }
 
-std::string GdbStub::resume_and_report(TcpSocket& client, bool single_step) {
+std::string GdbStub::resume_and_report(telnet::TcpSocket& client, bool single_step) {
     if (single_step) {
         emu_.step(1);
         return stop_reply();
@@ -402,7 +402,7 @@ std::string GdbStub::query(const std::string& p) {
     return {};
 }
 
-std::string GdbStub::monitor_command(const std::string& hex_cmd, TcpSocket& client) {
+std::string GdbStub::monitor_command(const std::string& hex_cmd, telnet::TcpSocket& client) {
     std::vector<uint8_t> bytes;
     if (!from_hex(hex_cmd, bytes)) return "E01";
     const std::string cmd(bytes.begin(), bytes.end());
@@ -430,7 +430,7 @@ std::string GdbStub::monitor_command(const std::string& hex_cmd, TcpSocket& clie
     return "OK";
 }
 
-std::string GdbStub::handle(const std::string& p, TcpSocket& client, bool& detach) {
+std::string GdbStub::handle(const std::string& p, telnet::TcpSocket& client, bool& detach) {
     if (p.empty()) return {};
     switch (p[0]) {
     case '?':

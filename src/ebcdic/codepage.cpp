@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 
 namespace em34xx {
-namespace tn5250 {
+namespace ebcdic {
 
 namespace {
 
@@ -113,5 +113,5 @@ void append_utf8(std::string& out, char32_t cp) {
     }
 }
 
-} // namespace tn5250
+} // namespace ebcdic
 } // namespace em34xx

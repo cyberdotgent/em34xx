@@ -91,12 +91,12 @@ constexpr int kStatusMs = 500;
 class TrustQueue {
 public:
     struct Pending {
-        tn5250::TlsTrustRequest req;
+        telnet::TlsTrustRequest req;
         bool done = false;
         // ask() has returned without this answer (it waited too long, or the
         // queue closed): an answer given now reaches no session.
         bool abandoned = false;
-        tn5250::TlsTrustDecision decision = tn5250::TlsTrustDecision::Reject;
+        telnet::TlsTrustDecision decision = telnet::TlsTrustDecision::Reject;
     };
 
     // `notify` runs on the UI thread (queued to `context`) when a request
@@ -108,9 +108,9 @@ public:
     }
 
     // On a session's I/O thread.
-    tn5250::TlsTrustDecision ask(const tn5250::TlsTrustRequest& req) {
+    telnet::TlsTrustDecision ask(const telnet::TlsTrustRequest& req) {
         std::unique_lock<std::mutex> lock(mu_);
-        if (closed_ || draining_ || !context_) return tn5250::TlsTrustDecision::Reject;
+        if (closed_ || draining_ || !context_) return telnet::TlsTrustDecision::Reject;
         auto p = std::make_shared<Pending>();
         p->req = req;
         queue_.push_back(p);
@@ -121,7 +121,7 @@ public:
         if (!p->done) {
             p->abandoned = true;
             queue_.erase(std::remove(queue_.begin(), queue_.end(), p), queue_.end());
-            return tn5250::TlsTrustDecision::Reject;
+            return telnet::TlsTrustDecision::Reject;
         }
         return p->decision;
     }
@@ -141,7 +141,7 @@ public:
 
     // False when the session no longer waits for it (Pending::abandoned):
     // then nothing may come of the answer.
-    bool answer(const std::shared_ptr<Pending>& p, tn5250::TlsTrustDecision d) {
+    bool answer(const std::shared_ptr<Pending>& p, telnet::TlsTrustDecision d) {
         std::lock_guard<std::mutex> g(mu_);
         if (p->abandoned) return false;
         p->decision = d;
@@ -656,7 +656,7 @@ MainWindow::MainWindow(Application& app, QtLaunch& launch, const FrontendOptions
     trust_->attach(this, [this] { handle_trust_requests(); });
     {
         auto q = trust_;
-        app_.host_link().set_tls_trust_handler([q](const tn5250::TlsTrustRequest& r) { return q->ask(r); });
+        app_.host_link().set_tls_trust_handler([q](const telnet::TlsTrustRequest& r) { return q->ask(r); });
     }
 
     QObject::connect(&housekeeping_timer_, &QTimer::timeout, this, [this] { housekeeping(); });
@@ -1383,20 +1383,20 @@ void MainWindow::handle_trust_requests() {
         const std::string name =
             cur_.active ? (cur_.untitled ? std::string(kUntitled) : cur_.name) : std::string("(none)");
         trust_station_ = p->req.station;
-        trust_invalid_ = p->req.problem == tn5250::TlsTrustProblem::Invalid;
+        trust_invalid_ = p->req.problem == telnet::TlsTrustProblem::Invalid;
         update_status();   // that session's orb: waiting for the answer
         // A certificate that is not valid has its own prompt, with no way
         // to remember the answer: nothing below touches the profile for it,
         // and every connection attempt comes back here.
-        const tn5250::TlsTrustDecision d =
-            trust_invalid_ ? (certificate_invalid_dialog(this, p->req) ? tn5250::TlsTrustDecision::AcceptOnce
-                                                                       : tn5250::TlsTrustDecision::Reject)
+        const telnet::TlsTrustDecision d =
+            trust_invalid_ ? (certificate_invalid_dialog(this, p->req) ? telnet::TlsTrustDecision::AcceptOnce
+                                                                       : telnet::TlsTrustDecision::Reject)
                            : trust_dialog(this, p->req, name);
         // The answer first: a session that stopped waiting (the ten minutes
         // ran out, or it was closed) has already been refused, and then the
         // answer changes nothing, the profile least of all.
         if (!trust_->answer(p, d)) {
-            if (d != tn5250::TlsTrustDecision::Reject)
+            if (d != telnet::TlsTrustDecision::Reject)
                 info_box(this, format("The connection to %s:%u waited too long for an answer and was refused; "
                                       "nothing was changed. It asks again when it reconnects.",
                                       printable(p->req.host).c_str(), unsigned(p->req.port)));
@@ -1404,12 +1404,12 @@ void MainWindow::handle_trust_requests() {
             // A certificate that is not valid: nothing to record, and every
             // connection attempt asks again.
             if (p->req.station < Profile::kMaxSessions)
-                cur_.overridden[p->req.station] = d == tn5250::TlsTrustDecision::AcceptOnce;
+                cur_.overridden[p->req.station] = d == telnet::TlsTrustDecision::AcceptOnce;
         } else {
             // A later connection of this session that needed no override.
-            if (p->req.station < Profile::kMaxSessions && d != tn5250::TlsTrustDecision::Reject)
+            if (p->req.station < Profile::kMaxSessions && d != telnet::TlsTrustDecision::Reject)
                 cur_.overridden[p->req.station] = false;
-            if (d == tn5250::TlsTrustDecision::AcceptPermanently && cur_.active) {
+            if (d == telnet::TlsTrustDecision::AcceptPermanently && cur_.active) {
                 profile_trust_certificate(cur_.p, p->req.station, p->req.peer.sha256);
                 std::string error;
                 if (!cur_.untitled && save_profile(cur_.path, cur_.p, error)) {
@@ -1418,13 +1418,13 @@ void MainWindow::handle_trust_requests() {
                     cur_.modified = true;
                     if (!error.empty()) error_box(this, error);
                 }
-            } else if (d == tn5250::TlsTrustDecision::AcceptOnce) {
+            } else if (d == telnet::TlsTrustDecision::AcceptOnce) {
                 cur_.accepted_once = true;
             }
         }
         // Rejected: keep the session closed instead of reconnecting into the
         // same question (after the I/O thread has had its answer).
-        if (d == tn5250::TlsTrustDecision::Reject) {
+        if (d == telnet::TlsTrustDecision::Reject) {
             const unsigned station = p->req.station;
             QTimer::singleShot(0, this, [this, station] {
                 std::string error;

@@ -17,7 +17,7 @@
 #pragma once
 
 #include "host/host_config.hpp"
-#include "tn5250/tls_trust.hpp"
+#include "telnet/tls_trust.hpp"
 #include "util/log.hpp"
 
 #include <atomic>
@@ -28,7 +28,7 @@
 #include <string>
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 class Transport {
 public:
@@ -81,5 +81,5 @@ std::unique_ptr<Transport> make_transport(const Tn5250Config& cfg, std::string& 
 // when the build has none); make_transport() picks it when cfg.tls is set.
 std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::string& error);
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx

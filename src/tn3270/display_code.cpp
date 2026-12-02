@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn3270/display_code.hpp"
 
-#include "tn5250/codepage.hpp"
+#include "ebcdic/codepage.hpp"
 
 namespace em34xx {
 namespace tn3270 {
@@ -62,8 +62,8 @@ bool display_code_for(char32_t ch, uint8_t& out) {
 
 uint8_t ebcdic_to_display(uint8_t e, const std::string& ccsid) {
     if (e == 0x00) return 0x00;   // null stays null (shows as a blank)
-    const tn5250::CodePage* cp = tn5250::CodePage::find(ccsid);
-    if (!cp) cp = tn5250::CodePage::find("37");
+    const ebcdic::CodePage* cp = ebcdic::CodePage::find(ccsid);
+    if (!cp) cp = ebcdic::CodePage::find("37");
     uint8_t out = 0x10;
     if (cp && display_code_for(cp->to_unicode(e), out)) return out;
     return 0x10;

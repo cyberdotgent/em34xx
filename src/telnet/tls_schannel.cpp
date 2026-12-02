@@ -36,9 +36,9 @@
 #include <security.h>
 #include <sspi.h>
 
-#include "tn5250/tls_policy.hpp"
+#include "telnet/tls_policy.hpp"
 
-#include "net/socket.hpp"
+#include "telnet/socket.hpp"
 #include "util/strings.hpp"
 
 #include <chrono>
@@ -49,7 +49,7 @@
 #include <vector>
 
 namespace em34xx {
-namespace tn5250 {
+namespace telnet {
 
 namespace {
 
@@ -843,5 +843,5 @@ std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::stri
     return std::unique_ptr<Transport>(new SchannelTransport(cfg));
 }
 
-} // namespace tn5250
+} // namespace telnet
 } // namespace em34xx
