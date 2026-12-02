@@ -64,31 +64,40 @@ telnet::TelnetSettings printer_telnet_settings(const TelnetConfig& cfg) {
     return s;
 }
 
+namespace {
+
+telnet::Connection::Options printer_options() {
+    telnet::Connection::Options o;
+    o.log_category = "tn5250";
+    o.log_prefix = "printer session: ";
+    o.keep_log = false;
+    o.overflow_error = "the host sent print data without waiting for Print Complete";
+    return o;
+}
+
+// The SCS of a print record that record() let through.
+PrintRecord print_record(const std::vector<uint8_t>& raw) {
+    const size_t ll = raw[6];
+    const uint8_t flags = raw[7];
+    PrintRecord rec;
+    rec.scs.assign(raw.begin() + long(6 + ll), raw.end());
+    rec.first_of_chain = (flags & kFlagFirstOfChain) != 0;
+    rec.last_of_chain = (flags & kFlagLastOfChain) != 0;
+    return rec;
+}
+
+} // namespace
+
 PrinterClient::PrinterClient(TelnetConfig cfg, TransportFactory factory)
-    : cfg_(std::move(cfg)), factory_(std::move(factory)) {}
+    : conn_(cfg, printer_telnet_settings(cfg), printer_options(), std::move(factory)) {
+    telnet::Connection::Hooks hooks;
+    // Ready is the host's to say, in its startup response.
+    hooks.on_transparent = [](const telnet::TelnetCodec&) { return false; };
+    hooks.on_record = [this](std::vector<uint8_t>& raw) { return record(raw); };
+    conn_.set_hooks(std::move(hooks));
+}
 
 PrinterClient::~PrinterClient() { stop(); }
-
-bool PrinterClient::start(std::string& error) {
-    if (thread_.joinable()) {
-        error = "printer session already started";
-        return false;
-    }
-    state_ = ConnState::Connecting;
-    stop_ = false;
-    thread_ = std::thread([this] { run(); });
-    return true;
-}
-
-void PrinterClient::stop() {
-    stop_ = true;
-    if (thread_.joinable()) thread_.join();
-}
-
-std::string PrinterClient::last_error() const {
-    std::lock_guard<std::mutex> g(mu_);
-    return error_;
-}
 
 std::string PrinterClient::device() const {
     std::lock_guard<std::mutex> g(mu_);
@@ -96,12 +105,7 @@ std::string PrinterClient::device() const {
 }
 
 void PrinterClient::pump() {
-    std::lock_guard<std::mutex> g(mu_);
-    while (!inbound_.empty()) {
-        inbound_bytes_ -= inbound_.front().scs.size();
-        ready_.push_back(std::move(inbound_.front()));
-        inbound_.pop_front();
-    }
+    for (const auto& raw : conn_.take_records()) ready_.push_back(print_record(raw));
 }
 
 bool PrinterClient::take(PrintRecord& out) {
@@ -126,35 +130,22 @@ void PrinterClient::reject(PrintError why) {
     if (!outstanding_) return;
     outstanding_ = false;
     const uint8_t code = why == PrintError::InvalidCommand ? 0x28 : 0x29;
-    const std::vector<uint8_t> rec = {0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint,
-                                      0x08, 0x11, 0x02, code};
     LOG_INFO("tn5250", "printer session: print record rejected (sense 081102%02X)", code);
-    std::lock_guard<std::mutex> g(mu_);
-    outbound_.push_back(telnet::TelnetCodec::frame(rec));
+    conn_.send_record({0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint, 0x08, 0x11, 0x02, code});
 }
 
 // Print Complete, good response: 000A 12A0 0102 04 00 00 01 (RFC 4777
 // section 11.2; flow 0102 = printer record, client to server).
 void PrinterClient::send_print_complete() {
-    static const std::vector<uint8_t> rec = {0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpPrint};
-    std::lock_guard<std::mutex> g(mu_);
-    outbound_.push_back(telnet::TelnetCodec::frame(rec));
+    conn_.send_record({0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpPrint});
 }
 
-void PrinterClient::fail(const std::string& why) {
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        error_ = why;
-    }
-    LOG_DEBUG("tn5250", "printer session: %s", why.c_str());
-    state_ = ConnState::Failed;
-}
-
-// On the I/O thread.
-void PrinterClient::record(const std::vector<uint8_t>& raw) {
+// On the I/O thread: the startup response and Clear Buffers are dealt with
+// here; a print record is queued for the owner (true).
+bool PrinterClient::record(const std::vector<uint8_t>& raw) {
     if (raw.size() < 10 || raw[2] != 0x12 || raw[3] != 0xA0) {
         LOG_WARN("tn5250", "printer session: malformed record of %zu bytes ignored", raw.size());
-        return;
+        return false;
     }
     const uint16_t flow = uint16_t((raw[4] << 8) | raw[5]);
     if ((flow & kFlowStartupConfirm) || !(flow & kFlowPrinter)) {
@@ -168,100 +159,33 @@ void PrinterClient::record(const std::vector<uint8_t>& raw) {
             device_ = dev;
         }
         if (!startup_ok(code)) {
-            fail(format("the host refused the printer session: %s (device %s)", code.c_str(),
-                        dev.empty() ? "?" : dev.c_str()));
-            return;
+            conn_.fail(format("the host refused the printer session: %s (device %s)", code.c_str(),
+                              dev.empty() ? "?" : dev.c_str()));
+            return false;
         }
         LOG_INFO("tn5250", "printer session %s on %s started (%s)", dev.c_str(), system.c_str(), code.c_str());
-        state_ = ConnState::Ready;
-        return;
+        conn_.set_ready();
+        return false;
     }
     const size_t ll = raw[6];
-    const uint8_t flags = raw[7];
     const uint8_t op = raw[9];
     if (ll < 4 || 6 + ll > raw.size()) {
         LOG_WARN("tn5250", "printer session: print record header length %zu is invalid", ll);
-        return;
+        return false;
     }
     if (op == kOpClearBuffers) {
         // The host discards what it sent; what has reached the printer is
         // printed (hypothesis: the printer cannot take data back).
-        std::lock_guard<std::mutex> g(mu_);
-        inbound_.clear();
-        inbound_bytes_ = 0;
-        outbound_.push_back(telnet::TelnetCodec::frame(
-            {0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpClearBuffers}));
-        return;
+        conn_.clear_records();
+        conn_.send_record({0x00, 0x0A, 0x12, 0xA0, 0x01, 0x02, 0x04, 0x00, 0x00, kOpClearBuffers});
+        return false;
     }
     if (op != kOpPrint) {
         LOG_WARN("tn5250", "printer session: operation %02X ignored", op);
-        return;
+        return false;
     }
-    PrintRecord rec;
-    rec.scs.assign(raw.begin() + long(6 + ll), raw.end());
-    rec.first_of_chain = (flags & kFlagFirstOfChain) != 0;
-    rec.last_of_chain = (flags & kFlagLastOfChain) != 0;
-    LOG_DEBUG("tn5250", "printer session: print record, flags %02X, %zu bytes of SCS", flags, rec.scs.size());
-    std::lock_guard<std::mutex> g(mu_);
-    if (inbound_bytes_ + rec.scs.size() > kMaxQueuedBytes) {
-        error_ = "the host sent print data without waiting for Print Complete";
-        state_ = ConnState::Failed;
-        return;
-    }
-    inbound_bytes_ += rec.scs.size();
-    inbound_.push_back(std::move(rec));
-}
-
-void PrinterClient::run() {
-    try {
-        run_session();
-    } catch (const std::exception& e) {
-        try { fail(std::string("I/O thread: ") + e.what()); } catch (...) {}
-    } catch (...) {
-        state_ = ConnState::Failed;
-    }
-}
-
-void PrinterClient::run_session() {
-    std::string err;
-    std::unique_ptr<telnet::Transport> t = factory_ ? factory_(err) : telnet::make_transport(cfg_, err);
-    if (!t) { fail(err); return; }
-    t->set_log([](LogLevel level, const std::string& line) {
-        if (log_enabled("tn5250", level)) log_write("tn5250", level, "%s", line.c_str());
-    });
-    if (trust_) t->set_trust_handler(trust_);
-    t->set_cancel(&stop_);
-    if (!t->connect(cfg_.host, cfg_.port, err)) { fail(err); return; }
-    state_ = ConnState::Negotiating;
-
-    telnet::TelnetCodec codec(printer_telnet_settings(cfg_));
-    std::vector<uint8_t> buf(8192), reply;
-    std::vector<std::vector<uint8_t>> records;
-    while (!stop_ && state_ != ConnState::Failed) {
-        const int n = t->recv(buf.data(), buf.size(), 10);
-        if (n < 0) {
-            state_ = ConnState::Closed;
-            break;
-        }
-        if (n > 0) {
-            reply.clear();
-            records.clear();
-            codec.receive(buf.data(), size_t(n), reply, records);
-            for (auto& line : codec.take_log()) LOG_DEBUG("tn5250", "printer session: %s", line.c_str());
-            if (codec.failed()) { fail(codec.error()); break; }
-            if (!reply.empty() && !t->send(reply.data(), reply.size())) { fail("send failed"); break; }
-            for (const auto& raw : records) record(raw);
-        }
-        std::deque<std::vector<uint8_t>> out;
-        {
-            std::lock_guard<std::mutex> g(mu_);
-            out.swap(outbound_);
-        }
-        for (const auto& frame : out)
-            if (!t->send(frame.data(), frame.size())) { fail("send failed"); break; }
-    }
-    t->close();
-    if (state_ != ConnState::Failed) state_ = ConnState::Closed;
+    LOG_DEBUG("tn5250", "printer session: print record, flags %02X, %zu bytes of SCS", raw[7], raw.size() - 6 - ll);
+    return true;
 }
 
 } // namespace tn5250

@@ -119,6 +119,14 @@ if(EXISTS "${PROJECT_SOURCE_DIR}/roms/09f4604.bin" AND EXISTS "${PROJECT_SOURCE_
   set_tests_properties(rom_3472_boot_saved PROPERTIES LABELS "rom;slow" TIMEOUT 900 FIXTURES_REQUIRED nvram3472)
 endif()
 
+# Telnet core (src/telnet): links em34xx_telnet alone.
+add_executable(em34xx_telnet_tests
+  unit_main.cpp
+  test_telnet_connection.cpp
+)
+target_link_libraries(em34xx_telnet_tests PRIVATE em34xx_telnet em34xx_warnings doctest::doctest)
+add_test(NAME telnet COMMAND em34xx_telnet_tests)
+
 # TN3270 (src/tn3270): the 3270 data stream.
 add_executable(em34xx_tn3270_tests
   unit_main.cpp

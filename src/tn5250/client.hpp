@@ -1,36 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A TN5250 display session driven by TelnetConfig: transport + telnet
-// negotiation on an I/O thread, the 5250 engine on the caller's thread.
-//
-// Records cross between the two threads through mutex-protected queues.
-// The owner calls pump() (DisplaySession) from its own thread to apply
-// what has arrived; replies the engine produces are queued and sent by the
-// I/O thread.
-//
-// Both queues and the log are bounded. While kMaxQueuedBytes of host records
-// wait for pump() the I/O thread stops reading the socket; replies beyond
-// kMaxQueuedBytes fail the session; the log keeps its newest kMaxLogLines.
+// A TN5250 display session driven by TelnetConfig: a telnet::Connection
+// (transport and negotiation on its I/O thread) and the 5250 engine on the
+// caller's thread. The owner calls pump() (DisplaySession) from its own
+// thread to apply the records that have arrived; replies the engine
+// produces are queued on the connection and sent by its I/O thread.
 #pragma once
 
+#include "telnet/connection.hpp"
+#include "telnet/telnet.hpp"
 #include "telnet/telnet_config.hpp"
 #include "tn5250/engine.hpp"
-#include "telnet/telnet.hpp"
-#include "telnet/transport.hpp"
 
-#include <atomic>
-#include <deque>
-#include <functional>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace em34xx {
 namespace tn5250 {
 
-enum class ConnState { Idle, Connecting, Negotiating, Ready, Closed, Failed };
-const char* conn_state_name(ConnState s);
+using telnet::ConnState;
+using telnet::conn_state_name;
 
 // NEW-ENVIRON / TERMINAL-TYPE settings for a configuration. Sends DEVNAME
 // only when configured, KBDTYPE/CODEPAGE/CHARSET when known for the code
@@ -41,9 +30,9 @@ telnet::TelnetSettings telnet_settings_for(const TelnetConfig& cfg);
 
 class Client : public DisplaySession {
 public:
-    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
-    static constexpr size_t kMaxQueuedBytes = 4u << 20;
-    static constexpr size_t kMaxLogLines = 500;
+    using TransportFactory = telnet::Connection::TransportFactory;
+    static constexpr size_t kMaxQueuedBytes = telnet::Connection::kMaxQueuedBytes;
+    static constexpr size_t kMaxLogLines = telnet::Connection::kMaxLogLines;
 
     explicit Client(TelnetConfig cfg, TransportFactory factory = nullptr);
     ~Client() override;
@@ -52,16 +41,16 @@ public:
 
     // Who decides about a TLS certificate the configuration refuses
     // (tls_trust.hpp); called on the I/O thread. Set before start().
-    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { conn_.set_tls_trust_handler(std::move(fn)); }
 
     // Validate the configuration and start the I/O thread.
     bool start(std::string& error);
-    void stop();
-    ConnState state() const { return state_.load(); }
-    std::string last_error() const;
+    void stop() { conn_.stop(); }
+    ConnState state() const { return conn_.state(); }
+    std::string last_error() const { return conn_.last_error(); }
     // Negotiation and record log lines since the last call (the newest
     // kMaxLogLines of them, after a note of how many were dropped).
-    std::vector<std::string> take_log();
+    std::vector<std::string> take_log() { return conn_.take_log(); }
 
     Engine& engine() { return engine_; }
     const Engine& engine() const { return engine_; }
@@ -85,30 +74,10 @@ public:
     void set_device_ready(bool ready) override { engine_.set_device_ready(ready); }
 
 private:
-    void run();
-    void run_session();
-    void fail(const std::string& why);
-    void log(const std::string& line);
-    void log_locked(const std::string& line);
     void queue_outbound(const Record& rec);
 
-    TelnetConfig cfg_;
-    TransportFactory factory_;
-    telnet::TlsTrustHandler trust_;
+    telnet::Connection conn_;
     Engine engine_;
-    std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::atomic<ConnState> state_{ConnState::Idle};
-
-    mutable std::mutex mu_;
-    std::deque<Record> inbound_;
-    std::deque<std::vector<uint8_t>> outbound_;   // framed, ready to send
-    size_t inbound_bytes_ = 0;
-    size_t outbound_bytes_ = 0;
-    bool outbound_overflow_ = false;
-    std::deque<std::string> log_;
-    size_t log_dropped_ = 0;
-    std::string error_;
 };
 
 } // namespace tn5250

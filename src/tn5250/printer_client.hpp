@@ -2,25 +2,20 @@
 // A TN5250 printer session (RFC 4777 sections 8-11): terminal type
 // IBM-3812-1, the printer's NEW-ENVIRON variables, the startup response
 // record, then print records of SCS data, each answered with Print Complete
-// once the printer has taken it. Transport and telnet negotiation run on
-// an I/O thread, as in tn5250::Client; records cross on mutex-protected
-// queues, and the owner calls pump() from its own thread.
+// once the printer has taken it. A telnet::Connection carries it; the
+// owner calls pump() from its own thread.
 #pragma once
 
+#include "telnet/connection.hpp"
+#include "telnet/telnet.hpp"
 #include "telnet/telnet_config.hpp"
+#include "telnet/tls_trust.hpp"
 #include "tn5250/client.hpp"
 #include "tn5250/session_api.hpp"
-#include "telnet/telnet.hpp"
-#include "telnet/tls_trust.hpp"
-#include "telnet/transport.hpp"
 
-#include <atomic>
 #include <deque>
-#include <functional>
-#include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace em34xx {
@@ -34,22 +29,22 @@ telnet::TelnetSettings printer_telnet_settings(const TelnetConfig& cfg);
 
 class PrinterClient : public PrinterSession {
 public:
-    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
+    using TransportFactory = telnet::Connection::TransportFactory;
     // The host waits for Print Complete before it sends more, so little is
-    // ever queued; this only bounds a misbehaving host.
-    static constexpr size_t kMaxQueuedBytes = 4u << 20;
+    // ever queued; the bound only stops a misbehaving host.
+    static constexpr size_t kMaxQueuedBytes = telnet::Connection::kMaxQueuedBytes;
 
     explicit PrinterClient(TelnetConfig cfg, TransportFactory factory = nullptr);
     ~PrinterClient() override;
     PrinterClient(const PrinterClient&) = delete;
     PrinterClient& operator=(const PrinterClient&) = delete;
 
-    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
-    bool start(std::string& error);
-    void stop();
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { conn_.set_tls_trust_handler(std::move(fn)); }
+    bool start(std::string& error) { return conn_.start(error); }
+    void stop() { conn_.stop(); }
     // Ready once the host's startup response says the session started.
-    ConnState state() const { return state_.load(); }
-    std::string last_error() const;
+    ConnState state() const { return conn_.state(); }
+    std::string last_error() const { return conn_.last_error(); }
     std::string device() const;   // the device the host assigned (startup response)
 
     // PrinterSession.
@@ -59,25 +54,12 @@ public:
     void reject(PrintError why) override;
 
 private:
-    void run();
-    void run_session();
-    void fail(const std::string& why);
-    void record(const std::vector<uint8_t>& raw);
+    bool record(const std::vector<uint8_t>& raw);   // on the I/O thread
     void send_print_complete();
 
-    TelnetConfig cfg_;
-    TransportFactory factory_;
-    telnet::TlsTrustHandler trust_;
-    std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::atomic<ConnState> state_{ConnState::Idle};
-
+    telnet::Connection conn_;
     mutable std::mutex mu_;
-    std::deque<PrintRecord> inbound_;            // I/O thread -> pump()
-    size_t inbound_bytes_ = 0;
-    std::deque<std::vector<uint8_t>> outbound_;  // framed, for the I/O thread
-    std::string error_;
-    std::string device_;
+    std::string device_;          // under mu_
 
     // Owner's thread.
     std::deque<PrintRecord> ready_;

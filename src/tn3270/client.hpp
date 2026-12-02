@@ -7,38 +7,34 @@
 // same configuration as a TN5250 session (TelnetConfig); the terminal type
 // defaults to IBM-3279-2-E, a colour model 2 with the extended data stream.
 //
-// Records cross between the threads through bounded, mutex-protected
-// queues; the owner calls pump() to apply what has arrived, and the
-// replies the engine produces (or an attention key the owner sends) go out
-// on the I/O thread.
+// A telnet::Connection carries it (tn5250::Client does the same for
+// 5250); the owner calls pump() to apply what has arrived, and the replies
+// the engine produces (or an attention key the owner sends) go out on the
+// connection's I/O thread.
 #pragma once
 
-#include "telnet/telnet_config.hpp"
-#include "tn3270/engine.hpp"
+#include "telnet/connection.hpp"
 #include "telnet/telnet.hpp"
+#include "telnet/telnet_config.hpp"
 #include "telnet/tls_trust.hpp"
-#include "telnet/transport.hpp"
+#include "tn3270/engine.hpp"
 
 #include <atomic>
-#include <deque>
-#include <functional>
-#include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace em34xx {
 namespace tn3270 {
 
-enum class ConnState { Idle, Connecting, Negotiating, Ready, Closed, Failed };
-const char* conn_state_name(ConnState s);
+using telnet::ConnState;
+using telnet::conn_state_name;
 
 class Client {
 public:
-    using TransportFactory = std::function<std::unique_ptr<telnet::Transport>(std::string& error)>;
-    static constexpr size_t kMaxQueuedBytes = 4u << 20;
-    static constexpr size_t kMaxLogLines = 500;
+    using TransportFactory = telnet::Connection::TransportFactory;
+    static constexpr size_t kMaxQueuedBytes = telnet::Connection::kMaxQueuedBytes;
+    static constexpr size_t kMaxLogLines = telnet::Connection::kMaxLogLines;
     static constexpr const char* kDefaultTerminalType = "IBM-3279-2-E";
 
     explicit Client(TelnetConfig cfg, TransportFactory factory = nullptr);
@@ -46,16 +42,16 @@ public:
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { trust_ = std::move(fn); }
+    void set_tls_trust_handler(telnet::TlsTrustHandler fn) { conn_.set_tls_trust_handler(std::move(fn)); }
     bool start(std::string& error);
-    void stop();
-    ConnState state() const { return state_.load(); }
+    void stop() { conn_.stop(); }
+    ConnState state() const { return conn_.state(); }
     // TN3270E in force (RFC 2355), and the LU name the server assigned
     // (empty with plain TN3270, or when the server names none).
     bool tn3270e() const { return tn3270e_.load(); }
     std::string lu_name() const;
-    std::string last_error() const;
-    std::vector<std::string> take_log();
+    std::string last_error() const { return conn_.last_error(); }
+    std::vector<std::string> take_log() { return conn_.take_log(); }
 
     // Owner thread: apply the records that have arrived.
     void pump();
@@ -74,32 +70,16 @@ public:
     void sysreq() { send_command(telnet::AO, "SYSREQ"); }
 
 private:
-    void run();
-    void run_session();
-    void fail(const std::string& why);
-    void log(const std::string& line);
-    void log_locked(const std::string& line);
+    bool transparent(const telnet::TelnetCodec& codec);   // I/O thread
+    bool record(std::vector<uint8_t>& rec);                // I/O thread
     void queue_outbound(const std::vector<uint8_t>& record);
     void send_command(uint8_t command, const char* what);
 
-    TelnetConfig cfg_;
-    TransportFactory factory_;
-    telnet::TlsTrustHandler trust_;
+    telnet::Connection conn_;
     Engine engine_;
-    std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::atomic<ConnState> state_{ConnState::Idle};
     std::atomic<bool> tn3270e_{false};
-    std::string lu_;   // under mu_
     mutable std::mutex mu_;
-    std::deque<std::vector<uint8_t>> inbound_;
-    std::deque<std::vector<uint8_t>> outbound_;   // framed
-    size_t inbound_bytes_ = 0;
-    size_t outbound_bytes_ = 0;
-    bool outbound_overflow_ = false;
-    std::deque<std::string> log_;
-    size_t log_dropped_ = 0;
-    std::string error_;
+    std::string lu_;   // under mu_
 };
 
 } // namespace tn3270

@@ -64,13 +64,17 @@ directories are walled by the `layering` test:
 
 | Directory | Holds | May include |
 | --- | --- | --- |
-| `telnet/` | sockets, `Transport` and the TLS backends, certificate policy and trust hook, `TelnetCodec` (option negotiation) | util |
+| `telnet/` | sockets, `Transport` and the TLS backends, certificate policy and trust hook, `TelnetCodec` (option negotiation), `TelnetConfig` (a session's settings), `Connection` (the I/O thread and record queues every session runs on) | util |
 | `ebcdic/` | EBCDIC code pages (CCSIDs) | util |
 | `tn5250/` | 5250 data stream, display and printer sessions | telnet, ebcdic |
 | `tn3270/` | 3270 data stream and its session | telnet, ebcdic |
 
 `tn5250/` and `tn3270/` never include each other: what both need belongs
-in `telnet/` or `ebcdic/`.
+in `telnet/` or `ebcdic/`. A session kind is a `telnet::Connection` plus
+its data stream; it differs from the others only in two hooks on the I/O
+thread (negotiation done: Ready now, or after the host's own startup
+record; a record arrived: handle it there, or queue it for the owner).
+`em34xx_telnet_tests` links the library alone.
 
 ### `hw/` and `models/`
 

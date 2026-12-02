@@ -305,6 +305,7 @@ target_link_libraries(em34xx_machines PUBLIC em34xx_emu PRIVATE em34xx_tomlplusp
 #   tn3270/  the 3270 data stream and its session
 # tn5250/ and tn3270/ build on telnet/ and ebcdic/, never on each other.
 em34xx_library(em34xx_telnet
+  src/telnet/connection.cpp
   src/telnet/socket.cpp
   src/telnet/telnet.cpp
   src/telnet/telnet_config.cpp
