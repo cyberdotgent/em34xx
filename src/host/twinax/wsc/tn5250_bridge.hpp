@@ -80,12 +80,12 @@ struct BridgeOptions {
     std::function<std::unique_ptr<telnet::Transport>(const StationConfig&, std::string& error)> transport;
 };
 
-// The Tn5250Config one display station's session uses: the shared settings
+// The TelnetConfig one display station's session uses: the shared settings
 // (host, port, TLS, code page, environment) with the station's own device
 // name (the first display falls back to tn5250.device_name), terminal
 // type (station_terminal_type), and its host / port / pinned certificate
 // when it overrides them (a session to another system).
-Tn5250Config station_session_config(const Tn5250Config& tn5250, const StationConfig& station, bool first_display,
+TelnetConfig station_session_config(const TelnetConfig& tn5250, const StationConfig& station, bool first_display,
                                     const std::string& unit_type);
 
 // A display station's DisplaySessionPort: owns the tn5250::Client (a fresh
@@ -93,7 +93,7 @@ Tn5250Config station_session_config(const Tn5250Config& tn5250, const StationCon
 // plugs and unplugs its Station with the session.
 class DisplayStationPort : public DisplaySessionPort {
 public:
-    DisplayStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt, Station& link);
+    DisplayStationPort(StationConfig station, TelnetConfig cfg, const BridgeOptions& opt, Station& link);
     ~DisplayStationPort() override;
 
     // DisplaySessionPort.
@@ -115,7 +115,7 @@ public:
     bool held() const { return cycle_.stopped(); }
 
     const StationConfig& station() const { return station_; }
-    const Tn5250Config& config() const { return cfg_; }
+    const TelnetConfig& config() const { return cfg_; }
     tn5250::Client* client() { return client_.get(); }
     const tn5250::Client* client() const { return client_.get(); }
     bool connected() const;       // session negotiated: the cable is plugged
@@ -130,7 +130,7 @@ private:
     SessionPhase phase() const;
 
     StationConfig station_;
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     const BridgeOptions& opt_;
     Station& link_;
     std::unique_ptr<tn5250::Client> client_;
@@ -157,7 +157,7 @@ private:
 // (PrintCompleteWatch, BridgeOptions::print_job_end).
 class PrinterStationPort : public PrinterSessionPort {
 public:
-    PrinterStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt);
+    PrinterStationPort(StationConfig station, TelnetConfig cfg, const BridgeOptions& opt);
     ~PrinterStationPort() override;
 
     // PrinterSessionPort.
@@ -179,14 +179,14 @@ public:
     std::string describe() const;
     std::string state_name() const;
     std::string last_error() const;
-    const Tn5250Config& config() const { return cfg_; }
+    const TelnetConfig& config() const { return cfg_; }
 
 private:
     void new_client();
     SessionPhase phase() const;
 
     StationConfig station_;
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     const BridgeOptions& opt_;
     std::unique_ptr<tn5250::PrinterClient> client_;
     SessionCycle cycle_;
@@ -215,7 +215,7 @@ private:
 class Tn5250Bridge : public TwinaxHost {
 public:
     // Display sessions start connecting at once.
-    Tn5250Bridge(const TwinaxConfig& twinax, const Tn5250Config& tn5250, BridgeOptions opt = BridgeOptions());
+    Tn5250Bridge(const TwinaxConfig& twinax, const TelnetConfig& tn5250, BridgeOptions opt = BridgeOptions());
     ~Tn5250Bridge() override;
 
     const char* kind() const override { return "tn5250"; }
@@ -239,7 +239,7 @@ public:
 
 private:
     BridgeOptions opt_;
-    Tn5250Config tn5250_;
+    TelnetConfig tn5250_;
     LinkScheduler sched_;
     std::vector<std::unique_ptr<DisplayStationPort>> displays_;
     std::vector<std::pair<uint8_t, std::unique_ptr<PrinterStationPort>>> printers_;
@@ -247,7 +247,7 @@ private:
 
 // Validates the configuration and builds the bridge, or returns nullptr
 // with `error` set.
-std::unique_ptr<TwinaxHost> make_tn5250_bridge(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
+std::unique_ptr<TwinaxHost> make_tn5250_bridge(const TwinaxConfig& twinax, const TelnetConfig& tn5250,
                                                BridgeOptions opt, std::string& error);
 
 } // namespace wsc

@@ -301,7 +301,7 @@ bool Application::build_machine() {
     PrintJobEnd job_end = [this](unsigned station) {
         if (host_printer_) host_printer_->end_of_job(format("Session %u", station + 1));
     };
-    Tn5250HostFactory bridge = [bridge_variant, trust, job_end](const TwinaxConfig& tw, const Tn5250Config& tn,
+    Tn5250HostFactory bridge = [bridge_variant, trust, job_end](const TwinaxConfig& tw, const TelnetConfig& tn,
                                                                 std::string& err) {
         wsc::BridgeOptions bo;
         bo.terminal_type = bridge_variant->load()->tn5250_type;
@@ -309,7 +309,7 @@ bool Application::build_machine() {
         bo.print_job_end = job_end;
         return wsc::make_tn5250_bridge(tw, tn, std::move(bo), err);
     };
-    CoaxHostFactory coax = [bridge_variant, trust](const Tn5250Config& tn,
+    CoaxHostFactory coax = [bridge_variant, trust](const TelnetConfig& tn,
                                                    std::string& err) -> std::unique_ptr<CoaxHost> {
         err = tn.validate();
         if (!err.empty()) return nullptr;
@@ -319,7 +319,7 @@ bool Application::build_machine() {
         }
         // The variant's type (a monochrome 3472 is a 3278, a colour 3483 a
         // 3279) unless the configuration names one.
-        Tn5250Config cfg = tn;
+        TelnetConfig cfg = tn;
         if (cfg.terminal_type.empty()) cfg.terminal_type = bridge_variant->load()->tn5250_type;
         auto ask = trust->for_new_bridge();
         // A new client for every session (the controller reconnects).

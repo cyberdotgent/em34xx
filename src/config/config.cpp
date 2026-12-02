@@ -21,7 +21,7 @@ bool parse_port(const std::string& text, uint16_t& out) {
     return true;
 }
 
-bool parse_env(const std::string& text, Tn5250Config& tn, std::string& error) {
+bool parse_env(const std::string& text, TelnetConfig& tn, std::string& error) {
     const auto eq = text.find('=');
     if (eq == std::string::npos || eq == 0) {
         error = "expected NAME=VALUE, got '" + text + "'";

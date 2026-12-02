@@ -8,7 +8,7 @@ namespace telnet {
 
 const char* tls_backend_name() { return nullptr; }
 
-std::unique_ptr<Transport> make_tls_transport(const Tn5250Config&, std::string& error) {
+std::unique_ptr<Transport> make_tls_transport(const TelnetConfig&, std::string& error) {
     error = "this build has no TLS support; install the OpenSSL development files (libssl-dev / "
             "openssl-devel) and rebuild, or connect without tls (port 23)";
     return nullptr;

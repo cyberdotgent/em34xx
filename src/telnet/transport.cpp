@@ -24,7 +24,7 @@ private:
 
 } // namespace
 
-std::unique_ptr<Transport> make_transport(const Tn5250Config& cfg, std::string& error) {
+std::unique_ptr<Transport> make_transport(const TelnetConfig& cfg, std::string& error) {
     if (cfg.tls) return make_tls_transport(cfg, error);
     return std::unique_ptr<Transport>(new PlainTcpTransport());
 }

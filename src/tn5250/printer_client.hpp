@@ -7,7 +7,7 @@
 // queues, and the owner calls pump() from its own thread.
 #pragma once
 
-#include "host/host_config.hpp"
+#include "telnet/telnet_config.hpp"
 #include "tn5250/client.hpp"
 #include "tn5250/session_api.hpp"
 #include "telnet/telnet.hpp"
@@ -30,7 +30,7 @@ namespace tn5250 {
 // configured, the message queue QSYSOPR in *LIBL, no host print transform
 // (the terminal formats SCS itself), font 11, automatic cut sheet feed; cfg.env
 // overrides or adds variables.
-telnet::TelnetSettings printer_telnet_settings(const Tn5250Config& cfg);
+telnet::TelnetSettings printer_telnet_settings(const TelnetConfig& cfg);
 
 class PrinterClient : public PrinterSession {
 public:
@@ -39,7 +39,7 @@ public:
     // ever queued; this only bounds a misbehaving host.
     static constexpr size_t kMaxQueuedBytes = 4u << 20;
 
-    explicit PrinterClient(Tn5250Config cfg, TransportFactory factory = nullptr);
+    explicit PrinterClient(TelnetConfig cfg, TransportFactory factory = nullptr);
     ~PrinterClient() override;
     PrinterClient(const PrinterClient&) = delete;
     PrinterClient& operator=(const PrinterClient&) = delete;
@@ -65,7 +65,7 @@ private:
     void record(const std::vector<uint8_t>& raw);
     void send_print_complete();
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     TransportFactory factory_;
     telnet::TlsTrustHandler trust_;
     std::thread thread_;

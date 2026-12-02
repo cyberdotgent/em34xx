@@ -510,7 +510,7 @@ TEST_CASE("profile: the connect configuration and trusting a certificate") {
     CHECK(c.twinax.stations[1].tls == 1);
     CHECK(c.twinax.stations[1].port == 992);
     CHECK(c.twinax.stations[1].tls_cert_sha256 == mixed.tls_cert_sha256);
-    Tn5250Config s2 = c.tn5250;
+    TelnetConfig s2 = c.tn5250;
     apply_station_tls(s2, c.twinax.stations[1]);
     CHECK(s2.tls);
     CHECK(s2.tls_cert_sha256 == mixed.tls_cert_sha256);

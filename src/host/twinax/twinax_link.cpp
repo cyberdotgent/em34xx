@@ -56,7 +56,7 @@ std::string Tn5250TwinaxHost::describe() const {
     return "twinax: tn5250 bridge (not linked in; configuration only)\n" + cfg_.describe();
 }
 
-std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
+std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const TelnetConfig& tn5250,
                                              std::string& error, const Tn5250HostFactory& tn5250_factory,
                                              PrintJobEnd print_job_end) {
     error = twinax.validate();

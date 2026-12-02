@@ -4,7 +4,7 @@
 //
 // Basic TN3270 (RFC 1576): BINARY, END-OF-RECORD and TERMINAL-TYPE, then
 // 3270 data stream records. The session endpoint (host, port, TLS) uses the
-// same configuration as a TN5250 session (Tn5250Config); the terminal type
+// same configuration as a TN5250 session (TelnetConfig); the terminal type
 // defaults to IBM-3279-2-E, a colour model 2 with the extended data stream.
 //
 // Records cross between the threads through bounded, mutex-protected
@@ -13,7 +13,7 @@
 // on the I/O thread.
 #pragma once
 
-#include "host/host_config.hpp"
+#include "telnet/telnet_config.hpp"
 #include "tn3270/engine.hpp"
 #include "telnet/telnet.hpp"
 #include "telnet/tls_trust.hpp"
@@ -41,7 +41,7 @@ public:
     static constexpr size_t kMaxLogLines = 500;
     static constexpr const char* kDefaultTerminalType = "IBM-3279-2-E";
 
-    explicit Client(Tn5250Config cfg, TransportFactory factory = nullptr);
+    explicit Client(TelnetConfig cfg, TransportFactory factory = nullptr);
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
@@ -82,7 +82,7 @@ private:
     void queue_outbound(const std::vector<uint8_t>& record);
     void send_command(uint8_t command, const char* what);
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     TransportFactory factory_;
     telnet::TlsTrustHandler trust_;
     Engine engine_;

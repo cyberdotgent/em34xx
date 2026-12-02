@@ -39,7 +39,7 @@ bool startup_ok(const std::string& code) { return code.size() == 4 && code[0] ==
 
 } // namespace
 
-telnet::TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
+telnet::TelnetSettings printer_telnet_settings(const TelnetConfig& cfg) {
     telnet::TelnetSettings s;
     s.terminal_type = "IBM-3812-1";
     auto env = cfg.env;
@@ -64,7 +64,7 @@ telnet::TelnetSettings printer_telnet_settings(const Tn5250Config& cfg) {
     return s;
 }
 
-PrinterClient::PrinterClient(Tn5250Config cfg, TransportFactory factory)
+PrinterClient::PrinterClient(TelnetConfig cfg, TransportFactory factory)
     : cfg_(std::move(cfg)), factory_(std::move(factory)) {}
 
 PrinterClient::~PrinterClient() { stop(); }

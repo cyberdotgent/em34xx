@@ -202,7 +202,7 @@ TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the 
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "EM34XXA", ""},
                    StationConfig{1, StationType::Printer, "EM34XXP", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     tn.port = 2323;
 
@@ -366,7 +366,7 @@ TEST_CASE("tn5250 bridge: a reset ends the session the terminal was using, and o
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
     int connects = 0;
@@ -411,7 +411,7 @@ TEST_CASE("tn5250 bridge: a reset ends the session the terminal was using, and o
 }
 
 TEST_CASE("tn5250 bridge: per-station session settings") {
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "h";
     tn.device_name = "SHARED";
     tn.codepage = "273";
@@ -421,7 +421,7 @@ TEST_CASE("tn5250 bridge: per-station session settings") {
     StationConfig a{0, StationType::Display, "", ""};
     StationConfig b{1, StationType::Display, "SECOND", "IBM-3179-2"};
     StationConfig c{2, StationType::Display, "", ""};
-    const Tn5250Config ca = station_session_config(tn, a, true, "IBM-3477-FC");
+    const TelnetConfig ca = station_session_config(tn, a, true, "IBM-3477-FC");
     CHECK(ca.device_name == "SHARED");
     CHECK(ca.terminal_type == "IBM-3477-FC");
     CHECK(ca.codepage == "273");
@@ -429,10 +429,10 @@ TEST_CASE("tn5250 bridge: per-station session settings") {
     CHECK(ca.port == 992);
     CHECK(ca.tls);
     CHECK(ca.ca_file == "ca.pem");
-    const Tn5250Config cb = station_session_config(tn, b, false, "IBM-3477-FC");
+    const TelnetConfig cb = station_session_config(tn, b, false, "IBM-3477-FC");
     CHECK(cb.device_name == "SECOND");
     CHECK(cb.terminal_type == "IBM-3179-2");
-    const Tn5250Config cc = station_session_config(tn, c, false, "IBM-3477-FG");
+    const TelnetConfig cc = station_session_config(tn, c, false, "IBM-3477-FG");
     CHECK(cc.device_name.empty());
     CHECK(cc.terminal_type == "IBM-3477-FG");
     // A station may lower the TLS minimum for its own session.
@@ -446,7 +446,7 @@ TEST_CASE("tn5250 bridge: per-station session settings") {
     d.port = 9920;
     d.tls_cert_sha256.clear();
     for (int i = 0; i < 32; ++i) d.tls_cert_sha256 += i ? ":AB" : "AB";
-    const Tn5250Config cd = station_session_config(tn, d, false, "IBM-3477-FC");
+    const TelnetConfig cd = station_session_config(tn, d, false, "IBM-3477-FC");
     CHECK(cd.host == "other");
     CHECK(cd.port == 9920);
     CHECK(cd.tls_cert_sha256 == d.tls_cert_sha256);
@@ -463,11 +463,11 @@ TEST_CASE("tn5250 bridge: per-station session settings") {
 TEST_CASE("tn5250 bridge: make_twinax_host uses the bridge factory") {
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     std::string err;
     bool called = false;
-    auto h = make_twinax_host(tw, tn, err, [&](const TwinaxConfig& t, const Tn5250Config& c, std::string& e) {
+    auto h = make_twinax_host(tw, tn, err, [&](const TwinaxConfig& t, const TelnetConfig& c, std::string& e) {
         called = true;
         BridgeOptions o;
         o.transport = [](const StationConfig&, std::string& why) -> std::unique_ptr<em34xx::telnet::Transport> {
@@ -486,7 +486,7 @@ TEST_CASE("tn5250 bridge: make_twinax_host uses the bridge factory") {
 TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the host") {
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
     server->push(negotiation());
@@ -539,7 +539,7 @@ TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the 
 TEST_CASE("tn5250 bridge: the first paint of a long run arrives whole by Activate Write") {
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
     server->push(negotiation());
@@ -574,7 +574,7 @@ TEST_CASE("tn5250 bridge: session status for a status bar") {
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "status.example";
     tn.port = 2323;
     wsc::BridgeOptions opt;
@@ -613,7 +613,7 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
         TwinaxConfig tw;
         tw.host = TwinaxHostKind::Tn5250;
         tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Auto, "", ""}};
-        Tn5250Config tn;
+        TelnetConfig tn;
         tn.host = "ibmi.example";
         // Each session's I/O thread calls the factory, so two run at once.
         std::mutex servers_mu;
@@ -706,7 +706,7 @@ TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledg
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
 
     auto server = std::make_shared<ServerScript>();
@@ -769,7 +769,7 @@ TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
     auto printer_server = std::make_shared<ServerScript>();
@@ -830,7 +830,7 @@ TEST_CASE("tn5250 bridge: a printer session the host refuses fails with its code
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
-    Tn5250Config tn;
+    TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
     auto printer_server = std::make_shared<ServerScript>();

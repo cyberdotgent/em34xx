@@ -20,7 +20,7 @@
 // Trust: a fresh SecTrust from the certificates the server sent, with the
 // SSL policy for the host name (an IP address is checked against the
 // certificate's IP entries), the system's trust settings (keychains,
-// configuration profiles) and Tn5250Config::ca_file as extra anchors.
+// configuration profiles) and TelnetConfig::ca_file as extra anchors.
 // Validity periods are judged apart: each certificate of the built chain
 // has its dates compared with the clock, and when macOS's answer was a date
 // error, trust is asked again at a moment every certificate is valid (or,
@@ -291,7 +291,7 @@ std::string suite_name(uint16_t s) {
 
 // Why a connection ended, in the words the other backends use.
 std::string end_reason(nw_error_t e, const std::string& host, uint16_t port, bool handshake_started,
-                       const Tn5250Config& cfg) {
+                       const TelnetConfig& cfg) {
     if (!e) return format("cannot connect to %s:%u", host.c_str(), port);
     const nw_error_domain_t domain = nw_error_get_error_domain(e);
     const int code = nw_error_get_error_code(e);
@@ -358,7 +358,7 @@ CFErrorRef evaluate(NSArray* certs, NSArray* policies, NSArray* anchors, CFAbsol
 
 class AppleTransport : public Transport {
 public:
-    explicit AppleTransport(const Tn5250Config& cfg) : cfg_(cfg) {}
+    explicit AppleTransport(const TelnetConfig& cfg) : cfg_(cfg) {}
     ~AppleTransport() override { close(); }
 
     bool connect(const std::string& host, uint16_t port, std::string& error) override {
@@ -746,7 +746,7 @@ private:
         CFRelease(e);
     }
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     uint16_t port_ = 0;
     nw_connection_t conn_ = nil;
     dispatch_queue_t queue_ = nil;
@@ -761,7 +761,7 @@ private:
 
 const char* tls_backend_name() { return "Network.framework"; }
 
-std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::string& error) {
+std::unique_ptr<Transport> make_tls_transport(const TelnetConfig& cfg, std::string& error) {
     const std::string invalid = cfg.validate();
     if (!invalid.empty()) {
         error = invalid;

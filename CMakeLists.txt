@@ -221,9 +221,9 @@ endif()
 #
 #   em34xx_emu       util, cpu, bus, rom, machine (Machine, Emulator, interfaces)
 #   em34xx_machines  devices, models, input                    -> emu
-#   em34xx_host      Twinax hosts, workstation controller      -> emu
 #   em34xx_telnet    telnet core, TLS, sockets, EBCDIC code pages,
-#                    TN5250 and TN3270 sessions                -> host
+#                    TN5250 and TN3270 sessions                -> emu
+#   em34xx_host      Twinax hosts, workstation controller      -> emu, telnet (config)
 #   em34xx_bridge    TN5250 bridge (controller + sessions)     -> host, telnet
 #   em34xx_coax      CUT controller + TN3270 session           -> host, telnet
 #   em34xx_present   CRT rendering, display profiles           -> emu
@@ -296,20 +296,6 @@ em34xx_library(em34xx_machines
 )
 target_link_libraries(em34xx_machines PUBLIC em34xx_emu PRIVATE em34xx_tomlplusplus)
 
-em34xx_library(em34xx_host
-  src/host/host_config.cpp
-  src/host/session_cycle.cpp
-  src/host/twinax/twinax_link.cpp
-  src/host/twinax/wsc/device_commands.cpp
-  src/host/twinax/wsc/idle_host.cpp
-  src/host/twinax/wsc/keyboard_map.cpp
-  src/host/twinax/wsc/link_scheduler.cpp
-  src/host/twinax/wsc/screen_writer.cpp
-  src/host/twinax/wsc/station.cpp
-  src/host/twinax/wsc/tn5250_adapter.cpp
-)
-target_link_libraries(em34xx_host PUBLIC em34xx_emu)
-
 # --- Telnet: every host session (src/telnet, src/ebcdic, src/tn5250, src/tn3270)
 # One library, walled inside by directory (cmake/check_layers.cmake):
 #   telnet/  sockets, the transport and its TLS backends, the certificate
@@ -321,6 +307,7 @@ target_link_libraries(em34xx_host PUBLIC em34xx_emu)
 em34xx_library(em34xx_telnet
   src/telnet/socket.cpp
   src/telnet/telnet.cpp
+  src/telnet/telnet_config.cpp
   src/telnet/tls_policy.cpp
   ${_em34xx_tls_source}
   src/telnet/transport.cpp
@@ -333,7 +320,7 @@ em34xx_library(em34xx_telnet
   src/tn3270/display_code.cpp
   src/tn3270/engine.cpp
 )
-target_link_libraries(em34xx_telnet PUBLIC em34xx_host Threads::Threads)
+target_link_libraries(em34xx_telnet PUBLIC em34xx_emu Threads::Threads)
 if(WIN32)
   target_link_libraries(em34xx_telnet PUBLIC ws2_32)
 endif()
@@ -346,6 +333,20 @@ elseif(EM34XX_TLS_BACKEND STREQUAL "apple")
   target_link_libraries(em34xx_telnet PRIVATE
     "-framework Network" "-framework Security" "-framework CoreFoundation" "-framework Foundation")
 endif()
+
+em34xx_library(em34xx_host
+  src/host/host_config.cpp
+  src/host/session_cycle.cpp
+  src/host/twinax/twinax_link.cpp
+  src/host/twinax/wsc/device_commands.cpp
+  src/host/twinax/wsc/idle_host.cpp
+  src/host/twinax/wsc/keyboard_map.cpp
+  src/host/twinax/wsc/link_scheduler.cpp
+  src/host/twinax/wsc/screen_writer.cpp
+  src/host/twinax/wsc/station.cpp
+  src/host/twinax/wsc/tn5250_adapter.cpp
+)
+target_link_libraries(em34xx_host PUBLIC em34xx_emu em34xx_telnet)
 
 # --- TN5250 bridge: the workstation controller with TN5250 sessions --------
 em34xx_library(em34xx_bridge src/host/twinax/wsc/tn5250_bridge.cpp)

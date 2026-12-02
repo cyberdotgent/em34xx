@@ -2,6 +2,7 @@
 // TN5250 telnet negotiation and record framing (RFC 854/856/885/1091/
 // 1205/1572/4777). The transcripts are written by hand from the RFC
 // examples and option definitions.
+#include "host/host_config.hpp"
 #include "tn5250/client.hpp"
 #include "tn5250/record.hpp"
 #include "telnet/telnet.hpp"
@@ -68,8 +69,8 @@ private:
     const std::atomic<bool>* hold_;
 };
 
-Tn5250Config test_config() {
-    Tn5250Config cfg;
+TelnetConfig test_config() {
+    TelnetConfig cfg;
     cfg.host = "example";
     return cfg;
 }
@@ -88,7 +89,7 @@ bool wait_for(const std::function<bool()>& cond, int ms = 10000) {
 }
 
 telnet::TelnetSettings settings_3477() {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "example";
     cfg.device_name = "EM34XX01";
     return telnet_settings_for(cfg);
@@ -173,7 +174,7 @@ TEST_CASE("tn5250 negotiation: SEND for one variable answers only that one") {
 }
 
 TEST_CASE("tn5250 settings: DEVNAME only when configured; KBDTYPE only when known") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "h";
     auto names = [](const telnet::TelnetSettings& s) {
         std::string n;
@@ -370,7 +371,7 @@ TEST_CASE("tn5250 client: replies nobody sends are bounded and fail the session"
 }
 
 TEST_CASE("tn5250 terminal type: the unit's own, overridable per station") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     CHECK(cfg.terminal_type.empty());          // default: the unit's type
     StationConfig st;
     CHECK(station_terminal_type(cfg, st, "IBM-3477-FG") == "IBM-3477-FG");
@@ -386,7 +387,7 @@ TEST_CASE("tn5250 terminal type: the unit's own, overridable per station") {
     CHECK(fg.model == "0FG");
 
     // An empty type in the session's own settings means a colour 3477.
-    Tn5250Config bare;
+    TelnetConfig bare;
     bare.host = "h";
     CHECK(telnet_settings_for(bare).terminal_type == "IBM-3477-FC");
 }

@@ -59,7 +59,7 @@ struct AppConfig {
 
     // Host side
     TwinaxConfig twinax;
-    Tn5250Config tn5250;
+    TelnetConfig tn5250;
 
     // One-shot actions
     bool show_help = false;

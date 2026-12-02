@@ -16,7 +16,7 @@
 // shared: tls_policy.hpp.
 #pragma once
 
-#include "host/host_config.hpp"
+#include "telnet/telnet_config.hpp"
 #include "telnet/tls_trust.hpp"
 #include "util/log.hpp"
 
@@ -75,11 +75,11 @@ private:
 };
 
 // The transport the configuration asks for, or nullptr with `error` set.
-std::unique_ptr<Transport> make_transport(const Tn5250Config& cfg, std::string& error);
+std::unique_ptr<Transport> make_transport(const TelnetConfig& cfg, std::string& error);
 
 // The TLS transport of the compiled-in backend (or nullptr with `error`
 // when the build has none); make_transport() picks it when cfg.tls is set.
-std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::string& error);
+std::unique_ptr<Transport> make_tls_transport(const TelnetConfig& cfg, std::string& error);
 
 } // namespace telnet
 } // namespace em34xx

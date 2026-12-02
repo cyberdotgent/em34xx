@@ -57,7 +57,7 @@ uint8_t eab_for(uint8_t highlight, uint8_t colour, uint8_t charset) {
 
 } // namespace
 
-CutController::CutController(ClientFactory make, Tn5250Config cfg, SessionCycleOptions cycle)
+CutController::CutController(ClientFactory make, TelnetConfig cfg, SessionCycleOptions cycle)
     : make_(std::move(make)), cfg_(std::move(cfg)),
       cycle_(SessionCycle::Hooks{[this] { return phase(); }, [this] { open_session(); }, [this] { close_session(); },
                                  [this] { return session_ ? session_->last_error() : std::string(); }, "coax"},

@@ -11,7 +11,7 @@ std::string tls_fingerprint_line(const Sha256Digest& digest) {
            "  (tls_cert_sha256 / --tn5250-tls-pin)";
 }
 
-void tls_note_legacy(const Tn5250Config& cfg, const Transport::LogFn& note) {
+void tls_note_legacy(const TelnetConfig& cfg, const Transport::LogFn& note) {
     if (cfg.tls_min_version >= TlsVersion::Tls1_2 || !note) return;
     note(LogLevel::Warn, format("TLS: legacy protocol versions enabled (tls_min_version = %s); these are "
                                 "considered broken, use only for hosts that offer nothing newer",
@@ -46,7 +46,7 @@ std::string join_lines(const std::vector<std::string>& lines) {
 
 } // namespace
 
-bool tls_accept_peer(const Tn5250Config& cfg, const std::string& host, const PeerCertificate& peer,
+bool tls_accept_peer(const TelnetConfig& cfg, const std::string& host, const PeerCertificate& peer,
                      const Transport::LogFn& note_fn, std::string& error, const TlsTrustHandler& ask,
                      uint16_t port) {
     auto note = [&](LogLevel level, const std::string& line) {
@@ -171,8 +171,8 @@ bool tls_accept_peer(const Tn5250Config& cfg, const std::string& host, const Pee
     return true;
 }
 
-bool tls_fetch_certificate(const Tn5250Config& cfg_in, PeerCertificate& out, std::string& error) {
-    Tn5250Config cfg = cfg_in;
+bool tls_fetch_certificate(const TelnetConfig& cfg_in, PeerCertificate& out, std::string& error) {
+    TelnetConfig cfg = cfg_in;
     cfg.tls = true;
     cfg.tls_verify = TlsVerify::None;   // take whatever is presented; nothing is sent
     cfg.tls_cert_sha256.clear();

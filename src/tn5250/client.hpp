@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A TN5250 display session driven by Tn5250Config: transport + telnet
+// A TN5250 display session driven by TelnetConfig: transport + telnet
 // negotiation on an I/O thread, the 5250 engine on the caller's thread.
 //
 // Records cross between the two threads through mutex-protected queues.
@@ -12,7 +12,7 @@
 // kMaxQueuedBytes fail the session; the log keeps its newest kMaxLogLines.
 #pragma once
 
-#include "host/host_config.hpp"
+#include "telnet/telnet_config.hpp"
 #include "tn5250/engine.hpp"
 #include "telnet/telnet.hpp"
 #include "telnet/transport.hpp"
@@ -37,7 +37,7 @@ const char* conn_state_name(ConnState s);
 // page (or given in env), then the remaining env entries; RFC 1572's
 // standard names (USER, JOB, ACCT, PRINTER, SYSTEMTYPE, DISPLAY) go as
 // VAR, everything else as USERVAR.
-telnet::TelnetSettings telnet_settings_for(const Tn5250Config& cfg);
+telnet::TelnetSettings telnet_settings_for(const TelnetConfig& cfg);
 
 class Client : public DisplaySession {
 public:
@@ -45,7 +45,7 @@ public:
     static constexpr size_t kMaxQueuedBytes = 4u << 20;
     static constexpr size_t kMaxLogLines = 500;
 
-    explicit Client(Tn5250Config cfg, TransportFactory factory = nullptr);
+    explicit Client(TelnetConfig cfg, TransportFactory factory = nullptr);
     ~Client() override;
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
@@ -92,7 +92,7 @@ private:
     void log_locked(const std::string& line);
     void queue_outbound(const Record& rec);
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     TransportFactory factory_;
     telnet::TlsTrustHandler trust_;
     Engine engine_;

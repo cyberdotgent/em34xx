@@ -23,7 +23,7 @@ const char* conn_state_name(ConnState s) {
     return "?";
 }
 
-Client::Client(Tn5250Config cfg, TransportFactory factory) : cfg_(std::move(cfg)), factory_(std::move(factory)) {}
+Client::Client(TelnetConfig cfg, TransportFactory factory) : cfg_(std::move(cfg)), factory_(std::move(factory)) {}
 
 Client::~Client() { stop(); }
 

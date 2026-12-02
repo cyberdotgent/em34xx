@@ -174,7 +174,7 @@ public:
 } // namespace
 
 TEST_CASE("CUT controller: a session the host closes is opened again; a hold lasts until reset") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "host.example";
     cfg.tls = true;
     CutController::ClientFactory make = [cfg] {

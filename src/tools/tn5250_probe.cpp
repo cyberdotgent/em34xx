@@ -51,7 +51,7 @@ std::string row_text(const Engine& e, int r, const ebcdic::CodePage& cp) {
 } // namespace
 
 int main(int argc, char** argv) {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     int timeout = 15;
     bool show_fields = false;
     int port = 0;

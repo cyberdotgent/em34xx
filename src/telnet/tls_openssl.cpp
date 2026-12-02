@@ -9,7 +9,7 @@
 // Trust: OpenSSL's default verify paths (SSL_CERT_FILE / SSL_CERT_DIR, else
 // the library's OPENSSLDIR, which for a distribution build is the
 // distribution CA store), then the first well-known distribution bundle
-// found, plus Tn5250Config::ca_file. The host name (or IP address) is
+// found, plus TelnetConfig::ca_file. The host name (or IP address) is
 // checked against the certificate and sent as SNI.
 //
 // The verify callback never aborts the handshake; tls_accept_peer() decides
@@ -209,7 +209,7 @@ bool file_exists(const char* path) {
 
 class OpenSslTransport : public Transport {
 public:
-    explicit OpenSslTransport(const Tn5250Config& cfg) : cfg_(cfg) { bio_.sock = &sock_; }
+    explicit OpenSslTransport(const TelnetConfig& cfg) : cfg_(cfg) { bio_.sock = &sock_; }
     ~OpenSslTransport() override { close(); }
 
     bool connect(const std::string& host, uint16_t port, std::string& error) override {
@@ -584,7 +584,7 @@ private:
                                trust_handler(), port_);
     }
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     uint16_t port_ = 0;
     TcpSocket sock_;
     SocketBio bio_;
@@ -600,7 +600,7 @@ private:
 
 const char* tls_backend_name() { return "openssl"; }
 
-std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::string& error) {
+std::unique_ptr<Transport> make_tls_transport(const TelnetConfig& cfg, std::string& error) {
     const std::string invalid = cfg.validate();
     if (!invalid.empty()) {
         error = invalid;

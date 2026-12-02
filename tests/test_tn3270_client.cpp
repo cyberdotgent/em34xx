@@ -73,7 +73,7 @@ bool contains(const std::vector<uint8_t>& hay, const std::vector<uint8_t>& needl
 
 TEST_CASE("TN3270 client negotiates, applies a write, answers a query and sends an AID") {
     Wire wire;
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "host.example";
     tn3270::Client client(cfg, [&](std::string&) { return std::make_unique<WireTransport>(wire); });
     std::string err;

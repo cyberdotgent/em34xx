@@ -48,27 +48,27 @@ private:
 // factory is linked in (see make_twinax_host). It never drives the line.
 class Tn5250TwinaxHost : public TwinaxHost {
 public:
-    explicit Tn5250TwinaxHost(Tn5250Config cfg) : cfg_(std::move(cfg)) {}
+    explicit Tn5250TwinaxHost(TelnetConfig cfg) : cfg_(std::move(cfg)) {}
     const char* kind() const override { return "tn5250"; }
     void from_station(const TwinaxMessage& msg) override;
     bool to_station(TwinaxMessage&) override { return false; }
     std::string describe() const override;
 
 private:
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
 };
 
 // Builds the TN5250 bridge (wsc::make_tn5250_bridge, in the em34xx_bridge
 // library, which needs the TN5250 client). make_twinax_host() validates the
 // configuration and then calls it; without one it falls back to the
 // configuration-only Tn5250TwinaxHost placeholder.
-using Tn5250HostFactory = std::function<std::unique_ptr<TwinaxHost>(const TwinaxConfig&, const Tn5250Config&,
+using Tn5250HostFactory = std::function<std::unique_ptr<TwinaxHost>(const TwinaxConfig&, const TelnetConfig&,
                                                                     std::string& error)>;
 
 // Told, on the emulation thread, that a printer station has printed a job.
 using PrintJobEnd = std::function<void(unsigned station)>;
 
-std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
+std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const TelnetConfig& tn5250,
                                              std::string& error, const Tn5250HostFactory& tn5250_factory = nullptr,
                                              PrintJobEnd print_job_end = nullptr);
 

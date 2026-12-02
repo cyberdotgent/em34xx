@@ -47,7 +47,7 @@ private:
 // Builds the controller for a coax terminal with a TN3270 session behind it
 // (the CUT controller, in the em34xx_coax layer). The session endpoint is
 // the same host/port/TLS configuration a TN5250 session uses.
-using CoaxHostFactory = std::function<std::unique_ptr<CoaxHost>(const Tn5250Config&, std::string& error)>;
+using CoaxHostFactory = std::function<std::unique_ptr<CoaxHost>(const TelnetConfig&, std::string& error)>;
 
 class HostLink {
 public:

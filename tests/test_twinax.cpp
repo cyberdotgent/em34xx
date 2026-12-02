@@ -72,7 +72,7 @@ TEST_CASE("script host queues and records") {
 TEST_CASE("tn5250 host requires configuration") {
     TwinaxConfig tw;
     tw.host = TwinaxHostKind::Tn5250;
-    Tn5250Config tn;
+    TelnetConfig tn;
     std::string err;
     CHECK(make_twinax_host(tw, tn, err) == nullptr);
     tn.host = "ibmi.example";

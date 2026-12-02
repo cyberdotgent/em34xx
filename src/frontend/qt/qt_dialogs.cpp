@@ -446,7 +446,7 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
         }
         job = std::make_shared<FetchJob>();
         job->target = self;
-        Tn5250Config cfg;
+        TelnetConfig cfg;
         cfg.host = src.host;
         cfg.port = src.port;
         cfg.tls = true;

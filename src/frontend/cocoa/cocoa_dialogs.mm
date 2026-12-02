@@ -644,7 +644,7 @@ size_t tls_fetch_session(const Profile& p) {
         }
         auto job = std::make_shared<FetchJob>();
         _job = job;
-        Tn5250Config cfg;
+        TelnetConfig cfg;
         const ProfileSession& src = _p.sessions[tls_fetch_session(_p)];
         cfg.host = src.host;
         cfg.port = src.port;

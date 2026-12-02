@@ -121,7 +121,7 @@ TEST_CASE("TLS config: verify modes, versions and validation") {
     CHECK_FALSE(parse_tls_version("2", tv));
     CHECK(std::string(tls_version_name(TlsVersion::Tls1_0)) == "1.0");
 
-    Tn5250Config c;
+    TelnetConfig c;
     c.host = "h";
     c.port = 992;
     c.tls = true;
@@ -192,7 +192,7 @@ TEST_CASE("TLS config: TOML [tn5250], station overrides and the command line") {
         CHECK(cfg.tn5250.validate().empty());
         REQUIRE(cfg.twinax.stations.size() == 2);
         CHECK(cfg.twinax.validate().empty());
-        Tn5250Config s0 = cfg.tn5250, s1 = cfg.tn5250;
+        TelnetConfig s0 = cfg.tn5250, s1 = cfg.tn5250;
         apply_station_tls(s0, cfg.twinax.stations[0]);
         apply_station_tls(s1, cfg.twinax.stations[1]);
         CHECK(s0.tls_min_version == TlsVersion::Tls1_2);
@@ -246,7 +246,7 @@ TEST_CASE("TLS config: TOML [tn5250], station overrides and the command line") {
 }
 
 TEST_CASE("TLS certificate decision: system, insecure and pinned modes") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "h";
     cfg.tls = true;
     telnet::PeerCertificate good;
@@ -311,7 +311,7 @@ TEST_CASE("TLS certificate decision: system, insecure and pinned modes") {
 }
 
 TEST_CASE("TLS trust hook: the handler decides what the configuration refuses") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "h";
     cfg.tls = true;
     telnet::PeerCertificate bad;
@@ -405,7 +405,7 @@ TEST_CASE("TLS trust broker: one handler per bridge, accepted certificates remem
 }
 
 TEST_CASE("TLS validity: expired, not yet valid and revoked certificates are their own class") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "h";
     cfg.tls = true;
     telnet::PeerCertificate good;
@@ -613,7 +613,7 @@ TEST_CASE("TLS trust broker: a certificate that is not valid is asked about ever
 }
 
 TEST_CASE("TLS transport: plain TCP stays the default") {
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "h";
     std::string err;
     auto t = telnet::make_transport(cfg, err);
@@ -663,7 +663,7 @@ TEST_CASE("TCP socket: loopback connect, and a cancel flag abandons the attempt"
     CHECK_FALSE(listener.accept(0).valid());
 
     // The plain transport hands its flag to the socket.
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "127.0.0.1";
     auto t = telnet::make_transport(cfg, err);
     REQUIRE(t);
@@ -688,7 +688,7 @@ TEST_CASE("TLS transport (Apple): a cancel flag abandons a handshake the server 
         if (listener.listen(p, true, err)) port = p;
     REQUIRE_MESSAGE(port != 0, err);
 
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "127.0.0.1";
     cfg.port = port;
     cfg.tls = true;
@@ -721,7 +721,7 @@ TEST_CASE("TLS transport (Apple): a server that closes during the handshake fail
     for (uint16_t p = 47381; p < 47389 && !port; ++p)
         if (listener.listen(p, true, err)) port = p;
     REQUIRE_MESSAGE(port != 0, err);
-    Tn5250Config cfg;
+    TelnetConfig cfg;
     cfg.host = "127.0.0.1";
     cfg.port = port;
     cfg.tls = true;
@@ -910,7 +910,7 @@ struct Outcome {
     LogCapture log;
 };
 
-Outcome run_client(Tn5250Config cfg, const std::string& host, uint16_t port) {
+Outcome run_client(TelnetConfig cfg, const std::string& host, uint16_t port) {
     Outcome o;
     cfg.host = host;
     cfg.port = port;
@@ -939,7 +939,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     std::signal(SIGPIPE, SIG_IGN);
     REQUIRE(std::string(telnet::tls_backend_name()) == "openssl");
     const TestCert tc("DNS:localhost");
-    Tn5250Config base;
+    TelnetConfig base;
 
     SUBCASE("system store only: refused, fingerprint logged") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
@@ -952,7 +952,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("insecure: connected, fingerprint logged") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.tls_verify = TlsVerify::None;
         Outcome o = run_client(c, "127.0.0.1", srv.port);
         CHECK(o.connected);
@@ -964,7 +964,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("pinned (lower case, no colons): connected despite the chain") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         std::string bare;
         for (char ch : format_sha256_fingerprint(tc.sha256))
             if (ch != ':') bare += char(std::tolower(static_cast<unsigned char>(ch)));
@@ -976,7 +976,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("wrong pin: refused") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         Sha256Digest other = tc.sha256;
         other[31] ^= 0x80;
         c.tls_cert_sha256 = format_sha256_fingerprint(other);
@@ -985,7 +985,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
         CHECK(o.error.find("pinned") != std::string::npos);
     }
     SUBCASE("ca_file as trust anchor, host name checked") {
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.ca_file = tc.pem_path;
         {
             TestServer srv(tc, TLS1_2_VERSION, 0);
@@ -1003,7 +1003,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("trust handler: asked with the certificate details; accepting connects") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
         c.tls = true;
@@ -1029,7 +1029,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("trust handler: rejecting refuses the connection") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
         c.tls = true;
@@ -1043,7 +1043,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("fetch certificate: the fingerprint of an untrusted server") {
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
         telnet::PeerCertificate peer;
@@ -1055,7 +1055,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     }
     SUBCASE("protocol bounds: a TLS 1.2-only server and a 1.3 minimum do not meet") {
         TestServer srv(tc, TLS1_2_VERSION, TLS1_2_VERSION);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.tls_verify = TlsVerify::None;
         c.tls_min_version = TlsVersion::Tls1_3;
         Outcome o = run_client(c, "127.0.0.1", srv.port);
@@ -1065,7 +1065,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
     SUBCASE("protocol bounds: a TLS 1.0 server needs a lowered minimum") {
         {
             TestServer srv(tc, TLS1_VERSION, TLS1_VERSION);
-            Tn5250Config c = base;
+            TelnetConfig c = base;
             c.tls_verify = TlsVerify::None;
             Outcome o = run_client(c, "127.0.0.1", srv.port);
             CHECK_FALSE(o.connected);
@@ -1076,7 +1076,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
             // works whatever the system thinks of SHA-1 signatures.
             const TestCert rsa("DNS:localhost", -3600, 86400, nullptr, true);
             TestServer srv(rsa, TLS1_VERSION, TLS1_VERSION, {}, "kRSA:@SECLEVEL=0");
-            Tn5250Config c = base;
+            TelnetConfig c = base;
             c.tls_verify = TlsVerify::None;
             c.tls_min_version = TlsVersion::Tls1_0;
             Outcome o = run_client(c, "127.0.0.1", srv.port);
@@ -1092,7 +1092,7 @@ TEST_CASE("TLS transport (OpenSSL): handshake with a self-signed server certific
             // by crypto policy) can neither make nor check that signature:
             // there the handshake fails, and the error says why.
             TestServer srv(tc, TLS1_VERSION, TLS1_VERSION, {}, "kECDHE:kDHE:@SECLEVEL=0");
-            Tn5250Config c = base;
+            TelnetConfig c = base;
             c.tls_verify = TlsVerify::None;
             c.tls_min_version = TlsVersion::Tls1_0;
             Outcome o = run_client(c, "127.0.0.1", srv.port);
@@ -1114,7 +1114,7 @@ struct Asked {
     telnet::PeerCertificate peer;
 };
 
-Asked run_client_asking(Tn5250Config cfg, const std::string& host, uint16_t port, telnet::TlsTrustDecision answer) {
+Asked run_client_asking(TelnetConfig cfg, const std::string& host, uint16_t port, telnet::TlsTrustDecision answer) {
     Asked a;
     cfg.host = host;
     cfg.port = port;
@@ -1137,7 +1137,7 @@ Asked run_client_asking(Tn5250Config cfg, const std::string& host, uint16_t port
 
 TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart from trust") {
     std::signal(SIGPIPE, SIG_IGN);
-    Tn5250Config base;
+    TelnetConfig base;
 
     SUBCASE("expired and self-signed: both errors; refused without a handler") {
         const TestCert tc("DNS:localhost", -7200, -3600);
@@ -1168,7 +1168,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
     SUBCASE("expired but from a trusted CA: trust is fine, validity is not") {
         const TestCert ca(nullptr);
         const TestCert leaf("DNS:localhost", -7200, -3600, &ca);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.ca_file = ca.pem_path;
         {
             TestServer srv(leaf, TLS1_2_VERSION, 0);
@@ -1182,7 +1182,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         }
         {   // pinned as well: still asked
             TestServer srv(leaf, TLS1_2_VERSION, 0);
-            Tn5250Config p = c;
+            TelnetConfig p = c;
             p.tls_cert_sha256 = format_sha256_fingerprint(leaf.sha256);
             Asked a = run_client_asking(p, "localhost", srv.port, telnet::TlsTrustDecision::AcceptOnce);
             CHECK(a.connected);
@@ -1191,7 +1191,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
         }
         {   // pinned, nobody to ask: accepted with the warning
             TestServer srv(leaf, TLS1_2_VERSION, 0);
-            Tn5250Config p = c;
+            TelnetConfig p = c;
             p.tls_cert_sha256 = format_sha256_fingerprint(leaf.sha256);
             Outcome o = run_client(p, "localhost", srv.port);
             CHECK(o.connected);
@@ -1201,7 +1201,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
     SUBCASE("not yet valid") {
         const TestCert ca(nullptr);
         const TestCert leaf("DNS:localhost", 3600, 86400, &ca);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.ca_file = ca.pem_path;
         TestServer srv(leaf, TLS1_2_VERSION, 0);
         Asked a = run_client_asking(c, "localhost", srv.port, telnet::TlsTrustDecision::Reject);
@@ -1216,7 +1216,7 @@ TEST_CASE("TLS transport (OpenSSL): validity period errors are reported apart fr
     SUBCASE("fetch certificate: the validity errors come with it") {
         const TestCert tc("DNS:localhost", -7200, -3600);
         TestServer srv(tc, TLS1_2_VERSION, 0);
-        Tn5250Config c = base;
+        TelnetConfig c = base;
         c.host = "127.0.0.1";
         c.port = srv.port;
         telnet::PeerCertificate peer;
@@ -1232,7 +1232,7 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
     std::signal(SIGPIPE, SIG_IGN);
     const TestCert ca(nullptr);
     const TestCert leaf("DNS:localhost", -3600, 86400, &ca);
-    Tn5250Config c;
+    TelnetConfig c;
     c.ca_file = ca.pem_path;
 
     SUBCASE("no staple: not checked, and that is not an error") {
@@ -1271,7 +1271,7 @@ TEST_CASE("TLS transport (OpenSSL): revocation from a stapled OCSP response") {
             }
             {
                 TestServer srv(leaf, version, version, ocsp_response(leaf, ca, V_OCSP_CERTSTATUS_REVOKED));
-                Tn5250Config p = c;
+                TelnetConfig p = c;
                 p.tls_cert_sha256 = format_sha256_fingerprint(leaf.sha256);
                 Outcome o = run_client(p, "localhost", srv.port);
                 CHECK_FALSE(o.connected);

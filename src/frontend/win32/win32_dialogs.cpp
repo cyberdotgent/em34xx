@@ -499,7 +499,7 @@ INT_PTR CALLBACK tls_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             auto job = std::make_shared<FetchJob>();
             job->target = dlg;
             d->job = job;
-            Tn5250Config cfg;
+            TelnetConfig cfg;
             const ProfileSession& src = d->p.sessions[tls_fetch_session(d->p)];
             cfg.host = src.host;
             cfg.port = src.port;

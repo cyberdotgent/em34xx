@@ -58,7 +58,7 @@ public:
     // `make` null runs the controller without a host (the terminal is
     // identified and shown a blank screen). `cfg` is the session's endpoint,
     // for the status.
-    explicit CutController(ClientFactory make, Tn5250Config cfg = Tn5250Config(),
+    explicit CutController(ClientFactory make, TelnetConfig cfg = TelnetConfig(),
                            SessionCycleOptions cycle = SessionCycleOptions());
     ~CutController() override;
 
@@ -106,7 +106,7 @@ private:
     uint8_t eab_byte(int addr) const;
 
     ClientFactory make_;
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     std::unique_ptr<tn3270::Client> session_;
     SessionCycle cycle_;
     bool held_ = false;             // closed until the terminal is reset

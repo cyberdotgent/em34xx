@@ -9,9 +9,9 @@
 namespace em34xx {
 namespace wsc {
 
-Tn5250Config station_session_config(const Tn5250Config& tn5250, const StationConfig& station, bool first_display,
+TelnetConfig station_session_config(const TelnetConfig& tn5250, const StationConfig& station, bool first_display,
                                     const std::string& unit_type) {
-    Tn5250Config c = tn5250;   // host, port, TLS settings, code page, environment
+    TelnetConfig c = tn5250;   // host, port, TLS settings, code page, environment
     c.device_name = !station.device_name.empty() ? station.device_name
                     : first_display              ? tn5250.device_name
                                                  : std::string();
@@ -33,7 +33,7 @@ tn5250::Client::TransportFactory transport_for(const BridgeOptions& opt, const S
 }
 } // namespace
 
-DisplayStationPort::DisplayStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt,
+DisplayStationPort::DisplayStationPort(StationConfig station, TelnetConfig cfg, const BridgeOptions& opt,
                                        Station& link)
     : station_(std::move(station)), cfg_(std::move(cfg)), opt_(opt), link_(link),
       cycle_(SessionCycle::Hooks{[this] { return phase(); }, [this] { open_session(); }, [this] { close_session(); },
@@ -173,7 +173,7 @@ std::string DisplayStationPort::describe() const {
 // ---------------------------------------------------------------------------
 // PrinterStationPort
 
-PrinterStationPort::PrinterStationPort(StationConfig station, Tn5250Config cfg, const BridgeOptions& opt)
+PrinterStationPort::PrinterStationPort(StationConfig station, TelnetConfig cfg, const BridgeOptions& opt)
     : station_(std::move(station)), cfg_(std::move(cfg)), opt_(opt),
       cycle_(SessionCycle::Hooks{[this] { return phase(); },
                                  [this] {
@@ -393,7 +393,7 @@ std::string PrinterStationPort::describe() const {
 // ---------------------------------------------------------------------------
 // Tn5250Bridge
 
-Tn5250Bridge::Tn5250Bridge(const TwinaxConfig& twinax, const Tn5250Config& tn5250, BridgeOptions opt)
+Tn5250Bridge::Tn5250Bridge(const TwinaxConfig& twinax, const TelnetConfig& tn5250, BridgeOptions opt)
     : opt_(std::move(opt)), tn5250_(tn5250), sched_(twinax.effective_stations(), opt_.timing) {
     bool first_display = true;
     for (const StationConfig& sc : twinax.effective_stations()) {
@@ -514,7 +514,7 @@ std::vector<TwinaxSessionStatus> Tn5250Bridge::session_status() const {
     return out;
 }
 
-std::unique_ptr<TwinaxHost> make_tn5250_bridge(const TwinaxConfig& twinax, const Tn5250Config& tn5250,
+std::unique_ptr<TwinaxHost> make_tn5250_bridge(const TwinaxConfig& twinax, const TelnetConfig& tn5250,
                                                BridgeOptions opt, std::string& error) {
     error = twinax.validate();
     if (!error.empty()) return nullptr;

@@ -14,14 +14,14 @@ set(allowed_hw ${emu} input hw)
 set(allowed_models ${emu} input hw models)
 # The workstation controller drives a tn5250::DisplaySession, a header-only
 # interface (tn5250/session_api.hpp); em34xx_host does not link the client.
-set(allowed_host ${emu} host tn5250/session_api.hpp)
+set(allowed_host ${emu} host tn5250/session_api.hpp telnet/telnet_config.hpp)
 # em34xx_telnet: one library, walled by directory. telnet/ (sockets,
 # transport, TLS, the codec) and ebcdic/ (code pages) are the shared base;
 # the 5250 and 3270 sessions build on them and never on each other.
-set(allowed_telnet ${emu} host telnet)
+set(allowed_telnet ${emu} telnet)
 set(allowed_ebcdic ${emu} ebcdic)
-set(allowed_tn5250 ${emu} host telnet ebcdic tn5250)
-set(allowed_tn3270 ${emu} host telnet ebcdic tn3270)
+set(allowed_tn5250 ${emu} telnet ebcdic tn5250)
+set(allowed_tn3270 ${emu} telnet ebcdic tn3270)
 set(allowed_bridge ${emu} host telnet tn5250)
 set(allowed_coax ${emu} host telnet tn3270)
 set(allowed_present ${emu} present)

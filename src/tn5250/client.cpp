@@ -27,12 +27,12 @@ const char* conn_state_name(ConnState s) {
 namespace {
 // The caller normally resolves the type per station (station_terminal_type);
 // an empty one here means a colour 3477.
-std::string effective_type(const Tn5250Config& cfg) {
+std::string effective_type(const TelnetConfig& cfg) {
     return cfg.terminal_type.empty() ? std::string("IBM-3477-FC") : cfg.terminal_type;
 }
 } // namespace
 
-telnet::TelnetSettings telnet_settings_for(const Tn5250Config& cfg) {
+telnet::TelnetSettings telnet_settings_for(const TelnetConfig& cfg) {
     telnet::TelnetSettings s;
     s.terminal_type = effective_type(cfg);
     auto add = [&](const std::string& name, const std::string& value, bool user) {
@@ -68,7 +68,7 @@ telnet::TelnetSettings telnet_settings_for(const Tn5250Config& cfg) {
     return s;
 }
 
-Client::Client(Tn5250Config cfg, TransportFactory factory)
+Client::Client(TelnetConfig cfg, TransportFactory factory)
     : cfg_(std::move(cfg)), factory_(std::move(factory)),
       engine_(EngineOptions::for_terminal_type(effective_type(cfg_))) {
     engine_.set_record_sink([this](const Record& r) { queue_outbound(r); });

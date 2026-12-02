@@ -283,7 +283,7 @@ std::string cipher_text(const SecPkgContext_ConnectionInfo& ci) {
 
 class SchannelTransport : public Transport {
 public:
-    explicit SchannelTransport(const Tn5250Config& cfg) : cfg_(cfg) {}
+    explicit SchannelTransport(const TelnetConfig& cfg) : cfg_(cfg) {}
     ~SchannelTransport() override { close(); }
 
     bool connect(const std::string& host, uint16_t port, std::string& error) override {
@@ -813,7 +813,7 @@ private:
                                trust_handler(), port_);
     }
 
-    Tn5250Config cfg_;
+    TelnetConfig cfg_;
     TcpSocket sock_;
     CredHandle cred_{};
     CtxtHandle ctx_{};
@@ -834,7 +834,7 @@ private:
 
 const char* tls_backend_name() { return "schannel"; }
 
-std::unique_ptr<Transport> make_tls_transport(const Tn5250Config& cfg, std::string& error) {
+std::unique_ptr<Transport> make_tls_transport(const TelnetConfig& cfg, std::string& error) {
     const std::string invalid = cfg.validate();
     if (!invalid.empty()) {
         error = invalid;

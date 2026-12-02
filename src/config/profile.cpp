@@ -280,7 +280,7 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
     const ProfileSession& s1 = p.session(0);
     out.twinax.host = TwinaxHostKind::Tn5250;
     out.twinax.stations.clear();
-    Tn5250Config& tn = out.tn5250;
+    TelnetConfig& tn = out.tn5250;
     tn.host = s1.host;
     tn.port = s1.port;
     tn.device_name = to_upper(s1.device_name);   // DEVNAME / LU names are upper case
