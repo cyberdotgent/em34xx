@@ -799,9 +799,18 @@ TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host
 
     // A spooled file of 1000 bytes; the printer rejects the first chunk.
     printer_server->push(print_record(Bytes(1000, 0x40), 0x10));
-    REQUIRE(b.run_until([&] { return p.printed().size() >= 256; }));
+    // The printer turns the data down once it has printed some: on the
+    // bench's emulated clock, in the step its first chunk lands. (Waiting on
+    // the host's Print Complete first lets the bench print on meanwhile, and
+    // a slow session thread let the whole file through.) The bridge answers
+    // a record that does not end the file when it takes it, so the Print
+    // Complete still comes.
+    REQUIRE(b.run_until([&] {
+        if (p.printed().size() < 256) return false;
+        p.printer_status = 0x40;   // invalid SCS parameter
+        return true;
+    }));
     REQUIRE(b.run_until([&] { return print_completes(printer_server->sent()) == 1; }));
-    p.printer_status = 0x40;   // invalid SCS parameter
     REQUIRE(b.run_until([&] { return p.printer_clears() == 1; }));
     const size_t printed = p.printed().size();
     CHECK(printed < 1000);
