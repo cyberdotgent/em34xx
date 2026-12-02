@@ -85,16 +85,20 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     // the register holds it; one written after a post but before the poll
     // that first sends it is the posted byte, since the poll program loads
     // the register only when that poll arrives. Loop-back reads the
-    // register as it is. So does the third channel of a three-channel board, the
-    // printer's: the 3487 firmware posts its status (10, print complete)
-    // over and over while it holds [observed], and a printer's byte 2 is a
-    // status, not a keystroke [doc PAI 3.5.1.1.2]; under the rule above it
-    // read 10 and 00 by turns.
+    // register as it is. So does a printer session: the 3477 and 3487
+    // firmware post its status (10, print complete) about every other poll
+    // while it holds [observed], and a printer's byte 2 is a status, not a
+    // keystroke [doc PAI 3.5.1.1.2]; under the rule above it read 10 and 00
+    // by turns. A printer session is one whose poll loads register 5 with
+    // bit 0 set: 0B for the 3477's printer on the second channel, 43 for the
+    // 3487's on the third; every display session seen loads it clear (02,
+    // 06, and 0A for the 3477's second display) [observed; that bit 0 means
+    // "printer" is a hypothesis].
     //
     // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the third
     // channel: its poll program loads 2002A [observed]).
     const uint8_t byte2 = reg_[ch == 2 ? 0x0A : 7 + ch];
-    const bool printer = ch == 2;   // only a three-channel board has one
+    const bool printer = (reg_[5] & 0x01) != 0;
     if ((cmd & 0x20) && c.carried) {
         c.held = false;
         c.acked = true;

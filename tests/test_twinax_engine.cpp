@@ -197,6 +197,35 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
     }
 }
 
+TEST_CASE("twinax engine: a printer session (register 5 bit 0) on the second channel reads byte 2 as held") {
+    // The 3477 in Display-Printer mode: the printer is on the second channel,
+    // whose poll loads register 5 with 0B; a second display loads 0A
+    // [observed].
+    Rig r;
+    r.desc(1, 0x0C, 0x00);
+    r.desc(1, 0x0D, 0x10);   // print complete
+    const auto byte2 = [&]() {
+        r.req = 0;
+        const TwinaxMessage resp = r.send(poll(5, 0x30));
+        REQUIRE(resp.size() == 2);
+        return resp[1].data;
+    };
+    SUBCASE("printer: 10 on every poll, ACK or not, as the firmware re-posts it") {
+        r.desc(1, 0x0A, 0x0B);
+        r.eng->write_control(1, 0x10);
+        for (int i = 0; i < 3; ++i) CHECK(byte2() == 0x10);
+        r.eng->write_control(1, 0x10);
+        CHECK(byte2() == 0x10);
+        CHECK(byte2() == 0x10);
+    }
+    SUBCASE("display: the ACK rule") {
+        r.desc(1, 0x0A, 0x0A);
+        r.eng->write_control(1, 0x10);
+        CHECK(byte2() == 0x10);
+        CHECK(byte2() == 0x00);
+    }
+}
+
 TEST_CASE("twinax engine: the third channel (the printer's) reads byte 2 as held") {
     Rig r(3);
     // The third channel's poll program as the 3487 installs it

@@ -723,14 +723,17 @@ took one key dozens of times [observed]. A byte the firmware writes without
 posting it reads as the register holds it, whatever was posted before, once
 the posted byte has gone out. A write between a post and the poll that first
 sends it is taken as the posted byte: the poll program loads the register
-only when that poll arrives. Loop-back reads the register as it is, and so does the third channel of a
-three-channel board (the 3486 family's printer): the 3487 firmware posts
-the printer status there (`10`, print complete) about every other poll
-while it holds, so under the ACK rule the controller read `10` and `00`
-("printing") by turns [observed, `--twinax-host wsc`, Display-Printer
-mode]. A printer on the 3477's second channel (Display-Printer mode) still
-falls under the ACK rule; whether its firmware re-posts the same way is
-not traced.
+only when that poll arrives. Loop-back reads the register as it is, and so
+does a printer session. Both firmwares post the printer status (`10`,
+print complete) about every other poll while it holds: the 3487 on its
+third channel, the 3477 on its second in Display-Printer mode. Under the
+ACK rule the controller read `10` and `00` ("printing") by turns [observed,
+`--twinax-host wsc`, Display-Printer mode, both terminals]. The engine tells
+a printer session by register 5 as the poll program loads it from
+descriptor +A: bit 0 is set for the printer (`0B` on the 3477's second
+channel, `43` on the 3487's third) and clear for every display session seen
+(`02` and `06` on the first channel, `0A` for the 3477's second display in
+Two-Display mode) [observed; that bit 0 means "printer" is a hypothesis].
 
 Busy after a transfer: received data (a queued command or an Activate Write)
 leaves the station busy until the firmware writes control bit 7. Data sent
