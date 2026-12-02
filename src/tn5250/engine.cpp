@@ -165,7 +165,7 @@ void adjust_copy(std::vector<uint8_t>& v, uint8_t fill) {
 // (FR 15-14). Claiming them needs READ SCREEN WITH EXTENDED ATTRIBUTES too.
 constexpr bool kExtendedAttributes = false;
 
-constexpr uint8_t kImageVersion = 2;
+constexpr uint8_t kImageVersion = 3;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
 constexpr size_t kMaxImageSize = kMaxRecordData - 4;
@@ -554,6 +554,7 @@ void Engine::cmd_clear_unit(int r, int c) {
     host_error_col_ = -1;
     saved_error_line_.clear();
     fer_wait_ = false;
+    active_field_ = -1;   // "resets any keystroke processing state" (FR 15.3)
     read_cmd_ = 0;
     pending_aid_ = 0;
     // A normal (non-blink, non-reverse, normal intensity) attribute at row
@@ -867,6 +868,10 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
         i += 2;
         if (sc < 0 || ec <= sc || ec >= cols_) throw Error{kSenseWecwRowCol};
     }
+    // "A parameter error negative response results if either an IC order or
+    // data does not follow" (FR 15-103); the code is not given there. It is
+    // refused before anything changes.
+    if (i >= d.size() || d[i] == 0x04) throw Error{kSensePrematureEnd};
     count_cells(size_t(cols_));
     // Step 1 (FR 15-103): pre-help error state; the lock state is cleared
     // if the station is locked and not in post-help error state, so after
@@ -886,7 +891,7 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
         set_ch(row * cols_ + c, kNull);
         set_ext(row * cols_ + c, 0, 0);
     }
-    bool any = false, ic = false;
+    bool ic = false;
     int col = sc;
     while (i < d.size() && d[i] != 0x04) {
         // Step 2: an optional IC order. The syntax diagram shows it first,
@@ -899,17 +904,18 @@ void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool
             const uint8_t r = d[i + 1], c = d[i + 2];
             if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
             set_cursor((r - 1) * cols_ + (c - 1));
+            // "All past knowledge of processing at the former cursor
+            // location disappears": no field is being keyed any more, so
+            // its exit checks do not run when the cursor next moves.
+            active_field_ = -1;
+            fer_wait_ = false;
             i += 3;
-            ic = any = true;
+            ic = true;
             continue;
         }
         const uint8_t b = d[i++];
         if (col <= ec) set_ch(row * cols_ + col++, b);
-        any = true;
     }
-    // "A parameter error negative response results if either an IC order or
-    // data does not follow" (FR 15-103); the code is not given there.
-    if (!any) throw Error{kSensePrematureEnd};
     changed();
 }
 
@@ -952,14 +958,17 @@ void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
 }
 
 void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i) {
-    while (i < d.size() && d[i] != 0x04) {
+    // WSF is the last command of its chain (FR 15.27.2), so structured
+    // fields run to the end of the record. An 04 here is the high byte of a
+    // length, not the ESC of another command.
+    while (i < d.size()) {
         if (i + 4 > d.size()) throw Error{kSensePrematureEnd};
         const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
         if (ll < 4) throw Error{kSenseSfLength};
         if (i + ll > d.size()) throw Error{kSensePrematureEnd};
         const uint8_t cls = d[i + 2], type = d[i + 3];
         if (cls == 0xD9 && type == 0x70) {
-            // 5250 QUERY: LL 0005, F1 00 (FR 15-133, Table 15-46).
+            // 5250 QUERY: LL 0005, F1 00 (FR 15-133, Table 87).
             if (ll != 5) throw Error{kSenseSfLength};
             if (d[i + 4] != 0x00) throw Error{kSenseSfParameter};
             count_reply();
@@ -1137,6 +1146,7 @@ bool Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vec
 //   locked insert blink error error_code(2) locked_before_error unlock_after_reset
 //   unlock_after_reset_move active_error_row(FF none) host_error_col(FF none)
 //   soh_flags resequence error_row pf_no_data(3) read_cmd pending_aid aid_cursor(2)
+//   active_field(2, FFFF none) fer_wait
 //   field count(2) { start(2) length(2) ffw(2) attr fcw_count fcw(2)... }
 //   RLE(ch plane) RLE(ext primary) RLE(ext colour)
 //   saved error line: count(2), then RLE(ch) RLE(primary) RLE(colour)
@@ -1168,6 +1178,8 @@ std::vector<uint8_t> Engine::save_image() const {
     v.push_back(read_cmd_);
     v.push_back(pending_aid_);
     put16(v, unsigned(pending_aid_cursor_));
+    put16(v, active_field_ < 0 ? 0xFFFFu : unsigned(active_field_));
+    v.push_back(fer_wait_);
     put16(v, unsigned(fields_.size()));
     for (const Field& f : fields_) {
         put16(v, unsigned(f.start));
@@ -1227,8 +1239,10 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_ru
     const uint8_t rcmd = rd.u8();
     const uint8_t paid = rd.u8();
     const int pcur = int(rd.u16());
+    const unsigned active = rd.u16();
+    const bool fer = rd.u8() != 0;
     const unsigned nf = rd.u16();
-    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2 || (aer != 0xFF && aer >= r) || (hec != 0xFF && hec >= c)) return false;
+    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || (active != 0xFFFF && active >= unsigned(sz)) || err > 2 || (aer != 0xFF && aer >= r) || (hec != 0xFF && hec >= c)) return false;
     std::vector<Field> fields;
     for (unsigned k = 0; k < nf; ++k) {
         Field f;
@@ -1288,7 +1302,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_ru
     pending_aid_cursor_ = pcur;
     fields_ = std::move(fields);
     saved_error_line_ = std::move(saved);
-    fer_wait_ = false;
+    active_field_ = active == 0xFFFF ? -1 : int(active);
+    fer_wait_ = fer;
     for (Cell& x : cells_) x.attr = 0;  // force refresh_attrs to recompute
     dirty_ = Rect{};
     dirty_.add(0, 0);
@@ -1517,7 +1532,9 @@ uint16_t Engine::completion_error(const Field& f, const std::vector<uint8_t>& v,
     // Self-check fields hold at most 33 positions (a signed numeric field 32
     // digits and its sign); a longer one is a LUSTAT parameter error on SNA
     // (FR 15-24), which TN5250 has no way to send: it is not checked [design].
-    if ((sc == 0x40 || sc == 0xA0) && v.size() <= 33 && !self_check_ok(v, sc == 0x40)) return kErrSelfCheck;
+    // v is without the sign position.
+    const size_t limit = f.signed_numeric() ? 32 : 33;
+    if ((sc == 0x40 || sc == 0xA0) && v.size() <= limit && !self_check_ok(v, sc == 0x40)) return kErrSelfCheck;
     return 0;
 }
 
@@ -1564,7 +1581,9 @@ KeyResult Engine::advance_after_field(int fi) {
     const Field& f = fields_[size_t(fi)];
     active_field_ = -1;   // exited
     if (f.auto_enter()) return aid_checks(Aid::Enter);   // as if Enter were pressed
-    if (f.fcw(0x85) == 0x01) return send_aid(Aid::ForwardEdgeTrigger);
+    // Forward edge trigger "has the same function as the auto enter" with
+    // its own AID (FR 15.6.12.2): the same checks.
+    if (f.fcw(0x85) == 0x01) return aid_checks(Aid::ForwardEdgeTrigger);
     const int cp = progression_target(fi);
     if (cp >= 0) {
         set_cursor(fields_[size_t(cp)].start);

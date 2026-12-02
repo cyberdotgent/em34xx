@@ -508,3 +508,109 @@ TEST_CASE("FR 15-4 to 15-19: Clear Unit's attribute, CFT's message line, SOH loc
     f.e.key_function(Key::FieldExit);
     CHECK_FALSE(f.e.indicators().cursor_blink);
 }
+
+// The cases below come from a second reading of chapter 15 and are named
+// after its topics (15.n) instead of pages.
+
+TEST_CASE("FR 15.27: a structured field whose length starts with 04 is not run as a command") {
+    Host h;
+    h.write(signon_stream());
+    const int fields = int(h.e.fields().size());
+    REQUIRE(fields > 0);
+    h.out.clear();
+    // LL 0440, class D9, an unclaimed type. Read as a command, 04 40 would
+    // be Clear Unit.
+    Bytes d{0x04, 0xF3, 0x04, 0x40, 0xD9, 0x3F};
+    d.resize(2 + 0x0440, 0x00);
+    h.write(d);
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseSfClassType);
+    CHECK(int(h.e.fields().size()) == fields);     // the screen was not cleared
+}
+
+TEST_CASE("FR 15.6.12.2: forward edge trigger makes the checks auto enter makes") {
+    Host h;
+    // Field 1: forward edge trigger (FCW 8501), 2 positions. Field 2:
+    // mandatory entry, unentered.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x85, 0x01, 0x20, 0x00, 0x02,
+             0x11, 0x03, 0x01, 0x1D, 0x40, 0x08, 0x20, 0x00, 0x02,
+             0x04, 0x42, 0x00, 0x00});
+    h.type("AB");                                 // fills field 1: the trigger
+    CHECK(h.out.empty());
+    CHECK(h.e.indicators().error_code == kErrMandatoryEnterAid);
+    CHECK(h.e.cursor_row() == 2);
+}
+
+TEST_CASE("FR 15.8: WRITE ERROR CODE with nothing after it is refused and changes nothing") {
+    Host h;
+    h.write(unlocked_field_screen());
+    h.write(cat({{0x04, 0x11, 0x00, 0x00, 0x11, 0x18, 0x01}, eb("STATUS")}));
+    h.out.clear();
+    h.write({0x04, 0x21});
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSensePrematureEnd);
+    CHECK(h.e.indicators().error == ErrorState::None);
+    CHECK(h.row(23) == "STATUS");
+    CHECK_FALSE(h.e.indicators().keyboard_locked);
+}
+
+TEST_CASE("FR 15.8: an IC order in WRITE ERROR CODE forgets the field that was being keyed") {
+    Host h;
+    // Field 1: mandatory fill, 4 positions at 2,2. Field 2: 2 positions at 3,2.
+    h.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x07, 0x20, 0x00, 0x04,
+             0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x02});
+    h.type("AB");                                 // field 1 is active and unfilled
+    h.write(cat({{0x04, 0x21, 0x13, 0x03, 0x02}, eb("BAD")}));
+    h.e.key_function(Key::Reset);
+    REQUIRE(h.e.cursor_row() == 2);
+    // Field 1's exit check does not run: the cursor was taken out of it.
+    CHECK(h.e.key_function(Key::CursorDown) == KeyResult::Accepted);
+    CHECK(h.e.indicators().error == ErrorState::None);
+}
+
+TEST_CASE("FR 15.6.12.2: a signed numeric self-check field is checked up to 32 digits") {
+    auto errors = [](uint8_t len) {
+        int n = 0;
+        for (char c = '0'; c <= '9'; ++c) {
+            Host h;
+            h.write(field_with_fcws(0x4700, {0xB1A0}, len));
+            h.type(std::string(size_t(len) - 2, '7') + c);   // every digit position
+            if (h.e.indicators().error_code == kErrSelfCheck) ++n;
+        }
+        return n;
+    };
+    CHECK(errors(33) == 9);     // 32 digits and the sign: one check digit fits
+    CHECK(errors(34) == 0);     // 33 digits and the sign: not checked
+}
+
+TEST_CASE("FR 15.21, 15.23: Save Screen keeps the field being keyed, and Restore brings it back") {
+    Host h;
+    h.write(field_with_fcws(0x4007, {}, 4));      // mandatory fill
+    h.type("AB");
+    h.write({0x04, 0x02});
+    REQUIRE(h.out.size() == 1);
+    const Bytes img(h.out.front().data.begin() + 2, h.out.front().data.end());
+    h.out.clear();
+    h.write({0x04, 0x40});                        // another screen in between
+    h.write(cat({{0x04, 0x12}, img}));
+    REQUIRE(h.out.empty());
+    REQUIRE_FALSE(h.e.indicators().keyboard_locked);
+    // Back in the half-filled field: leaving it is still an error.
+    CHECK(h.e.key_function(Key::CursorDown) == KeyResult::Error);
+    CHECK(h.e.indicators().error_code == kErrMandatoryFill);
+}
+
+TEST_CASE("FR 15.3: Clear Unit forgets the field that was being keyed") {
+    Host h;
+    h.write(field_with_fcws(0x4007, {}, 4));      // mandatory fill at 2,2
+    h.type("AB");
+    // The same format again, with the host's own data half filling the field.
+    h.write(cat({field_with_fcws(0x4007, {}, 4), {0x11, 0x02, 0x02}, eb("XY"), {0x13, 0x02, 0x02}}));
+    // The operator has keyed nothing in it: the cursor may leave.
+    CHECK(h.e.key_function(Key::CursorDown) == KeyResult::Accepted);
+    CHECK(h.e.indicators().error == ErrorState::None);
+}
