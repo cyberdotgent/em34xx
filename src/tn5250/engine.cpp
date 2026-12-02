@@ -1441,11 +1441,12 @@ int Engine::progression_source(int fi) const {
 }
 
 // The lowercase letters monocase translates on World Trade keyboards (FR
-// 15-20, Table 15-7: Austria/Germany, Brazil, Denmark, Finland, Norway,
-// Portugal, Spain, Sweden), as far as the OCR of that table can be read:
-// a-umlaut, o-umlaut, u-umlaut, a-tilde, c-cedilla, e-acute, o-tilde,
-// a-ring, ae, o-slash, n-tilde [hyp]. The engine does not know the keyboard's
-// country, so it translates all of them.
+// 15.6.12.1, the monocase entry: Austria/Germany, Brazil, Denmark, Finland,
+// Norway, Portugal, Spain, Spanish-speaking, Sweden): a-umlaut, o-umlaut,
+// u-umlaut, a-tilde, c-cedilla, e-acute, o-tilde, a-ring, ae, o-slash,
+// n-tilde. FR translates only the letters of the keyboard's own country; the
+// engine does not know the country, so it translates all of them [design].
+// Alphabetic-only fields accept the same set [hyp]: FR names no letters there.
 namespace {
 constexpr char32_t kNationalLower[] = {U'\u00E4', U'\u00F6', U'\u00FC', U'\u00E3', U'\u00E7', U'\u00E9',
                                        U'\u00F5', U'\u00E5', U'\u00E6', U'\u00F8', U'\u00F1'};
