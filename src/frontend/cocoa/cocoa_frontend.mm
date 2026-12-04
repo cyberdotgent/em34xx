@@ -12,6 +12,7 @@
 #include "config/user_dirs.hpp"
 #include "em34xx_version.h"
 #include "input/clipboard_paste.hpp"
+#include "frontend/screen_copy.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -369,6 +370,11 @@ private:
 - (void)flagsEvent:(NSEvent*)e;
 - (void)releaseKeys;
 - (void)pasteClipboard;
+- (void)copyScreen:(bool)entire;
+- (void)selectAllText;
+- (void)selectMouse:(NSPoint)p phase:(int)phase;
+- (void)clearSelection;
+- (ScreenArea)selectionArea;
 - (void)cancelPaste;
 - (void)pasteTick;
 - (void)viewResized;
@@ -386,6 +392,18 @@ private:
 - (BOOL)resignFirstResponder {
     [self.controller releaseKeys];
     return YES;
+}
+- (void)copy:(id)sender {
+    (void)sender;
+    [self.controller copyScreen:false];
+}
+- (void)copyScreenText:(id)sender {
+    (void)sender;
+    [self.controller copyScreen:true];
+}
+- (void)selectAll:(id)sender {
+    (void)sender;
+    [self.controller selectAllText];
 }
 - (void)paste:(id)sender {
     (void)sender;
@@ -411,10 +429,15 @@ private:
     [super viewDidChangeBackingProperties];
     [self.controller viewResized];
 }
-// Clicks focus the terminal; nothing else happens on a click.
 - (void)mouseDown:(NSEvent*)e {
-    (void)e;
     [self.window makeFirstResponder:self];
+    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:0];
+}
+- (void)mouseDragged:(NSEvent*)e {
+    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:1];
+}
+- (void)mouseUp:(NSEvent*)e {
+    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:2];
 }
 @end
 
@@ -449,6 +472,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     ClipboardPaste _paste;
 
     Framebuffer _fb;
+    ScreenSelection _selection;
     CrtRenderer _crt;
     CrtParams _crtParams;
     std::vector<uint32_t> _image;
@@ -814,7 +838,10 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 - (void)renderNow {
     _dirty = false;
     _lastRaster = steady::now();
-    _emu->with_machine([&](Machine& m) { render_presented(m, _fb); });
+    _emu->with_machine([&](Machine& m) {
+        render_presented(m, _fb);
+        if (_selection.active() && !_selection.matches(m.screen_text())) [self clearSelection];
+    });
     const NSRect b = _view.bounds;
     const NSSize px = [_view convertSizeToBacking:b.size];
     const CGFloat scale = b.size.width > 0 ? px.width / b.size.width : 1.0;
@@ -859,6 +886,11 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
                                    kCGRenderingIntentDefault);
     CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
     CGContextDrawImage(ctx, NSRectToCGRect(_imgRect), img);
+    if (_selection.active()) {
+        const auto h = _selection.highlight([self selectionArea]);
+        CGContextSetRGBFillColor(ctx, 0.4, 0.67, 1.0, 0.38);
+        CGContextFillRect(ctx, CGRectMake(h.x, NSMaxY(_view.bounds) - h.y - h.h, h.w, h.h));
+    }
     CGImageRelease(img);
     CGColorSpaceRelease(rgb);
     CGDataProviderRelease(data);
@@ -869,6 +901,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 - (void)sendKey:(uint32_t)hid down:(bool)down {
     if (down) {
         [self cancelPaste];
+        if (!host_modifier_bit(hid)) [self clearSelection];
         if (!_held.insert(hid).second) return;
     } else if (!_held.erase(hid)) {
         return;   // never sent down (a key pressed before the focus came)
@@ -935,8 +968,61 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     _paste.cancel();
 }
 
+- (ScreenArea)selectionArea {
+    return text_area(_fb, {_imgRect.origin.x, NSMaxY(_view.bounds) - NSMaxY(_imgRect),
+                           _imgRect.size.width, _imgRect.size.height});
+}
+
+- (void)clearSelection {
+    if (!_selection.active()) return;
+    _selection.clear();
+    _view.needsDisplay = YES;
+}
+
+- (void)selectMouse:(NSPoint)p phase:(int)phase {
+    guarded([&] {
+        if (!_emu) return;
+        const double y = NSMaxY(_view.bounds) - p.y;
+        if (phase == 0) {
+            [self releaseKeys];
+            const auto snapshot = _emu->with_machine([](Machine& m) { return m.screen_text(); });
+            _selection.begin(snapshot, [self selectionArea], p.x, y);
+        } else {
+            _selection.drag([self selectionArea], p.x, y);
+            if (phase == 2) _selection.finish();
+        }
+        _view.needsDisplay = YES;
+    });
+}
+
+- (void)selectAllText {
+    guarded([&] {
+        if (!_emu) return;
+        [self releaseKeys];
+        const auto snapshot = _emu->with_machine([](Machine& m) { return m.screen_text(); });
+        const bool ok = _selection.select_all(snapshot);
+        _view.needsDisplay = YES;
+        if (!ok) error_alert(_win, "Screen text is unavailable.");
+    });
+}
+
+- (void)copyScreen:(bool)entire {
+    guarded([&] {
+        if (!_emu) return;
+        [self releaseKeys];
+        const auto snapshot = _emu->with_machine([](Machine& m) { return m.screen_text(); });
+        const auto text = screen_copy_text(snapshot, entire ? nullptr : &_selection);
+        if (!text) { error_alert(_win, "Screen text is unavailable."); return; }
+        NSPasteboard* pb = NSPasteboard.generalPasteboard;
+        [pb clearContents];
+        if (![pb setString:ns(*text) forType:NSPasteboardTypeString])
+            error_alert(_win, "Cannot copy screen text.");
+    });
+}
+
 - (void)pasteClipboard {
     guarded([&] {
+        [self clearSelection];
         [self releaseKeys];
         if (!_emu || !_win.isKeyWindow || _win.firstResponder != _view || _win.attachedSheet) return;
         NSString* text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
@@ -1838,13 +1924,14 @@ void CocoaFrontend::changed() {
     [file addItem:NSMenuItem.separatorItem];
     [self add:@"Connection Settings…" action:@selector(editConnection:) key:@"i" to:file];
 
-    // Standard editing commands: Paste also reaches the terminal view.
+    // Standard editing commands: Copy, Paste and Select All also reach the terminal view.
     NSMenu* edit = [self menu:@"Edit" in:bar];
     [self add:@"Undo" action:@selector(undo:) key:@"z" to:edit];
     [self add:@"Redo" action:@selector(redo:) key:@"Z" to:edit];
     [edit addItem:NSMenuItem.separatorItem];
     [self add:@"Cut" action:@selector(cut:) key:@"x" to:edit];
     [self add:@"Copy" action:@selector(copy:) key:@"c" to:edit];
+    [self add:@"Copy Screen" action:@selector(copyScreenText:) key:nil to:edit];
     [self add:@"Paste" action:@selector(paste:) key:@"v" to:edit];
     [self add:@"Select All" action:@selector(selectAll:) key:@"a" to:edit];
 
