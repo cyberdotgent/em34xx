@@ -785,6 +785,8 @@ void Win32Frontend::paint() {
 void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     if (down && (lp & (LPARAM(1) << 30))) return;   // host auto-repeat: the terminal does its own
+    // Handle Paste here, not in the accelerator table: only the terminal
+    // receives it, and the auto-repeat check above prevents restarting paste.
     if (down && wp == 'V' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 &&
         GetKeyState(VK_MENU) >= 0) {
         paste_clipboard();
@@ -862,8 +864,10 @@ void Win32Frontend::paste_clipboard() {
         return;
     }
     SetFocus(h);
-    if (!paste_.empty() && !SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr))
+    if (!paste_.empty() && !SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr)) {
         cancel_paste();
+        error_box(h, "Cannot start the clipboard paste timer.");
+    }
 }
 
 void Win32Frontend::cancel_paste() {
@@ -877,8 +881,12 @@ void Win32Frontend::paste_next() {
         return;
     }
     const auto s = paste_.next();
-    if (!s || !emu_->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || paste_.empty())
+    if (s && !emu_->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
         cancel_paste();
+        error_box(hwnd_.load(), kClipboardPasteStopped);
+        return;
+    }
+    if (paste_.empty()) cancel_paste();
 }
 
 void Win32Frontend::terminal_key(const char* function) {

@@ -12,6 +12,8 @@ namespace em34xx {
 constexpr int kClipboardPasteIntervalMs = 80;
 constexpr std::size_t kClipboardPasteMaxChars = 4096;
 constexpr char kClipboardPasteError[] = "Paste needs a single line of up to 4096 printable ASCII characters.";
+constexpr char kClipboardPasteStopped[] =
+    "Paste stopped: requires a US terminal keyboard that is ready to accept input. Some text may already have been typed.";
 
 struct PasteStroke {
     uint32_t hid = 0;

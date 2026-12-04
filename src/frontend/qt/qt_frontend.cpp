@@ -245,6 +245,7 @@ class ScreenWidget : public QWidget {
 public:
     // Ctrl+Shift chords that belong to the window's menus.
     std::function<bool(const QKeySequence&)> is_shortcut;
+    std::function<void()> paste_stopped;
 
     ScreenWidget(Emulator& emu, const CrtParams& crt, QWidget* parent)
         : QWidget(parent), emu_(emu), crt_params_(crt) {
@@ -377,8 +378,12 @@ private:
             return;
         }
         const auto s = paste_.next();
-        if (!s || !emu_.with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || paste_.empty())
+        if (s && !emu_.with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
             cancel_paste();
+            if (paste_stopped) paste_stopped();
+            return;
+        }
+        if (paste_.empty()) cancel_paste();
     }
 
     void key(QKeyEvent* e) {
@@ -654,6 +659,7 @@ MainWindow::MainWindow(Application& app, QtLaunch& launch, const FrontendOptions
     }
     screen_ = new ScreenWidget(emu_, opts.crt, this);
     screen_->is_shortcut = [this](const QKeySequence& k) { return shortcuts_.count(k) != 0; };
+    screen_->paste_stopped = [this] { statusBar()->showMessage(QString::fromLatin1(kClipboardPasteStopped), 5000); };
     screen_->set_tube(settings().burn_in == BurnSpeed::Off ? nullptr : &tube_);
     setCentralWidget(screen_);
     build_menus();

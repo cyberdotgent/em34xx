@@ -963,8 +963,12 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             return;
         }
         const auto s = _paste.next();
-        if (!s || !_emu->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || _paste.empty())
+        if (s && !_emu->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
             [self cancelPaste];
+            error_alert(_win, kClipboardPasteStopped);
+            return;
+        }
+        if (_paste.empty()) [self cancelPaste];
     });
 }
 
