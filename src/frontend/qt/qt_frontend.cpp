@@ -9,6 +9,7 @@
 #include "frontend/qt/qt_output_tray.hpp"
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
+#include "input/clipboard_paste.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -23,6 +24,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCloseEvent>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -251,6 +253,8 @@ public:
         setMinimumSize(320, 240);
         raster_timer_.setSingleShot(true);
         QObject::connect(&raster_timer_, &QTimer::timeout, this, [this] { fetch(); });
+        paste_timer_.setInterval(kClipboardPasteIntervalMs);
+        QObject::connect(&paste_timer_, &QTimer::timeout, this, [this] { paste_next(); });
         fetch_raster();
     }
 
@@ -299,6 +303,7 @@ public:
     // Release every host key that is down: the window lost the focus, or a
     // menu or dialog is about to take the keyboard.
     void release_keys() {
+        cancel_paste();
         if (pressed_.empty()) return;
         const std::set<uint32_t> held = pressed_;
         pressed_.clear();
@@ -307,10 +312,18 @@ public:
                 HostKeyEvent ev;
                 ev.hid_usage = hid;
                 ev.pressed = false;
+                ev.cancel_tap = true;
                 ev.name = host_key_name(hid);
                 m.key_event(ev);
             }
         });
+    }
+
+    bool paste_text(const QString& text) {
+        cancel_paste();
+        if (!paste_.start(std::u16string_view(text.toStdU16String()))) return false;
+        if (!paste_.empty()) paste_timer_.start();
+        return true;
     }
 
 protected:
@@ -353,6 +366,21 @@ protected:
     }
 
 private:
+    void cancel_paste() {
+        paste_timer_.stop();
+        paste_.cancel();
+    }
+
+    void paste_next() {
+        if (!hasFocus() || !window()->isActiveWindow()) {
+            cancel_paste();
+            return;
+        }
+        const auto s = paste_.next();
+        if (!s || !emu_.with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || paste_.empty())
+            cancel_paste();
+    }
+
     void key(QKeyEvent* e) {
         const bool down = e->type() == QEvent::KeyPress;
         const uint32_t hid = hid_from_xkb_keycode(e->nativeScanCode());
@@ -361,6 +389,7 @@ private:
                unsigned(e->modifiers()), e->isAutoRepeat() ? " REPEAT" : "");
         if (e->isAutoRepeat() || hid == 0) return;   // the terminal does its own typematic
         if (down) {
+            cancel_paste();
             if (!pressed_.insert(hid).second) return;
         } else if (pressed_.erase(hid) == 0) {
             return;   // pressed before the screen had the focus
@@ -418,6 +447,8 @@ private:
     int out_w_ = 0, out_h_ = 0;   // image size
     QSize hint_;
     QTimer raster_timer_;
+    QTimer paste_timer_;
+    ClipboardPaste paste_;
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
@@ -724,6 +755,12 @@ void MainWindow::build_menus() {
     add_action(file, QStringLiteral("E&xit"), [this] { close(); });
 
     QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    a = add_action(edit, QStringLiteral("&Paste"), [this] {
+        if (!screen_->paste_text(QApplication::clipboard()->text()))
+            statusBar()->showMessage(QString::fromLatin1(kClipboardPasteError), 5000);
+    }, cs(Qt::Key_V));
+    a->setAutoRepeat(false);
+    edit->addSeparator();
     add_action(edit, QStringLiteral("&Connection Settings..."), [this] { edit_connection(); }, cs(Qt::Key_E));
     a = add_action(edit, QStringLiteral("&Keymap..."), [this] { edit_keymap(); });
     a->setIcon(glyph("keymap"));
