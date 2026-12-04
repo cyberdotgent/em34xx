@@ -825,6 +825,8 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
                 // the length: FR names only those two); otherwise the new field
                 // must come after the last one on the screen. Its leading
                 // attribute may be that field's ending attribute.
+                // FR does not say that a field before it is refused, nor
+                // with which code: 10050126 is the engine's choice [design].
                 auto it = std::find_if(fields_.begin(), fields_.end(),
                                        [&](const Field& f) { return f.start == start; });
                 if (it == fields_.end() && !fields_.empty() && start - 1 < fields_.back().end())
@@ -975,8 +977,9 @@ void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
 }
 
 void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i) {
-    // WSF is the last command of its chain (FR 15.27.2), so structured
-    // fields run to the end of the record. An 04 here is the high byte of a
+    // FR 15.27.2 says 5250 QUERY is the last command of its chain; every
+    // WSF is taken so [design], so structured fields run to the end of the
+    // record. An 04 here is the high byte of a
     // length, not the ESC of another command.
     while (i < d.size()) {
         if (i + 4 > d.size()) throw Error{kSensePrematureEnd};
@@ -1547,8 +1550,9 @@ uint16_t Engine::completion_error(const Field& f, const std::vector<uint8_t>& v,
     }
     const int sc = f.fcw(0xB1);
     // Self-check fields hold at most 33 positions (a signed numeric field 32
-    // digits and its sign); a longer one is a LUSTAT parameter error on SNA
-    // (FR 15-24), which TN5250 has no way to send: it is not checked [design].
+    // digits and its sign). A 5494 reports a longer one in a LUSTAT (FR
+    // 15-24), and Table 40 lists the data-stream sense 10050187 for it, which
+    // the engine could send; it neither checks nor refuses one [design].
     // v is without the sign position.
     const size_t limit = f.signed_numeric() ? 32 : 33;
     if ((sc == 0x40 || sc == 0xA0) && v.size() <= limit && !self_check_ok(v, sc == 0x40)) return kErrSelfCheck;

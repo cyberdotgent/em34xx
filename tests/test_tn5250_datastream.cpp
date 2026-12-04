@@ -401,6 +401,7 @@ TEST_CASE("tn5250 datastream: input fields one attribute apart are all kept") {
 
 TEST_CASE("tn5250 datastream: a field before or over the last field is refused") {
     // FR 15-18: a new entry must come after the last field on the screen.
+    // The refusal and its code (10050126) are the engine's choice [design].
     Host h;
     h.write(cat({kClearAndWrite, field5(5, 10), field5(5, 16)}));
     REQUIRE(h.e.fields().size() == 2);
