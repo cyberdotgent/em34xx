@@ -32,6 +32,7 @@
 #define ID_EDIT_KEYMAP          1010
 #define ID_EDIT_SETTINGS        1011
 #define ID_EDIT_CONNECTION      1012
+#define ID_EDIT_PASTE           1013
 #define ID_VIEW_ZOOM_100        1020
 #define ID_VIEW_ZOOM_150        1021
 #define ID_VIEW_ZOOM_200        1022
