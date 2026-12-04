@@ -50,6 +50,7 @@ public:
     void tick(uint64_t cycles);
 
     void host_key(const HostKeyEvent& ev) override { kbd_.host_key(ev); }
+    bool paste_key(uint32_t hid, bool shift) override { return kbd_.paste_key(hid, shift); }
     bool terminal_key(const std::string& function, bool pressed) override {
         return kbd_.terminal_key(function, pressed);
     }
