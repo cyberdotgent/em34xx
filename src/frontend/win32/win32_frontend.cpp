@@ -8,6 +8,7 @@
 #include "frontend/win32/win32_dialogs.hpp"
 #include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
+#include "input/clipboard_paste.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -50,6 +51,7 @@ constexpr UINT WM_DPICHANGED = 0x02E0;
 
 constexpr UINT_PTR kTimerRaster = 1;
 constexpr UINT_PTR kTimerStatus = 2;
+constexpr UINT_PTR kTimerPaste = 3;
 constexpr auto kMinRasterInterval = std::chrono::milliseconds(15);
 
 const wchar_t kWindowClass[] = L"em34xxw.Terminal";
@@ -270,6 +272,9 @@ private:
 
     void key(UINT msg, WPARAM wp, LPARAM lp);
     void release_keys();
+    void paste_clipboard();
+    void cancel_paste();
+    void paste_next();
     void terminal_key(const char* function);
 
     void command(int id);
@@ -359,6 +364,7 @@ private:
     std::atomic<bool> quit_{false};
 
     std::set<uint32_t> held_;   // HID usages held, sent to the terminal
+    ClipboardPaste paste_;
 
     std::mutex text_mu_;
     std::string title_, status_note_;
@@ -779,6 +785,11 @@ void Win32Frontend::paint() {
 void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     if (down && (lp & (LPARAM(1) << 30))) return;   // host auto-repeat: the terminal does its own
+    if (down && wp == 'V' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 &&
+        GetKeyState(VK_MENU) >= 0) {
+        paste_clipboard();
+        return;
+    }
     // AltGr arrives as a fake Left Ctrl followed by Right Alt with the same
     // time stamp: drop the fake Ctrl.
     if (down && wp == VK_CONTROL && !(lp & (LPARAM(1) << 24))) {
@@ -790,6 +801,7 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     const uint32_t hid = hid_from_key_message(wp, lp);
     if (!hid) return;
     if (down) {
+        cancel_paste();
         if (!held_.insert(hid).second) return;
     } else if (!held_.erase(hid)) {
         return;   // never sent down (AltGr's fake Ctrl, a key pressed before focus)
@@ -802,6 +814,7 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void Win32Frontend::release_keys() {
+    cancel_paste();
     if (held_.empty()) return;
     const std::set<uint32_t> held = held_;
     held_.clear();
@@ -810,10 +823,62 @@ void Win32Frontend::release_keys() {
             HostKeyEvent ev;
             ev.hid_usage = hid;
             ev.pressed = false;
+            ev.cancel_tap = true;
             ev.name = host_key_name(hid);
             m.key_event(ev);
         }
     });
+}
+
+// Copy bounded UTF-16 data while the clipboard is open. Release both
+// handles before starting the timer or presenting an error.
+static std::optional<std::wstring> clipboard_text(HWND owner) {
+    if (!OpenClipboard(owner)) return std::nullopt;
+    struct ClipboardAccess {
+        HANDLE locked = nullptr;
+        ~ClipboardAccess() {
+            if (locked) GlobalUnlock(locked);
+            CloseClipboard();
+        }
+    } access;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (!data) return std::nullopt;
+    const auto* chars = static_cast<const wchar_t*>(GlobalLock(data));
+    if (!chars) return std::nullopt;
+    access.locked = data;
+    const auto count = GlobalSize(data) / sizeof(wchar_t);
+    const auto* end = std::find(chars, chars + count, L'\0');
+    if (end == chars + count) return std::nullopt;
+    return std::wstring(chars, end);
+}
+
+void Win32Frontend::paste_clipboard() {
+    release_keys();
+    HWND h = hwnd_.load();
+    const auto text = clipboard_text(h);
+    if (!text) return;
+    if (!paste_.start(std::wstring_view(*text))) {
+        error_box(h, kClipboardPasteError);
+        return;
+    }
+    SetFocus(h);
+    if (!paste_.empty() && !SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr))
+        cancel_paste();
+}
+
+void Win32Frontend::cancel_paste() {
+    if (HWND h = hwnd_.load()) KillTimer(h, kTimerPaste);
+    paste_.cancel();
+}
+
+void Win32Frontend::paste_next() {
+    if (GetFocus() != hwnd_.load() || GetForegroundWindow() != hwnd_.load()) {
+        cancel_paste();
+        return;
+    }
+    const auto s = paste_.next();
+    if (!s || !emu_->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || paste_.empty())
+        cancel_paste();
 }
 
 void Win32Frontend::terminal_key(const char* function) {
@@ -1456,6 +1521,7 @@ void Win32Frontend::replace_tube() {
 }
 
 void Win32Frontend::command(int id) {
+    cancel_paste();
     HWND h = hwnd_.load();
     switch (id) {
     case ID_FILE_PROFILES: {
@@ -1470,6 +1536,7 @@ void Win32Frontend::command(int id) {
     case ID_FILE_SAVE_AS: save_current(true); break;
     case ID_FILE_DISCONNECT: toggle_connection(); break;
     case ID_FILE_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
+    case ID_EDIT_PASTE: paste_clipboard(); break;
     case ID_EDIT_KEYMAP: edit_keymap(); break;
     case ID_EDIT_SETTINGS: edit_settings(); break;
     case ID_VIEW_ZOOM_100:
@@ -1564,7 +1631,9 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         schedule_render();
         return 0;
     case WM_TIMER:
-        if (wp == kTimerRaster) {
+        if (wp == kTimerPaste) {
+            paste_next();
+        } else if (wp == kTimerRaster) {
             KillTimer(hwnd, kTimerRaster);
             raster_timer_ = false;
             schedule_render();
@@ -1669,6 +1738,9 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_ENTERMENULOOP:
+        cancel_paste();
+        return 0;
     case WM_INITMENUPOPUP: {
         HMENU m = reinterpret_cast<HMENU>(wp);
         const UINT active = cur_.active ? MF_ENABLED : MF_GRAYED;
@@ -1720,6 +1792,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         trust_->close();
         KillTimer(hwnd, kTimerStatus);
         KillTimer(hwnd, kTimerRaster);
+        cancel_paste();
         hwnd_.store(nullptr);
         PostQuitMessage(0);
         return 0;
