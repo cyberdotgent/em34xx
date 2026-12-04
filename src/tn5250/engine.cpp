@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tn5250/engine.hpp"
 
+#include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "util/log.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iterator>
 
 namespace em34xx {
 namespace tn5250 {
@@ -100,7 +103,69 @@ private:
     bool ok_ = true;
 };
 
-constexpr uint8_t kImageVersion = 1;
+// Sets a flag for the life of a scope (exceptions included).
+struct HostWriting {
+    bool& flag;
+    explicit HostWriting(bool& f) : flag(f) { flag = true; }
+    ~HostWriting() { flag = false; }
+    HostWriting(const HostWriting&) = delete;
+    HostWriting& operator=(const HostWriting&) = delete;
+};
+
+// The value self-check gives a character (FR 15-24): the low four bits
+// when 0-9, else 0; null and blank are 0.
+int check_value(uint8_t c) {
+    const int v = c & 0x0F;
+    return (c == 0x00 || c == 0x40 || v > 9) ? 0 : v;
+}
+
+// Modulus 10 / 11 self-check (FCW B1A0 / B140, FR 15-24). The check digit
+// is the last position; the base number's positions count from its units
+// digit. M10: weights 2, 1, 2, ... and the digits of each product summed;
+// the check digit makes the sum a multiple of 10. M11: weights 2-7 over and
+// over; the check digit is 11 minus the remainder, 0 for remainder 0, and a
+// remainder of 1 has no valid check digit. [doc: the IBM DDS Reference,
+// CHECK(M10)/CHECK(M11), V4R5.] An all-null field checks correctly.
+bool self_check_ok(const std::vector<uint8_t>& v, bool mod11) {
+    if (std::all_of(v.begin(), v.end(), [](uint8_t c) { return c == 0x00; })) return true;
+    if (v.empty()) return true;
+    const int check = check_value(v.back());
+    int sum = 0, pos = 1;
+    for (size_t k = v.size() - 1; k-- > 0; ++pos) {
+        const int d = check_value(v[k]);
+        if (mod11) {
+            sum += d * (2 + (pos - 1) % 6);
+        } else {
+            const int p = d * ((pos % 2) ? 2 : 1);
+            sum += p / 10 + p % 10;
+        }
+    }
+    if (mod11) {
+        const int r = sum % 11;
+        if (r == 1) return false;
+        return check == (r == 0 ? 0 : 11 - r);
+    }
+    return check == (10 - sum % 10) % 10;
+}
+
+// right_adjust on a copy of a field's data positions.
+void adjust_copy(std::vector<uint8_t>& v, uint8_t fill) {
+    int end = int(v.size()) - 1;
+    while (end >= 0 && v[size_t(end)] == 0x00) --end;
+    const int shift = int(v.size()) - 1 - end;
+    if (shift > 0) {
+        for (int a = int(v.size()) - 1; a >= shift; --a) v[size_t(a)] = v[size_t(a - shift)];
+        for (int a = 0; a < shift; ++a) v[size_t(a)] = fill;
+    }
+    for (size_t a = 0; a < v.size() && v[a] == 0x00; ++a) v[a] = fill;
+}
+
+// Extended attributes (WEA, EA types 01 and 03) are not claimed in the
+// Query reply, so they are refused as a type this display does not have
+// (FR 15-14). Claiming them needs READ SCREEN WITH EXTENDED ATTRIBUTES too.
+constexpr bool kExtendedAttributes = false;
+
+constexpr uint8_t kImageVersion = 3;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
 constexpr size_t kMaxImageSize = kMaxRecordData - 4;
@@ -129,10 +194,12 @@ EngineOptions EngineOptions::for_terminal_type(const std::string& ttype) {
     if (type.size() == 4) o.machine_type = type;
     while (model.size() < 3) model.insert(model.begin(), '0');
     o.model = model.substr(model.size() - 3);
-    // Only claim what the device really has: every 3477 does 27x132 and
-    // only the FC is colour (spec-3477-device-protocol.md, PAI 16.0).
-    o.wide = o.machine_type == "3477";
-    o.color = o.machine_type == "3477" && o.model == "0FC";
+    // Screen size and colour as RFC 1205 lists the types: 27x132 for the
+    // 3477-FC, 3477-FG and 3180-2; colour for the 3477-FC, 3179-2, 5292-2
+    // and 5555-C01; the others 24x80 monochrome.
+    const std::string t = type + "-" + model;
+    o.wide = t == "3477-0FC" || t == "3477-0FG" || t == "3180-002";
+    o.color = t == "3477-0FC" || t == "3179-002" || t == "5292-002" || t == "5555-C01";
     return o;
 }
 
@@ -145,6 +212,7 @@ int Field::fcw(uint8_t type) const {
 }
 
 Engine::Engine(EngineOptions options) : opt_(std::move(options)) {
+    if (!opt_.codepage) opt_.codepage = ebcdic::CodePage::find("37");
     cells_.assign(size_t(size()), Cell{});
     dirty_.add(0, 0);
     dirty_.add(rows_ - 1, cols_ - 1);
@@ -154,6 +222,11 @@ Engine::Engine(EngineOptions options) : opt_(std::move(options)) {
 // Screen primitives
 
 void Engine::set_ch(int addr, uint8_t ch) {
+    if (host_writing_ && error_ != ErrorState::None && addr / cols_ == error_row() &&
+        int(saved_error_line_.size()) == cols_) {
+        saved_error_line_[size_t(addr % cols_)].ch = ch;   // shown after Reset
+        return;
+    }
     Cell& c = cells_[size_t(addr)];
     if (c.ch == ch) return;
     c.ch = ch;
@@ -162,6 +235,13 @@ void Engine::set_ch(int addr, uint8_t ch) {
 }
 
 void Engine::set_ext(int addr, uint8_t primary, uint8_t color) {
+    if (host_writing_ && error_ != ErrorState::None && addr / cols_ == error_row() &&
+        int(saved_error_line_.size()) == cols_) {
+        Cell& s = saved_error_line_[size_t(addr % cols_)];
+        s.ext_primary = primary;
+        s.ext_color = color;
+        return;
+    }
     Cell& c = cells_[size_t(addr)];
     if (c.ext_primary == primary && c.ext_color == color) return;
     c.ext_primary = primary;
@@ -175,6 +255,23 @@ void Engine::set_cursor(int addr) {
     if (cursor_ != addr) {
         cursor_ = addr;
         changed();
+    }
+}
+
+void Engine::host_set_cursor(int addr) {
+    set_cursor(addr);
+    // A cursor the host takes out of the field being keyed ends that field
+    // without its exit checks, so the next key is judged by where the
+    // cursor is now, whichever key it is. FR 15.6.6 lets the host move the
+    // cursor in any keyboard state but does not say what becomes of the
+    // keystroke state; this follows WRITE ERROR CODE's IC order (FR 15.8,
+    // "all past knowledge of processing at the former cursor location
+    // disappears") [design]. A cursor left inside the field keeps it active.
+    if (active_field_ < 0) return;
+    const int fi = field_index_at(active_field_);
+    if (fi < 0 || cursor_ < fields_[size_t(fi)].start || cursor_ >= fields_[size_t(fi)].end()) {
+        active_field_ = -1;
+        fer_wait_ = false;
     }
 }
 
@@ -198,7 +295,9 @@ Indicators Engine::indicators() const {
     i.keyboard_locked = locked_;
     i.input_inhibited = locked_ || error_ != ErrorState::None;
     i.insert_mode = insert_;
-    i.cursor_blink = blink_ || error_ != ErrorState::None;
+    // Blinking: CC1, an operator error, or waiting for Field Exit (FR 15-19:
+    // the cursor stays under the last character and blinks).
+    i.cursor_blink = blink_ || error_ != ErrorState::None || fer_wait_;
     i.error = error_;
     i.error_code = error_code_;
     i.clicker = !locked_ && error_ == ErrorState::None;
@@ -244,6 +343,9 @@ void Engine::set_system_available(bool on) {
 }
 
 int Engine::error_row() const {
+    // While an error shows, its row stays the error row even if an SOH
+    // selects another (a 5494 rejects such an SOH, FR 15-8).
+    if (error_ != ErrorState::None && active_error_row_ >= 0 && active_error_row_ < rows_) return active_error_row_;
     if (error_row_header_ >= 1 && error_row_header_ <= rows_) return error_row_header_ - 1;
     return rows_ - 1;
 }
@@ -292,12 +394,25 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
     auto need = [&](size_t n) {
         if (i + n > d.size()) throw Error{kSensePrematureEnd};
     };
+    // Read Screen, the immediate reads and Save Screen must be the last
+    // command in the chain (FR 15-107, 15-112, 15-113); a TN5250 record is
+    // the chain. FR gives no sense code: command not valid [design].
+    auto must_be_last = [&]() {
+        if (i < d.size()) throw Error{kSenseInvalidCommand};
+    };
+    // SAVE PARTIAL SCREEN's data goes back once the rest of the stream is
+    // processed, and no SAVE, SAVE PARTIAL or immediate read may follow it
+    // (FR 15-114).
+    std::vector<uint8_t> save_partial;
+    bool saved_partial = false;
     try {
         while (i < d.size()) {
             if (d[i] != 0x04) throw Error{kSenseNoEscape};
             need(2);
             const uint8_t cmd = d[i + 1];
             i += 2;
+            if (saved_partial && (cmd == 0x02 || cmd == 0x03 || cmd == 0x72 || cmd == 0x83))
+                throw Error{kSenseAfterSavePartial};
             switch (cmd) {
             case 0x40: cmd_clear_unit(24, 80); break;
             case 0x20: {  // Clear Unit Alternate (FR 15.4)
@@ -326,10 +441,12 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 break;
             case 0x72:
             case 0x83:
+                must_be_last();
                 count_reply();
-                send(kOpNoOp, 0, build_read_reply(cmd, 0x00, true));
+                answer_read(kOpNoOp, cmd, 0x00, true);
                 break;
             case 0x62: {  // Read Screen (FR 15.13): the buffer, raw
+                must_be_last();
                 count_reply();
                 std::vector<uint8_t> out;
                 out.reserve(cells_.size());
@@ -338,6 +455,7 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 break;
             }
             case 0x02: {  // Save Screen (FR 15.21): reply starts 04 12
+                must_be_last();
                 count_reply();
                 std::vector<uint8_t> out{0x04, 0x12};
                 const auto img = save_image();
@@ -352,16 +470,23 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 count_reply();
                 const auto img = save_image();
                 if (img.size() > kMaxImageSize) throw Error{kSenseFormatOverflow};
-                std::vector<uint8_t> out{0x04, 0x13};
-                put16(out, unsigned(img.size() + 2));
-                out.insert(out.end(), img.begin(), img.end());
-                send(kOpSaveScreen, 0, std::move(out));
+                save_partial = {0x04, 0x13};
+                put16(save_partial, unsigned(img.size() + 2));
+                save_partial.insert(save_partial.end(), img.begin(), img.end());
+                saved_partial = true;   // sent after the rest of the stream
                 break;
             }
             case 0x12: {  // Restore Screen (FR 15.23)
                 size_t used = 0;
                 count_cells(size_t(size()));
-                if (!restore_image(d.data() + i, d.size() - i, used)) throw Error{kSenseRestoreData};
+                // Nothing may follow the restore data (FR 15-116).
+                if (!restore_image(d.data() + i, d.size() - i, used, true)) throw Error{kSenseRestoreData};
+                if (i + used < d.size()) {
+                    // Checked before anything is restored: restore_image only
+                    // measured (dry run), so the screen is untouched.
+                    throw Error{kSenseInvalidCommand};
+                }
+                restore_image(d.data() + i, d.size() - i, used);
                 i += used;
                 break;
             }
@@ -381,20 +506,30 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 i += 3;
                 break;
             case 0xF3: cmd_write_structured_field(d, i); break;
-            case 0xF4: {  // Write Single Structured Field: nothing we support
+            case 0xF4: {  // Write Single Structured Field (FR 15-118): none claimed
                 need(2);
                 const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
                 if (ll < 4) throw Error{kSenseSfLength};
                 need(ll);
-                TN_LOG("tn5250", Info, "WSSF class %02X type %02X ignored", d[i + 2], d[i + 3]);
-                i += ll;
-                break;
+                const uint8_t cls = d[i + 2], type = d[i + 3];
+                TN_LOG("tn5250", Info, "WSSF class %02X type %02X refused", cls, type);
+                // Image/fax (D9 66, 67) on a display without it: 10050148 (FR
+                // 13-33); anything else (WSC customization, video, ...) is
+                // not claimed in the Query reply: class/type not valid.
+                if (cls == 0xD9 && (type == 0x66 || type == 0x67)) throw Error{kSenseFaxNotSupported};
+                throw Error{kSenseSfClassType};
+            }
+            case 0x16: {  // COPY-TO-PRINTER (FR 15-154): no printer assigned to this display
+                need(2);
+                i += 2;
+                throw Error{kSenseLsidNotAssigned};
             }
             default:
                 TN_LOG("tn5250", Warn, "unsupported command %02X", cmd);
                 throw Error{kSenseInvalidCommand};
             }
         }
+        if (saved_partial) send(kOpSaveScreen, 0, std::move(save_partial));
     } catch (const Error& e) {
         send_negative(e.sense);
     }
@@ -432,10 +567,19 @@ void Engine::cmd_clear_unit(int r, int c) {
     error_ = ErrorState::None;
     error_code_ = 0;
     unlock_after_reset_ = false;
+    active_error_row_ = -1;
+    host_error_col_ = -1;
     saved_error_line_.clear();
     fer_wait_ = false;
+    active_field_ = -1;   // "resets any keystroke processing state" (FR 15.3)
     read_cmd_ = 0;
     pending_aid_ = 0;
+    // A normal (non-blink, non-reverse, normal intensity) attribute at row
+    // 1, column 2 (FR 15-4). FR also has the cursor blinking and 1,1 taken
+    // as the insert cursor address; neither is done [design]: no host flow
+    // resets the blink, and the IC address would send the cursor to 1,1
+    // instead of the first input field on every later unlock without an IC.
+    cells_[1].ch = 0x20;
     dirty_ = Rect{};
     dirty_.add(0, 0);
     dirty_.add(rows_ - 1, cols_ - 1);
@@ -443,12 +587,14 @@ void Engine::cmd_clear_unit(int r, int c) {
 }
 
 void Engine::cmd_clear_format_table() {
+    // CLEAR UNIT without the screen, attributes, cursor or error state (FR
+    // 15-5/6): the message line goes back to its default too.
     fields_.clear();
     soh_flags_ = 0;
     resequence_ = 0;
+    error_row_header_ = 0;
     pf_no_data_ = 0;
-    locked_ = true;
-    insert_ = false;
+    lock_keyboard();
     read_cmd_ = 0;
     pending_aid_ = 0;
     fer_wait_ = false;
@@ -487,15 +633,17 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
     // FR Table 44.
     if (cc1 & 0x08) {
         if (error_ != ErrorState::None) {
-            unlock_after_reset_ = true;  // deferred until Error Reset
+            // Deferred until Error Reset, all of it (FR 15-10 note 3).
+            unlock_after_reset_ = true;
+            unlock_after_reset_move_ = !(cc1 & 0x40);
         } else if (locked_) {
             locked_ = false;
             pending_aid_ = 0;
-            if (!(cc1 & 0x40)) set_cursor(home_address());
+            if (!(cc1 & 0x40)) host_set_cursor(home_address());
             changed();
         }
     }
-    if (cursor_order >= 0) set_cursor(cursor_order);
+    if (cursor_order >= 0) host_set_cursor(cursor_order);
     if (cc1 & 0x20) blink_ = false;
     if (cc1 & 0x10) blink_ = true;
     if (cc1 & 0x04) ++alarms_;
@@ -505,6 +653,7 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
 }
 
 void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
+    const HostWriting writing(host_writing_);
     auto need = [&](size_t n) {
         if (i + n > d.size()) throw Error{kSensePrematureEnd};
     };
@@ -519,20 +668,22 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
 
     int addr = cursor_;
     int mc = -1;              // MC address if MC was the last cursor order
-    bool sf_follow = false;   // an SF just ended; the next SF starts after it
+    // An SF's address comes from the SBA before it, or else from the last
+    // SF's length (FR 15-17).
+    bool have_sf = false;     // an SF was seen in this WTD
+    bool sba_since_sf = false;
     int sf_next = 0;
 
     while (i < d.size() && d[i] != 0x04) {
         const uint8_t b = d[i++];
-        const bool after_sf = sf_follow;
-        sf_follow = false;
         switch (b) {
-        case 0x11: {  // SBA (FR 15.6.4); row r column 0 only before an SF
+        case 0x11: {  // SBA (FR 15-11): row 1 column 0 only, and only before an SF
             need(2);
             const uint8_t r = d[i], c = d[i + 1];
             i += 2;
-            if (c == 0 && r >= 1 && r <= rows_ && i < d.size() && d[i] == 0x1D) addr = (r - 1) * cols_ - 1;
+            if (c == 0 && r == 1 && i < d.size() && d[i] == 0x1D) addr = -1;
             else addr = address(r, c);
+            sba_since_sf = true;
             break;
         }
         case 0x13:  // IC (FR 15.6.5)
@@ -568,9 +719,18 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             for (int k = 0; k < ll - 1; ++k) {
                 switch (d[i + size_t(k)]) {
                 case 0x00: screen = true; break;
-                case 0x01: primary = true; break;
-                case 0x03: color = true; break;
-                case 0xFF: screen = primary = color = true; break;
+                case 0x01:
+                    if (!kExtendedAttributes) throw Error{kSenseExtAttrType};
+                    primary = true;
+                    break;
+                case 0x03:
+                    if (!kExtendedAttributes) throw Error{kSenseExtAttrType};
+                    color = true;
+                    break;
+                case 0xFF:
+                    screen = true;
+                    primary = color = kExtendedAttributes;
+                    break;
                 default: throw Error{kSenseExtAttrType};
                 }
             }
@@ -592,7 +752,10 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             need(len);
             const uint8_t* h = &d[i];
             i += len;
+            // It clears the format table, which leaves the keyboard locked
+            // until a control character unlocks it (FR 15-8, 15-13).
             fields_.clear();
+            lock_keyboard();
             ic_ = -1;
             soh_flags_ = h[0];
             resequence_ = len >= 3 ? h[2] : 0;
@@ -616,19 +779,19 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             i += 2;
             if (addr < 0 || addr >= size()) throw Error{kSenseWritePastEnd};
             const Cell& c = cells_[size_t(addr)];
+            if (!kExtendedAttributes || (type != 0x01 && type != 0x03)) throw Error{kSenseExtAttrType};
+            // Valid values (FR 15-14/15): primary 00, 80-9F; colour 00, 80-8F.
             if (type == 0x01) {
-                if (v != 0 && (v < 0x80 || v > 0x9F)) throw Error{kSenseExtAttrType};
+                if (v != 0 && (v < 0x80 || v > 0x9F)) throw Error{kSenseExtAttr};
                 set_ext(addr, v, c.ext_color);
-            } else if (type == 0x03) {
-                if (v != 0 && v < 0x80) throw Error{kSenseExtAttrType};
-                set_ext(addr, c.ext_primary, v);
             } else {
-                throw Error{kSenseExtAttrType};
+                if (v != 0 && (v < 0x80 || v > 0x8F)) throw Error{kSenseExtAttr};
+                set_ext(addr, c.ext_primary, v);
             }
             break;
         }
-        case 0x1D: {  // SF (FR 15.6.12)
-            if (after_sf) addr = sf_next;
+        case 0x1D: {  // SF (FR 15-17)
+            if (have_sf && !sba_since_sf) addr = sf_next;
             need(1);
             uint16_t ffw = 0;
             bool input = false;
@@ -653,55 +816,53 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             const int start = addr + 1;
             if (start < 0 || start >= size()) throw Error{kSenseFieldAddress};
             if (input && len < 1) throw Error{kSenseFieldLength};
+            // A signed numeric field is at least 2 long (FR 15-20).
+            if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
-            if (addr >= 0) set_ch(addr, attr);
             if (input) {
+                // FR 15-17/18: an SF at an existing entry's start modifies its
+                // FFW and leading attribute (its FCWs are ignored, and so is
+                // the length: FR names only those two); otherwise the new field
+                // must come after the last one on the screen. Its leading
+                // attribute may be that field's ending attribute.
+                // FR does not say that a field before it is refused, nor
+                // with which code: 10050126 is the engine's choice [design].
+                auto it = std::find_if(fields_.begin(), fields_.end(),
+                                       [&](const Field& f) { return f.start == start; });
+                if (it == fields_.end() && !fields_.empty() && start - 1 < fields_.back().end())
+                    throw Error{kSenseFieldAddress};
+                if (it == fields_.end() && fields_.size() >= 256) throw Error{kSenseFormatOverflow};
+                if (addr >= 0) set_ch(addr, attr);
                 lock_keyboard();
                 insert_ = false;
                 pending_aid_ = 0;
-                // Drop any other field the new extent overlaps. A field
-                // occupies start - 1 (leading attribute) to end() (ending
-                // attribute); neighbours may share that one attribute
-                // position, the ending attribute of one being the leading
-                // attribute of the next.
-                fields_.erase(std::remove_if(fields_.begin(), fields_.end(),
-                                             [&](const Field& f) {
-                                                 return f.start != start && f.start - 1 < start + len &&
-                                                        start - 1 < f.end();
-                                             }),
-                              fields_.end());
-                auto it = std::find_if(fields_.begin(), fields_.end(),
-                                       [&](const Field& f) { return f.start == start; });
                 if (it != fields_.end()) {
-                    it->ffw = ffw;   // FCWs of a modified entry are ignored (15.6.12.2)
+                    it->ffw = ffw;
                     it->attr = attr;
-                    it->length = len;
                 } else {
-                    if (fields_.size() >= 256) throw Error{kSenseFormatOverflow};
                     Field f;
                     f.start = start;
                     f.length = len;
                     f.ffw = ffw;
                     f.fcws = std::move(fcws);
                     f.attr = attr;
-                    auto pos = std::upper_bound(fields_.begin(), fields_.end(), start,
-                                                [](int s, const Field& x) { return s < x.start; });
-                    // Ending attribute, unless that position already is the
-                    // leading attribute of the next field [design].
-                    const bool shared = pos != fields_.end() && pos->start - 1 == start + len;
-                    fields_.insert(pos, std::move(f));
-                    if (start + len < size() && !shared) set_ch(start + len, 0x20);
+                    fields_.push_back(std::move(f));
+                    if (start + len < size()) set_ch(start + len, 0x20);   // ending attribute
                 }
+            } else if (addr >= 0) {
+                set_ch(addr, attr);
             }
             addr = start;
-            sf_follow = true;
+            have_sf = true;
+            sba_since_sf = false;
             sf_next = start + len;
             break;
         }
-        case 0x15: {  // WDSF (FR 15.6.13): GUI constructs, not claimed; skip
+        case 0x15: {  // WDSF (FR 15-34): GUI constructs, not claimed; skip
             need(2);
             const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
-            if (ll < 2) throw Error{kSenseSfLength};
+            // At least the length, class and type; at most 8191 (FR 15-34).
+            if (ll < 4 || ll > 8191) throw Error{kSenseSfLength};
             need(ll);
             TN_LOG("tn5250", Info, "WDSF of %zu bytes ignored", ll);
             i += ll;
@@ -719,60 +880,83 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
 
 void Engine::cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool window) {
     int sc = 0, ec = cols_ - 1;
-    if (window) {  // FR 15.9
+    if (window) {  // FR 15-104
         if (i + 2 > d.size()) throw Error{kSensePrematureEnd};
         sc = d[i] - 1;
         ec = d[i + 1] - 1;
         i += 2;
         if (sc < 0 || ec <= sc || ec >= cols_) throw Error{kSenseWecwRowCol};
     }
-    const int row = error_row();
+    // "A parameter error negative response results if either an IC order or
+    // data does not follow" (FR 15-103); the code is not given there. It is
+    // refused before anything changes.
+    if (i >= d.size() || d[i] == 0x04) throw Error{kSensePrematureEnd};
     count_cells(size_t(cols_));
-    if (error_ == ErrorState::None) {
-        saved_error_line_.assign(cells_.begin() + row * cols_, cells_.begin() + (row + 1) * cols_);
-        locked_before_error_ = locked_;
-        unlock_after_reset_ = false;
-    }
-    error_ = ErrorState::PreHelp;
+    // Step 1 (FR 15-103): pre-help error state; the lock state is cleared
+    // if the station is locked and not in post-help error state, so after
+    // Reset the operator can key again.
+    const bool post_help = error_ == ErrorState::PostHelp;
+    const bool was_locked = locked_;
+    enter_error_state();
+    if (was_locked && !post_help) locked_before_error_ = false;
+    const int row = error_row();
     error_code_ = 0;
     insert_ = false;
-    pending_aid_ = 0;
-    for (int c = sc; c <= ec; ++c) set_ch(row * cols_ + c, kNull);
+    pending_aid_ = 0;                        // step 4
+    host_error_col_ = sc;
+    // Step 3: the line (or the window's part of it) is cleared, extended
+    // attributes included: column 1 gets a normal one.
+    for (int c = sc; c <= ec; ++c) {
+        set_ch(row * cols_ + c, kNull);
+        set_ext(row * cols_ + c, 0, 0);
+    }
+    bool ic = false;
     int col = sc;
-    bool any = false;
     while (i < d.size() && d[i] != 0x04) {
-        if (d[i] == 0x13) {  // IC: moves the cursor only (FR 15.8)
+        // Step 2: an optional IC order. The syntax diagram shows it first,
+        // but step 3 puts on the error line all the data "other than the
+        // 3-byte IC order", and OS/400 (V4R5, DDS ERRMSG) sends it after
+        // the 80-column message. One IC order, wherever it comes; it moves
+        // the cursor only, not the system IC address.
+        if (d[i] == 0x13 && !ic) {
             if (i + 3 > d.size()) throw Error{kSensePrematureEnd};
             const uint8_t r = d[i + 1], c = d[i + 2];
             if (r < 1 || r > rows_ || c < 1 || c > cols_) throw Error{kSenseRowCol};
             set_cursor((r - 1) * cols_ + (c - 1));
+            // "All past knowledge of processing at the former cursor
+            // location disappears": no field is being keyed any more, so
+            // its exit checks do not run when the cursor next moves.
+            active_field_ = -1;
+            fer_wait_ = false;
             i += 3;
-            any = true;
+            ic = true;
             continue;
         }
         const uint8_t b = d[i++];
         if (col <= ec) set_ch(row * cols_ + col++, b);
-        any = true;
     }
-    if (!any) throw Error{kSensePrematureEnd};
     changed();
 }
 
 void Engine::cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1) {
-    apply_cc0(cc0);
-    read_cmd_ = cmd;
+    // The control characters act after the read is serviced (FR 15-105,
+    // 15-106): an AID held while no read was outstanding (FR 16.2.1) is
+    // answered first, with the fields as the operator left them, and then
+    // CC0 and CC1 take effect, both of them.
     if (pending_aid_) {
-        // An AID was held while no read was outstanding (FR 16.2.1).
         count_reply();
-        send(kOpPutGet, 0, build_read_reply(cmd, pending_aid_, false));
+        answer_read(kOpPutGet, cmd, pending_aid_, false);
         pending_aid_ = 0;
         read_cmd_ = 0;
-        return;
+    } else {
+        read_cmd_ = cmd;
     }
+    apply_cc0(cc0);
     apply_cc1(cc1, -1);
 }
 
 void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
+    const HostWriting writing(host_writing_);
     const int n = b1 & 0x1F;
     const bool down = (b1 & 0x80) != 0;
     if (top == 0 || bottom > rows_ || top >= bottom || n > bottom - top) throw Error{kSenseRollParam};
@@ -793,17 +977,28 @@ void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
 }
 
 void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i) {
-    while (i < d.size() && d[i] != 0x04) {
+    // FR 15.27.2 says 5250 QUERY is the last command of its chain; every
+    // WSF is taken so [design], so structured fields run to the end of the
+    // record. An 04 here is the high byte of a
+    // length, not the ESC of another command.
+    while (i < d.size()) {
         if (i + 4 > d.size()) throw Error{kSensePrematureEnd};
         const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
         if (ll < 4) throw Error{kSenseSfLength};
         if (i + ll > d.size()) throw Error{kSensePrematureEnd};
         const uint8_t cls = d[i + 2], type = d[i + 3];
         if (cls == 0xD9 && type == 0x70) {
+            // 5250 QUERY: LL 0005, F1 00 (FR 15-133, Table 87).
+            if (ll != 5) throw Error{kSenseSfLength};
+            if (d[i + 4] != 0x00) throw Error{kSenseSfParameter};
             count_reply();
             send(kOpNoOp, 0, query_reply());
         } else {
-            TN_LOG("tn5250", Info, "structured field class %02X type %02X ignored", cls, type);
+            // Query Station State, text support, pass-through and the rest
+            // are not claimed in the Query reply: class/type not valid
+            // (FR 13-32), so a host waiting for an answer gets one.
+            TN_LOG("tn5250", Info, "structured field class %02X type %02X refused", cls, type);
+            throw Error{kSenseSfClassType};
         }
         i += ll;
     }
@@ -829,24 +1024,32 @@ std::vector<uint8_t> Engine::query_reply() const {
     put16(r, 0x0100);                                   // 256 input fields
     r.push_back(0x00);                                  // no WSC customization
     r.insert(r.end(), 2, 0x00);                         // reserved
-    // Device capabilities, 22 bytes. Byte 0: Read MDT Alternate (0x20),
-    // PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW (0x02), Read
-    // Modified Immediate Alternate (0x01). Byte 1: 27x132 (0x20) only when
-    // the device has it, 24x80 (0x10) always, colour (0x01) on the FC.
-    // Nothing else is claimed: no extended attributes, GUI, DBCS or
-    // graphics.
+    // Device capabilities, 22 bytes (FR 15-134 to 15-139). Byte 0: Read MDT
+    // Alternate (0x20), PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW
+    // (0x02), Read Modified Immediate Alternate (0x01); no row 1/column 1
+    // support is claimed (FR does not say what "limited" means). Byte 1:
+    // 27x132 (0x20) when the type has it, 24x80 (0x10) always, colour
+    // (0x01). Byte 4 bit 7: WRITE ERROR CODE TO WINDOW (0x01). Nothing else:
+    // no extended attributes, enhanced interface, DBCS or graphics.
     r.push_back(0x3B);
     r.push_back(uint8_t(0x10 | (opt_.wide ? 0x20 : 0) | (opt_.color ? 0x01 : 0)));
-    r.insert(r.end(), 20, 0x00);
+    r.insert(r.end(), {0x00, 0x00, 0x01});      // bytes 2, 3, 4
+    r.insert(r.end(), 17, 0x00);
     return r;
 }
 
 // ---------------------------------------------------------------------------
 // Inbound data (FR 15.10-15.20)
 
-bool Engine::aid_includes_data(uint8_t aid) const {
+bool Engine::aid_includes_data(uint8_t aid, uint8_t cmd) const {
+    // Read Input (and the immediate reads): Enter / Record Advance, Roll Up,
+    // Down, Left, Right, PF keys unless masked, light pen and forward edge
+    // trigger auto enter (FR 15-105). Read MDT and MDT Alternate: Enter,
+    // Roll Up / Down and the PF keys only (FR 15-106).
+    const bool mdt_read = cmd == 0x52 || cmd == 0x82;
     switch (aid) {
-    case 0xF1: case 0xF4: case 0xF5: case 0xD9: case 0xDA: case 0x3F: case 0x50: return true;
+    case 0xF1: case 0xF4: case 0xF5: return true;
+    case 0xD9: case 0xDA: case 0x3F: case 0x50: return !mdt_read;
     default: break;
     }
     int pf = 0;
@@ -856,7 +1059,8 @@ bool Engine::aid_includes_data(uint8_t aid) const {
     return (pf_no_data_ & (1u << (pf - 1))) == 0;
 }
 
-std::vector<int> Engine::field_order() const {
+std::vector<int> Engine::field_order(bool* loop) const {
+    if (loop) *loop = false;
     std::vector<int> out;
     const int n = int(fields_.size());
     if (resequence_ == 0 || resequence_ > n) {
@@ -867,7 +1071,12 @@ std::vector<int> Engine::field_order() const {
     // follow 80nn FCWs (missing = next field), stop at 80FF or a loop.
     std::vector<bool> seen(size_t(n), false);
     int k = resequence_;
-    while (k >= 1 && k <= n && !seen[size_t(k - 1)]) {
+    while (k >= 1 && k <= n) {
+        if (seen[size_t(k - 1)]) {
+            // A closed loop is a resequencing error (FR 15-23).
+            if (loop) *loop = true;
+            break;
+        }
         seen[size_t(k - 1)] = true;
         out.push_back(k - 1);
         const int nx = fields_[size_t(k - 1)].fcw(0x80);
@@ -887,9 +1096,10 @@ std::vector<uint8_t> Engine::field_data(const Field& f, bool keep_nulls, bool pa
     const int dn = sn ? f.length - 1 : f.length;
     for (int a = f.start; a < f.start + dn; ++a) v.push_back(cells_[size_t(a)].ch);
     if (sn && cells_[size_t(f.end() - 1)].ch == kMinus) {
-        // Negative: zone D on the low-order digit; the sign itself is never sent.
+        // Negative: the zone of the second-to-last position becomes D,
+        // whatever it holds (FR 15-105); the sign itself is never sent.
         uint8_t& last = v.back();
-        if (is_digit(last)) last = uint8_t(0xD0 | (last & 0x0F));
+        last = uint8_t(0xD0 | (last & 0x0F));
     }
     if (!pad)
         while (!v.empty() && v.back() == kNull) v.pop_back();
@@ -899,22 +1109,37 @@ std::vector<uint8_t> Engine::field_data(const Field& f, bool keep_nulls, bool pa
     return v;
 }
 
-std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const {
+void Engine::answer_read(uint8_t opcode, uint8_t cmd, uint8_t aid, bool immediate) {
+    std::vector<uint8_t> out;
+    if (!build_read_reply(cmd, aid, immediate, out)) {
+        // A 5494 reports the error in a LUSTAT (00000103, FR 13-13), which
+        // TN5250 does not have; the nearest is a negative response with the
+        // data stream sense code for it [design].
+        TN_LOG("tn5250", Warn, "resequencing loop: no read data");
+        send_negative(kSenseResequence);
+        return;
+    }
+    send(opcode, 0, std::move(out));
+}
+
+bool Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vector<uint8_t>& out) const {
     const int cur = immediate ? cursor_ : (pending_aid_ ? pending_aid_cursor_ : cursor_);
-    std::vector<uint8_t> out{uint8_t(cur / cols_ + 1), uint8_t(cur % cols_ + 1), aid};
-    if (!immediate && !aid_includes_data(aid)) return out;
-    const auto order = field_order();
+    out = {uint8_t(cur / cols_ + 1), uint8_t(cur % cols_ + 1), aid};
+    if (!immediate && !aid_includes_data(aid, cmd)) return true;
+    bool loop = false;
+    const auto order = field_order(&loop);
+    if (loop) return false;
     if (cmd == 0x42 || cmd == 0x72) {
         if (cmd == 0x42) {
             bool any = false;
             for (const Field& f : fields_) any = any || f.mdt();
-            if (!any) return out;
+            if (!any) return true;
         }
         for (int k : order) {
             const auto v = field_data(fields_[size_t(k)], false, true);
             out.insert(out.end(), v.begin(), v.end());
         }
-        return out;
+        return true;
     }
     // 52 Read MDT, 82 Read MDT Alternate, 83 Read Modified Immediate Alternate.
     const bool keep_nulls = cmd != 0x52;
@@ -931,7 +1156,7 @@ std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool imm
         }
         out.insert(out.end(), v.begin(), v.end());
     }
-    return out;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -939,7 +1164,9 @@ std::vector<uint8_t> Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool imm
 //   'T' '3' '4' 'S' version length(2, whole image)
 //   rows cols(2) cursor(2) ic(2, FFFF none)
 //   locked insert blink error error_code(2) locked_before_error unlock_after_reset
+//   unlock_after_reset_move active_error_row(FF none) host_error_col(FF none)
 //   soh_flags resequence error_row pf_no_data(3) read_cmd pending_aid aid_cursor(2)
+//   active_field(2, FFFF none) fer_wait
 //   field count(2) { start(2) length(2) ffw(2) attr fcw_count fcw(2)... }
 //   RLE(ch plane) RLE(ext primary) RLE(ext colour)
 //   saved error line: count(2), then RLE(ch) RLE(primary) RLE(colour)
@@ -959,6 +1186,9 @@ std::vector<uint8_t> Engine::save_image() const {
     put16(v, error_code_);
     v.push_back(locked_before_error_);
     v.push_back(unlock_after_reset_);
+    v.push_back(unlock_after_reset_move_);
+    v.push_back(active_error_row_ < 0 ? 0xFF : uint8_t(active_error_row_));
+    v.push_back(host_error_col_ < 0 ? 0xFF : uint8_t(host_error_col_));
     v.push_back(soh_flags_);
     v.push_back(resequence_);
     v.push_back(uint8_t(error_row_header_));
@@ -968,6 +1198,8 @@ std::vector<uint8_t> Engine::save_image() const {
     v.push_back(read_cmd_);
     v.push_back(pending_aid_);
     put16(v, unsigned(pending_aid_cursor_));
+    put16(v, active_field_ < 0 ? 0xFFFFu : unsigned(active_field_));
+    v.push_back(fer_wait_);
     put16(v, unsigned(fields_.size()));
     for (const Field& f : fields_) {
         put16(v, unsigned(f.start));
@@ -997,7 +1229,7 @@ std::vector<uint8_t> Engine::save_image() const {
     return v;
 }
 
-bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
+bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_run) {
     if (n < 7 || p[0] != 'T' || p[1] != '3' || p[2] != '4' || p[3] != 'S' || p[4] != kImageVersion) return false;
     const size_t len = (size_t(p[5]) << 8) | p[6];
     if (len > n || len < 7) return false;
@@ -1015,6 +1247,9 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const uint16_t err_code = uint16_t(rd.u16());
     const bool lbe = rd.u8() != 0;
     const bool uar = rd.u8() != 0;
+    const bool uarm = rd.u8() != 0;
+    const uint8_t aer = rd.u8();
+    const uint8_t hec = rd.u8();
     const uint8_t sohf = rd.u8();
     const uint8_t reseq = rd.u8();
     const int erow = rd.u8();
@@ -1024,8 +1259,10 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     const uint8_t rcmd = rd.u8();
     const uint8_t paid = rd.u8();
     const int pcur = int(rd.u16());
+    const unsigned active = rd.u16();
+    const bool fer = rd.u8() != 0;
     const unsigned nf = rd.u16();
-    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || err > 2) return false;
+    if (!rd.ok() || nf > 256 || cursor >= sz || pcur >= sz || (active != 0xFFFF && active >= unsigned(sz)) || err > 2 || (aer != 0xFF && aer >= r) || (hec != 0xFF && hec >= c)) return false;
     std::vector<Field> fields;
     for (unsigned k = 0; k < nf; ++k) {
         Field f;
@@ -1056,6 +1293,10 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     if (!rd.ok() || (ns != 0 && ns != unsigned(c))) return false;
     if (ns && !planes(saved, ns)) return false;
     if (!rd.ok()) return false;
+    if (dry_run) {
+        used = len;
+        return true;
+    }
 
     rows_ = r;
     cols_ = c;
@@ -1069,6 +1310,9 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     error_code_ = err_code;
     locked_before_error_ = lbe;
     unlock_after_reset_ = uar;
+    unlock_after_reset_move_ = uarm;
+    active_error_row_ = aer == 0xFF ? -1 : int(aer);
+    host_error_col_ = hec == 0xFF ? -1 : int(hec);
     soh_flags_ = sohf;
     resequence_ = reseq;
     error_row_header_ = erow;
@@ -1078,7 +1322,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used) {
     pending_aid_cursor_ = pcur;
     fields_ = std::move(fields);
     saved_error_line_ = std::move(saved);
-    fer_wait_ = false;
+    active_field_ = active == 0xFFFF ? -1 : int(active);
+    fer_wait_ = fer;
     for (Cell& x : cells_) x.attr = 0;  // force refresh_attrs to recompute
     dirty_ = Rect{};
     dirty_.add(0, 0);
@@ -1126,16 +1371,29 @@ void Engine::lock_keyboard() {
         changed();
     }
     insert_ = false;
+    active_field_ = -1;
+    if (error_ != ErrorState::None) {
+        // The host locked the keyboard during the error: it stays locked
+        // after Reset, and an earlier deferred unlock is superseded.
+        locked_before_error_ = true;
+        unlock_after_reset_ = false;
+    }
 }
 
-KeyResult Engine::post_error(uint16_t code) {
-    const int row = error_row();
+void Engine::enter_error_state() {
     if (error_ == ErrorState::None) {
+        const int row = error_row();
         saved_error_line_.assign(cells_.begin() + row * cols_, cells_.begin() + (row + 1) * cols_);
         locked_before_error_ = locked_;
         unlock_after_reset_ = false;
+        active_error_row_ = row;
     }
     error_ = ErrorState::PreHelp;
+}
+
+KeyResult Engine::post_error(uint16_t code) {
+    enter_error_state();
+    const int row = error_row();
     error_code_ = code;
     insert_ = false;
     ++alarms_;
@@ -1152,21 +1410,26 @@ KeyResult Engine::post_error(uint16_t code) {
 
 void Engine::restore_error_line() {
     const int row = error_row();
-    if (int(saved_error_line_.size()) == cols_)
-        for (int c = 0; c < cols_; ++c) {
-            const Cell& s = saved_error_line_[size_t(c)];
-            set_ch(row * cols_ + c, s.ch);
-            set_ext(row * cols_ + c, s.ext_primary, s.ext_color);
-        }
+    const std::vector<Cell> saved = std::move(saved_error_line_);
     saved_error_line_.clear();
     error_ = ErrorState::None;
     error_code_ = 0;
+    active_error_row_ = -1;
+    host_error_col_ = -1;
+    if (int(saved.size()) == cols_)
+        for (int c = 0; c < cols_; ++c) {
+            const Cell& s = saved[size_t(c)];
+            set_ch(row * cols_ + c, s.ch);
+            set_ext(row * cols_ + c, s.ext_primary, s.ext_color);
+        }
     locked_ = locked_before_error_;
     if (unlock_after_reset_) {
-        // The deferred CC1 unlock (FR Table 44 note 3). The cursor stays
-        // where the error left it, typically on the field in error [design].
+        // The deferred CC1 unlock, the whole process (FR 15-10 note 3):
+        // unlock, clear any AID, and move the cursor to the IC position or
+        // the first input field, unless CC1 bit 1 said not to.
         locked_ = false;
         pending_aid_ = 0;
+        if (unlock_after_reset_move_) set_cursor(home_address());
     }
     unlock_after_reset_ = false;
     refresh_attrs();
@@ -1191,24 +1454,165 @@ bool Engine::right_adjust(Field& f, uint8_t fill) {
     return true;
 }
 
-void Engine::advance_after_field(int fi) {
+// Cursor progression (FCW 88nn, FR 15-30/31): the field a forward field
+// exit from field fi goes to, -1 for the next field as usual. Fields are
+// numbered from 1 in screen order, bypass fields included. Ignored when
+// resequencing is on, for nn = 00 and for an undefined field; a bypass
+// target is skipped too [design].
+int Engine::progression_target(int fi) const {
+    if (resequence_ != 0 || fi < 0) return -1;
+    const int cp = fields_[size_t(fi)].fcw(0x88);
+    if (cp < 1 || cp > int(fields_.size()) || fields_[size_t(cp - 1)].bypass()) return -1;
+    return cp - 1;
+}
+
+// The reverse (FR 15-31): a backward field exit from field fi goes to the
+// field whose cursor progression FCW targets fi, -1 if none.
+int Engine::progression_source(int fi) const {
+    if (resequence_ != 0 || fi < 0) return -1;
+    for (size_t k = 0; k < fields_.size(); ++k)
+        if (fields_[k].fcw(0x88) == fi + 1 && !fields_[k].bypass()) return int(k);
+    return -1;
+}
+
+// The lowercase letters monocase translates on World Trade keyboards (FR
+// 15.6.12.1, the monocase entry: Austria/Germany, Brazil, Denmark, Finland,
+// Norway, Portugal, Spain, Spanish-speaking, Sweden): a-umlaut, o-umlaut,
+// u-umlaut, a-tilde, c-cedilla, e-acute, o-tilde, a-ring, ae, o-slash,
+// n-tilde. FR translates only the letters of the keyboard's own country; the
+// engine does not know the country, so it translates all of them [design].
+// Alphabetic-only fields accept the same set [hyp]: FR names no letters there.
+namespace {
+constexpr char32_t kNationalLower[] = {U'\u00E4', U'\u00F6', U'\u00FC', U'\u00E3', U'\u00E7', U'\u00E9',
+                                       U'\u00F5', U'\u00E5', U'\u00E6', U'\u00F8', U'\u00F1'};
+bool is_national_lower(char32_t u) {
+    return std::find(std::begin(kNationalLower), std::end(kNationalLower), u) != std::end(kNationalLower);
+}
+} // namespace
+
+uint8_t Engine::monocase(uint8_t c) const {
+    if (is_lower(c)) return to_upper(c);
+    const char32_t u = opt_.codepage ? opt_.codepage->to_unicode(c) : 0;
+    uint8_t up = c;
+    // Latin-1 lowercase letters are 0x20 above their capitals.
+    if (is_national_lower(u) && opt_.codepage->from_unicode(u - 0x20, up)) return up;
+    return c;
+}
+
+bool Engine::national_letter(uint8_t c) const {
+    if (!opt_.codepage) return false;
+    const char32_t u = opt_.codepage->to_unicode(c);
+    return is_national_lower(u) || is_national_lower(u + 0x20);
+}
+
+bool Engine::input_capable(int addr) const {
+    const int fi = field_index_at(addr);
+    return fi >= 0 && !fields_[size_t(fi)].bypass();
+}
+
+// Where a cursor key moves the cursor: one position or row, wrapping. With
+// SOH flag bit 3 the cursor may move only to input-capable positions (FR
+// 15-13): left and right go on to the next such position; up and down go
+// row by row to the input position nearest the column [design: FR does not
+// say how]. With no input position the cursor stays.
+int Engine::cursor_key_target(int delta) const {
+    const int sz = size();
+    const int plain = ((cursor_ + delta) % sz + sz) % sz;
+    if (!(soh_flags_ & 0x10)) return plain;
+    if (delta == 1 || delta == -1) {
+        for (int k = 1, a = plain; k <= sz; ++k, a = ((a + delta) % sz + sz) % sz)
+            if (input_capable(a)) return a;
+        return cursor_;
+    }
+    const int col = cursor_ % cols_;
+    const int step = delta > 0 ? 1 : -1;
+    for (int k = 1; k <= rows_; ++k) {
+        const int row = ((cursor_ / cols_ + step * k) % rows_ + rows_) % rows_;
+        int best = -1;
+        for (int c = 0; c < cols_; ++c)
+            if (input_capable(row * cols_ + c) && (best < 0 || std::abs(c - col) < std::abs(best - col))) best = c;
+        if (best >= 0) return row * cols_ + best;
+    }
+    return cursor_;
+}
+
+std::vector<uint8_t> Engine::field_contents(const Field& f) const {
+    std::vector<uint8_t> v;
+    for (int a = f.start; a <= f.last_enterable(); ++a) v.push_back(cells_[size_t(a)].ch);
+    return v;
+}
+
+uint16_t Engine::completion_error(const Field& f, const std::vector<uint8_t>& v, bool exit_key) const {
+    if (f.adjust() == 7) {
+        // Mandatory fill: completely filled, or nothing in it (FR 15-20).
+        const size_t filled = size_t(std::count_if(v.begin(), v.end(), [](uint8_t c) { return c != 0x00; }));
+        if (filled != 0 && filled != v.size()) return exit_key ? kErrMandatoryFillExit : kErrMandatoryFill;
+    }
+    const int sc = f.fcw(0xB1);
+    // Self-check fields hold at most 33 positions (a signed numeric field 32
+    // digits and its sign). A 5494 reports a longer one in a LUSTAT (FR
+    // 15-24), and Table 40 lists the data-stream sense 10050187 for it, which
+    // the engine could send; it neither checks nor refuses one [design].
+    // v is without the sign position.
+    const size_t limit = f.signed_numeric() ? 32 : 33;
+    if ((sc == 0x40 || sc == 0xA0) && v.size() <= limit && !self_check_ok(v, sc == 0x40)) return kErrSelfCheck;
+    return 0;
+}
+
+KeyResult Engine::leave_active_field(int to) {
+    if (active_field_ < 0) return KeyResult::Accepted;
+    const int fi = field_index_at(active_field_);
+    if (fi < 0 || fields_[size_t(fi)].start != active_field_) {
+        active_field_ = -1;
+        return KeyResult::Accepted;
+    }
     const Field& f = fields_[size_t(fi)];
-    if (f.auto_enter()) {
-        send_aid(Aid::Enter);
-        return;
+    if (to >= f.start && to < f.end()) return KeyResult::Accepted;   // still in it
+    if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+    active_field_ = -1;
+    return KeyResult::Accepted;
+}
+
+KeyResult Engine::aid_checks(Aid aid) {
+    // FR 16-6/16-7 and UG 0014/0015/0020: in an active field, mandatory fill
+    // and self-check must be complete, and an active right-adjust field must
+    // be exited with Field Exit/+/- first.
+    const int fi = field_index_at(cursor_);
+    if (fi >= 0 && fields_[size_t(fi)].start == active_field_) {
+        const Field& f = fields_[size_t(fi)];
+        if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+        if (f.adjust() == 5 || f.adjust() == 6) return post_error(kErrRightAdjustKey);
     }
-    if (f.fcw(0x85) == 0x01) {  // forward edge trigger
-        send_aid(Aid::ForwardEdgeTrigger);
-        return;
+    // With the master MDT on, an unentered mandatory enter field stops the
+    // AID and gets the cursor (FR 16-6 step 3; UG 0007).
+    if (aid_includes_data(uint8_t(aid))) {
+        bool master = false;
+        for (const Field& f : fields_) master = master || f.mdt();
+        if (master)
+            for (const Field& f : fields_)
+                if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
+                    set_cursor(f.start);
+                    return post_error(kErrMandatoryEnterAid);
+                }
     }
-    // Cursor progression FCW 88nn, ignored when resequencing is on.
-    const int cp = resequence_ == 0 ? f.fcw(0x88) : -1;
-    if (cp >= 1 && cp <= int(fields_.size()) && !fields_[size_t(cp - 1)].bypass()) {
-        set_cursor(fields_[size_t(cp - 1)].start);
-        return;
+    return send_aid(aid);
+}
+
+KeyResult Engine::advance_after_field(int fi) {
+    const Field& f = fields_[size_t(fi)];
+    active_field_ = -1;   // exited
+    if (f.auto_enter()) return aid_checks(Aid::Enter);   // as if Enter were pressed
+    // Forward edge trigger "has the same function as the auto enter" with
+    // its own AID (FR 15.6.12.2): the same checks.
+    if (f.fcw(0x85) == 0x01) return aid_checks(Aid::ForwardEdgeTrigger);
+    const int cp = progression_target(fi);
+    if (cp >= 0) {
+        set_cursor(fields_[size_t(cp)].start);
+        return KeyResult::Accepted;
     }
     const int nf = next_input_field(f.start, true);
     set_cursor(nf >= 0 ? fields_[size_t(nf)].start : home_address());
+    return KeyResult::Accepted;
 }
 
 KeyResult Engine::key_data(uint8_t c) {
@@ -1218,10 +1622,12 @@ KeyResult Engine::key_data(uint8_t c) {
     Field& f = fields_[size_t(fi)];
     if (fer_wait_) return post_error(kErrExitKey);
     if (f.signed_numeric() && cursor_ > f.last_enterable()) return post_error(kErrSignPosition);
-    uint8_t ch = f.monocase() ? to_upper(c) : c;
+    uint8_t ch = f.monocase() ? monocase(c) : c;
     switch (f.shift()) {
-    case 1:  // alphabetic only
-        if (!(is_lower(ch) || is_upper(ch) || ch == 0x6B || ch == 0x4B || ch == kMinus || ch == kBlank))
+    case 1:  // alphabetic only: A-Z, comma, period, dash, blank (FR 15-19), the
+             // apostrophe (UG 0008) and World Trade letters (FR 15-19)
+        if (!(is_lower(ch) || is_upper(ch) || national_letter(ch) || ch == 0x6B || ch == 0x4B ||
+              ch == kMinus || ch == kBlank || ch == 0x7D))
             return post_error(kErrAlphaOnly);
         break;
     case 3:  // numeric only
@@ -1229,11 +1635,13 @@ KeyResult Engine::key_data(uint8_t c) {
             return post_error(kErrNumericOnly);
         break;
     case 5:  // digits only
-    case 7:  // signed numeric
         if (!is_digit(ch)) return post_error(kErrDigitsOnly);
         break;
+    case 7:  // signed numeric
+        if (!is_digit(ch)) return post_error(kErrSignedNumeric);
+        break;
     case 6:  // I/O: only MSR or light pen may enter data
-        return post_error(kErrProtected);
+        return post_error(kErrDataNotAllowed);
     default: break;
     }
     const int last = f.last_enterable();
@@ -1246,36 +1654,49 @@ KeyResult Engine::key_data(uint8_t c) {
     }
     set_ch(cursor_, ch);
     set_mdt(f);
-    if (cursor_ < last) set_cursor(cursor_ + 1);
-    else if (f.fer()) fer_wait_ = true;
-    else advance_after_field(fi);
+    active_field_ = f.start;
+    KeyResult r = KeyResult::Accepted;
+    if (cursor_ < last) {
+        set_cursor(cursor_ + 1);
+    } else if (f.fer()) {
+        fer_wait_ = true;
+    } else if (const uint16_t e = completion_error(f, field_contents(f), false)) {
+        r = post_error(e);   // filling the last position exits; the field does not check
+    } else {
+        r = advance_after_field(fi);
+    }
     refresh_attrs();
     changed();
-    return KeyResult::Accepted;
+    return r;
 }
 
 KeyResult Engine::field_exit(Key how) {
     const int fi = field_index_at(cursor_);
     if (fi < 0 || fields_[size_t(fi)].bypass()) return post_error(kErrProtected);
     Field& f = fields_[size_t(fi)];
-    const bool numeric = f.shift() == 3 || f.signed_numeric();
+    // Field- is valid in numeric-only, digits-only and signed numeric fields
+    // (UG 0016).
+    const bool numeric = f.shift() == 3 || f.shift() == 5 || f.signed_numeric();
     if (how == Key::FieldMinus && !numeric) return post_error(kErrFieldMinus);
     const int last = f.last_enterable();
     const int null_from = fer_wait_ ? last + 1 : cursor_;
     if (f.mandatory_enter() && !f.mdt()) return post_error(kErrMandatoryEnter);
-    if (f.adjust() == 7) {
-        // Mandatory fill: after nulling, the field must be full or empty.
-        int filled = 0;
-        for (int a = f.start; a < null_from && a <= last; ++a)
-            if (cells_[size_t(a)].ch != kNull) ++filled;
-        if (filled != 0 && filled != last - f.start + 1) return post_error(kErrMandatoryFill);
+    {
+        // The field as the exit will leave it (nulled from the cursor, right
+        // adjusted) must be complete: mandatory fill, self-check.
+        std::vector<uint8_t> after = field_contents(f);
+        for (int a = std::max(null_from, f.start); a <= last; ++a) after[size_t(a - f.start)] = kNull;
+        const unsigned adj = f.adjust();
+        if (adj == 5 || adj == 6 || f.signed_numeric()) adjust_copy(after, adj == 5 ? 0xF0 : adj == 6 ? kBlank : kNull);
+        if (const uint16_t e = completion_error(f, after, true)) return post_error(e);
     }
-    if (how == Key::FieldMinus && f.shift() == 3) {
+    const bool zone_d = how == Key::FieldMinus && (f.shift() == 3 || f.shift() == 5);
+    if (zone_d) {
         // Field- on numeric-only: zone D on the low-order position, which
-        // must be a digit (FR Table 48).
+        // must be a digit (FR 15-20; UG 0026). Digits-only the same [hyp].
         int a = std::min(null_from, last + 1) - 1;
         while (a >= f.start && cells_[size_t(a)].ch == kNull) --a;
-        if (a < f.start || !is_digit(cells_[size_t(a)].ch)) return post_error(kErrFieldMinus);
+        if (a < f.start || !is_digit(cells_[size_t(a)].ch)) return post_error(kErrFieldMinusDigit);
     }
     for (int a = null_from; a <= last; ++a) set_ch(a, kNull);
     set_mdt(f);
@@ -1283,20 +1704,19 @@ KeyResult Engine::field_exit(Key how) {
     if (adj == 5 || adj == 6 || f.signed_numeric())
         right_adjust(f, adj == 5 ? 0xF0 : adj == 6 ? kBlank : kNull);
     if (f.signed_numeric()) set_ch(f.end() - 1, how == Key::FieldMinus ? kMinus : kBlank);
-    if (how == Key::FieldMinus && f.shift() == 3) {
+    if (zone_d) {
         int a = last;
         while (a >= f.start && cells_[size_t(a)].ch == kNull) --a;
         if (a >= f.start) set_ch(a, uint8_t(0xD0 | (cells_[size_t(a)].ch & 0x0F)));
     }
     fer_wait_ = false;
-    advance_after_field(fi);
-    return KeyResult::Accepted;
+    return advance_after_field(fi);
 }
 
 KeyResult Engine::send_aid(Aid aid) {
     const uint8_t a = uint8_t(aid);
     if (read_cmd_) {
-        send(kOpPutGet, 0, build_read_reply(read_cmd_, a, false));
+        answer_read(kOpPutGet, read_cmd_, a, false);
         read_cmd_ = 0;
     } else {
         pending_aid_ = a;
@@ -1312,30 +1732,7 @@ KeyResult Engine::key_aid(Aid aid) {
     if (aid == Aid::Help) return key_function(Key::Help);
     if (aid == Aid::None || aid == Aid::QueryReply) return KeyResult::Ignored;
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
-    const int fi = field_index_at(cursor_);
-    if (fi >= 0 && !fields_[size_t(fi)].bypass()) {
-        Field& f = fields_[size_t(fi)];
-        if (f.adjust() == 7 && f.mdt()) {
-            int filled = 0;
-            for (int a = f.start; a <= f.last_enterable(); ++a)
-                if (cells_[size_t(a)].ch != kNull) ++filled;
-            if (filled != 0 && filled != f.last_enterable() - f.start + 1) return post_error(kErrMandatoryFill);
-        }
-        // FR 16.2.1 makes AID keys invalid in an active right-adjust field;
-        // we adjust the field instead, as Field Exit would [design].
-        if ((f.adjust() == 5 || f.adjust() == 6) && f.mdt()) right_adjust(f, f.adjust() == 5 ? 0xF0 : kBlank);
-    }
-    if (aid_includes_data(uint8_t(aid))) {
-        bool master = false;
-        for (const Field& f : fields_) master = master || f.mdt();
-        if (master)
-            for (const Field& f : fields_)
-                if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
-                    set_cursor(f.start);
-                    return post_error(kErrMandatoryEnter);
-                }
-    }
-    return send_aid(aid);
+    return aid_checks(aid);
 }
 
 KeyResult Engine::key_function(Key key) {
@@ -1362,6 +1759,13 @@ KeyResult Engine::key_function(Key key) {
             uint8_t nib[4];
             for (int k = 0; k < 4; ++k) nib[k] = uint8_t(cells_[size_t(base + 1 + k)].ch & 0x0F);
             send(kOpNoOp, kFlagHlp, {uint8_t(nib[0] << 4 | nib[1]), uint8_t(nib[2] << 4 | nib[3])});
+            // After WRITE ERROR CODE, Help puts a high intensity non-blink
+            // attribute in column 1 of the error line whatever was there
+            // (FR 15-103); after the window form, in its start column [design].
+            if (host_error_col_ >= 0) {
+                set_ch(base + host_error_col_, 0x22);
+                refresh_attrs();
+            }
             error_ = ErrorState::PostHelp;
             changed();
             return KeyResult::Accepted;
@@ -1384,30 +1788,52 @@ KeyResult Engine::key_function(Key key) {
     const int fi = field_index_at(cursor_);
     const bool in_input = fi >= 0 && !fields_[size_t(fi)].bypass();
     const int sz = size();
+    // A key that moves the cursor out of the field the operator is keying
+    // in must find that field complete (FR 15-20; UG 0014, 0015).
+    auto move_to = [&](int to) {
+        const KeyResult r = leave_active_field(to);
+        if (r == KeyResult::Accepted) set_cursor(to);
+        return r;
+    };
     switch (key) {
-    case Key::CursorUp: set_cursor((cursor_ - cols_ + sz) % sz); break;
-    case Key::CursorDown: set_cursor((cursor_ + cols_) % sz); break;
+    case Key::CursorUp:
+        if (move_to(cursor_key_target(-cols_)) != KeyResult::Accepted) return KeyResult::Error;
+        break;
+    case Key::CursorDown:
+        if (move_to(cursor_key_target(cols_)) != KeyResult::Accepted) return KeyResult::Error;
+        break;
     case Key::CursorLeft:
-    case Key::Backspace: set_cursor((cursor_ - 1 + sz) % sz); break;
-    case Key::CursorRight: set_cursor((cursor_ + 1) % sz); break;
+    case Key::Backspace:
+        if (move_to(cursor_key_target(-1)) != KeyResult::Accepted) return KeyResult::Error;
+        break;
+    case Key::CursorRight:
+        if (move_to(cursor_key_target(1)) != KeyResult::Accepted) return KeyResult::Error;
+        break;
     case Key::Home: {
         const int h = home_address();
-        if (cursor_ == h) return send_aid(Aid::RecordBackspace);  // FR 16.2.3
-        set_cursor(h);
+        if (cursor_ == h) return aid_checks(Aid::RecordBackspace);  // FR 16.2.3
+        if (move_to(h) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::FieldAdvance: {
-        const int n = next_input_field(cursor_, true);
-        set_cursor(n >= 0 ? fields_[size_t(n)].start : 0);
+        // Forward field exit (FR 15-27): cursor progression applies.
+        const int cp = in_input ? progression_target(fi) : -1;
+        const int n = cp >= 0 ? cp : next_input_field(cursor_, true);
+        if (move_to(n >= 0 ? fields_[size_t(n)].start : 0) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::FieldBackspace: {
+        int to;
         if (in_input && cursor_ > fields_[size_t(fi)].start) {
-            set_cursor(fields_[size_t(fi)].start);
+            to = fields_[size_t(fi)].start;
         } else {
-            const int n = next_input_field(fi >= 0 ? fields_[size_t(fi)].start : cursor_, false);
-            set_cursor(n >= 0 ? fields_[size_t(n)].start : 0);
+            // Backward field exit: to the field whose cursor progression
+            // targets this one, if any (FR 15-31), else the previous field.
+            const int src = in_input ? progression_source(fi) : -1;
+            const int n = src >= 0 ? src : next_input_field(fi >= 0 ? fields_[size_t(fi)].start : cursor_, false);
+            to = n >= 0 ? fields_[size_t(n)].start : 0;
         }
+        if (move_to(to) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::NewLine: {
@@ -1419,7 +1845,7 @@ KeyResult Engine::key_function(Key key) {
             const int n = next_input_field(-1, true);
             target = n >= 0 ? fields_[size_t(n)].start : next_row % sz;
         }
-        set_cursor(target);
+        if (move_to(target) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
     case Key::Insert:
@@ -1434,6 +1860,7 @@ KeyResult Engine::key_function(Key key) {
         for (int a = cursor_; a < last; ++a) set_ch(a, cells_[size_t(a + 1)].ch);
         set_ch(last, kNull);
         set_mdt(f);
+        active_field_ = f.start;
         break;
     }
     case Key::EraseEof: {
@@ -1441,12 +1868,14 @@ KeyResult Engine::key_function(Key key) {
         Field& f = fields_[size_t(fi)];
         for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kNull);
         set_mdt(f);
+        active_field_ = f.start;
         break;
     }
     case Key::EraseInput: {
         for (Field& f : fields_)
             if (!f.bypass() && f.mdt())
                 for (int a = f.start; a <= f.last_enterable(); ++a) set_ch(a, kNull);
+        active_field_ = -1;   // every modified field is empty now
         const int n = next_input_field(-1, true);
         set_cursor(n >= 0 ? fields_[size_t(n)].start : home_address());
         break;
@@ -1457,7 +1886,9 @@ KeyResult Engine::key_function(Key key) {
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
         for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kDupChar);
         set_mdt(f);
-        advance_after_field(fi);
+        active_field_ = f.start;
+        if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+        if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
         break;
     }
     case Key::FieldMark: {
@@ -1468,8 +1899,13 @@ KeyResult Engine::key_function(Key key) {
         if (cursor_ > last) return post_error(kErrSignPosition);
         set_ch(cursor_, kFieldMarkChar);
         set_mdt(f);
-        if (cursor_ < last) set_cursor(cursor_ + 1);
-        else advance_after_field(fi);
+        active_field_ = f.start;
+        if (cursor_ < last) {
+            set_cursor(cursor_ + 1);
+        } else {
+            if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
+            if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
+        }
         break;
     }
     case Key::FieldExit:

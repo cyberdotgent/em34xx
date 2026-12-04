@@ -11,6 +11,7 @@
 // records through the DisplaySession record sink. It owns no I/O.
 #pragma once
 
+#include "ebcdic/codepage.hpp"
 #include "tn5250/session_api.hpp"
 
 #include <cstdint>
@@ -20,22 +21,27 @@
 namespace em34xx {
 namespace tn5250 {
 
-// Operator error codes the engine posts. FR SC30-3533-04 names only some of
-// them (0005, 0012, 0019, 0034, 0037); the rest follow the IBM 5250
-// operator error code numbering as we recall it from IBM operator
-// documentation [hypothesis: verify against the 5494 User's Guide].
+// Operator error codes the engine posts, as the 5494 User's Guide
+// (GA27-3960-03) lists them, pages 9-5 to 9-9 ("UG"); FR names a few.
 enum OperatorError : uint16_t {
-    kErrProtected = 0x0005,         // cursor in protected area [doc FR 16.3.3.1]
-    kErrAlphaOnly = 0x0008,         // alphabetic-only field [hyp]
-    kErrNumericOnly = 0x0009,       // numeric-only field [hyp]
-    kErrDigitsOnly = 0x0010,        // only 0-9 allowed [hyp]
-    kErrSignPosition = 0x0011,      // key not valid in the sign position [hyp]
-    kErrInsertFull = 0x0012,        // no room to insert [doc FR 15.6.12.2]
-    kErrMandatoryFill = 0x0014,     // mandatory-fill field must be filled [hyp]
-    kErrFieldMinus = 0x0016,        // Field- not allowed here [hyp]
-    kErrExitKey = 0x0018,           // key used to exit field not valid [hyp]
-    kErrDupNotAllowed = 0x0019,     // Dup / Field Mark not allowed [doc FR 16.3.3.2]
-    kErrMandatoryEnter = 0x0021,    // mandatory-enter field must be entered [hyp]
+    kErrDataNotAllowed = 0x0004,    // keyboard data in an MSR / light pen (I/O) field [doc UG]
+    kErrProtected = 0x0005,         // cursor in protected area [doc UG, FR 16]
+    kErrMandatoryEnterAid = 0x0007, // AID with a mandatory entry field unentered [doc UG]
+    kErrAlphaOnly = 0x0008,         // alphabetic-only field [doc UG]
+    kErrNumericOnly = 0x0009,       // numeric-only field [doc UG]
+    kErrSignedNumeric = 0x0010,     // signed numeric field: 0-9 and Dup only [doc UG]
+    kErrSignPosition = 0x0011,      // data keyed into the sign position [doc UG]
+    kErrInsertFull = 0x0012,        // no room to insert [doc UG]
+    kErrMandatoryFill = 0x0014,     // a key that leaves an unfilled mandatory-fill field [doc UG]
+    kErrSelfCheck = 0x0015,         // modulus 10 / 11 check digit error [doc UG]
+    kErrFieldMinus = 0x0016,        // Field- not in a numeric, digits or signed field [doc UG]
+    kErrMandatoryFillExit = 0x0017, // Field Exit/+/- from an unfilled mandatory-fill field [doc UG]
+    kErrExitKey = 0x0018,           // data key where a field exit key is needed [doc UG]
+    kErrDupNotAllowed = 0x0019,     // Dup / Field Mark not allowed [doc UG, FR 16]
+    kErrRightAdjustKey = 0x0020,    // AID key in an active right-adjust field [doc UG]
+    kErrMandatoryEnter = 0x0021,    // exiting a mandatory entry field with no data [doc UG]
+    kErrDigitsOnly = 0x0024,        // digits-only ("decimal") field [doc UG]
+    kErrFieldMinusDigit = 0x0026,   // Field- on numeric-only, last position not a digit [doc UG]
 };
 
 // Negative-response sense codes (FR 13.4, chapter 15).
@@ -60,6 +66,11 @@ enum SenseCode : uint32_t {
     kSenseFieldAttr = 0x10050130,
     kSenseNoEscape = 0x10050131,
     kSenseWecwRowCol = 0x10050132,
+    kSenseAfterSavePartial = 0x10050134,
+    kSenseExtAttr = 0x1005012F,
+    kSenseFaxNotSupported = 0x10050148,
+    kSenseSfParameter = 0x10050112,
+    kSenseLsidNotAssigned = 0x10050180,
 };
 
 struct EngineOptions {
@@ -68,6 +79,9 @@ struct EngineOptions {
     std::string machine_type = "3477";
     std::string model = "0FC";        // 3 characters
     uint8_t keyboard_id = 0x02;       // FR Table 89 "Keyboard ID"
+    // The session's EBCDIC code page, for the national letters monocase and
+    // alphabetic-only fields know (FR 15-20); null: CCSID 37.
+    const ebcdic::CodePage* codepage = nullptr;
     // Derive the above from an RFC 1091 terminal type such as IBM-3477-FG.
     static EngineOptions for_terminal_type(const std::string& ttype);
 };
@@ -138,7 +152,8 @@ public:
     std::vector<uint8_t> query_reply() const;
     // Opaque Save Screen image (without the leading 04 12).
     std::vector<uint8_t> save_image() const;
-    bool restore_image(const uint8_t* p, size_t n, size_t& used);
+    // dry_run: validate and measure only, changing nothing.
+    bool restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_run = false);
 
 private:
     struct Error { uint32_t sense; };
@@ -164,6 +179,7 @@ private:
     void set_ch(int addr, uint8_t ch);
     void set_ext(int addr, uint8_t primary, uint8_t color);
     void set_cursor(int addr);
+    void host_set_cursor(int addr);   // set_cursor, and end the field being keyed if it left it
     void refresh_attrs();
     void changed() { ++generation_; }
     int size() const { return rows_ * cols_; }
@@ -174,15 +190,34 @@ private:
     int next_input_field(int from_addr, bool forward) const;
     void lock_keyboard();
     KeyResult post_error(uint16_t code);
+    void enter_error_state();
     void restore_error_line();
     KeyResult field_exit(Key how);
-    void advance_after_field(int field_idx);
+    KeyResult advance_after_field(int field_idx);
+    // Leaving a field the operator has keyed in (FR 15-20, 16-6): 0 if the
+    // contents may stand, else the operator error to post. exit_key: left
+    // with Field Exit/+/-, which has its own mandatory-fill code.
+    uint16_t completion_error(const Field& f, const std::vector<uint8_t>& data, bool exit_key) const;
+    std::vector<uint8_t> field_contents(const Field& f) const;   // its data positions
+    KeyResult leave_active_field(int to);   // a cursor move to `to`; Accepted if it may go
+    KeyResult aid_checks(Aid aid);          // the checks an AID key makes, then send_aid
+    int progression_target(int fi) const;   // cursor progression (FCW 88nn) forward
+    int progression_source(int fi) const;   // ... and backward
+    bool input_capable(int addr) const;
+    uint8_t monocase(uint8_t c) const;
+    bool national_letter(uint8_t c) const;
+    int cursor_key_target(int delta) const; // honours SOH flag bit 3
     bool right_adjust(Field& f, uint8_t fill);
     KeyResult send_aid(Aid aid);
-    std::vector<uint8_t> build_read_reply(uint8_t cmd, uint8_t aid, bool immediate) const;
+    // The reply to a read; false (and nothing to send) when the resequencing
+    // chain loops (FR 15-23, 15-106).
+    bool build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vector<uint8_t>& out) const;
+    void answer_read(uint8_t opcode, uint8_t cmd, uint8_t aid, bool immediate);
     std::vector<uint8_t> field_data(const Field& f, bool keep_nulls, bool pad) const;
-    std::vector<int> field_order() const;
-    bool aid_includes_data(uint8_t aid) const;
+    std::vector<int> field_order(bool* loop = nullptr) const;
+    // Whether an AID returns field data: Read Input's list (FR 15-105), or
+    // the shorter one of Read MDT / MDT Alternate (FR 15-106).
+    bool aid_includes_data(uint8_t aid, uint8_t cmd = 0x42) const;
     void set_mdt(Field& f) { f.ffw = uint16_t(f.ffw | 0x0800); }
 
     EngineOptions opt_;
@@ -207,10 +242,20 @@ private:
     bool message_waiting_ = false;
     ErrorState error_ = ErrorState::None;
     uint16_t error_code_ = 0;
+    // Operator error state. The host may write to the screen while it lasts
+    // (a 5494 rejects that with a contention error, FR 15-6 and 15-8, which
+    // TN5250 cannot resolve, so the engine accepts it [design]); Reset then
+    // keeps what the host did: its keyboard lock, and its writes to the
+    // error row, which go to the saved line while the error shows.
     bool locked_before_error_ = true;
-    bool unlock_after_reset_ = false;
+    bool unlock_after_reset_ = false;      // CC1 unlock deferred (FR 15-10 note 3)
+    bool unlock_after_reset_move_ = true;  // ... and its cursor move (CC1 bit 1 off)
+    int active_error_row_ = -1;            // row the error is shown on, -1 none
+    int host_error_col_ = -1;              // WRITE ERROR CODE (TO WINDOW) start column, -1 none
     std::vector<Cell> saved_error_line_;
+    bool host_writing_ = false;            // in WTD or Roll: error-row writes are redirected
     bool fer_wait_ = false;           // Field Exit required at the last position
+    int active_field_ = -1;           // start of the field the operator is keying in, -1 none
 
     uint8_t read_cmd_ = 0;            // pending 42 / 52 / 82, or 0
     uint8_t pending_aid_ = 0;         // AID held until the next read

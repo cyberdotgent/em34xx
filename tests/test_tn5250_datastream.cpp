@@ -86,14 +86,16 @@ TEST_CASE("tn5250 datastream: TD, low controls, EA, WEA") {
     CHECK(h.e.cell(1, 0).ch == 0x05);
     CHECK(h.e.cell(1, 1).ch == 0xC2);
     h.write(cat({{0x04, 0x11, 0x00, 0x00, 0x11, 0x03, 0x01}, eb("ABCDEF"),
-                 {0x11, 0x03, 0x02, 0x03, 0x03, 0x04, 0x02, 0x00},       // EA to 3,4: screen
-                 {0x11, 0x03, 0x06, 0x12, 0x01, 0x84, 0x12, 0x03, 0x88}}));  // WEA underscore, red at 3,6
+                 {0x11, 0x03, 0x02, 0x03, 0x03, 0x04, 0x02, 0x00}}));    // EA to 3,4: screen
     CHECK(h.out.empty());
     CHECK(h.row(2) == "A   EF");
     CHECK(h.e.cell(2, 1).ch == 0x00);
-    CHECK(h.e.cell(2, 5).ext_primary == 0x84);
-    CHECK(h.e.cell(2, 5).ext_color == 0x88);
-    h.write({0x04, 0x11, 0x00, 0x00, 0x12, 0x05, 0x80});
+    // Extended attributes are not claimed in the Query reply, so WEA (and EA
+    // of types 01, 03) is a type this display does not have (FR 15-14).
+    h.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x03, 0x06, 0x12, 0x01, 0x84});
+    CHECK(sense_of(h.take()) == kSenseExtAttrType);
+    CHECK(h.e.cell(2, 5).ext_primary == 0x00);
+    h.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x03, 0x01, 0x03, 0x03, 0x04, 0x02, 0x01});
     CHECK(sense_of(h.take()) == kSenseExtAttrType);
 }
 
@@ -176,14 +178,22 @@ TEST_CASE("tn5250 datastream: Query reply (FR 15.27.2) claims only what the 3477
     CHECK(Bytes(q.begin() + 44, q.begin() + 46) == Bytes{0x01, 0x00});  // 256 input fields
     CHECK(q[49] == 0x3B);
     CHECK(q[50] == 0x31);                // 27x132 + 24x80 + colour
-    for (size_t k = 51; k < q.size(); ++k) CHECK(q[k] == 0x00);  // no ext attrs, GUI, DBCS
+    CHECK(q[53] == 0x01);                // byte 4 bit 7: WRITE ERROR CODE TO WINDOW
+    for (size_t k = 51; k < q.size(); ++k)
+        if (k != 53) CHECK(q[k] == 0x00);  // no ext attrs, GUI, DBCS
 
     Host fg(EngineOptions::for_terminal_type("IBM-3477-FG"));
     fg.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
     CHECK(fg.take().data[50] == 0x30);   // monochrome
     Host other(EngineOptions::for_terminal_type("IBM-3179-2"));
     other.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
-    CHECK(other.take().data[50] == 0x10);  // 24x80 only
+    CHECK(other.take().data[50] == 0x11);  // 24x80 colour (RFC 1205)
+    Host mono(EngineOptions::for_terminal_type("IBM-5251-11"));
+    mono.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
+    CHECK(mono.take().data[50] == 0x10);   // 24x80 monochrome
+    Host w(EngineOptions::for_terminal_type("IBM-3180-2"));
+    w.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
+    CHECK(w.take().data[50] == 0x30);      // 27x132 monochrome
 }
 
 TEST_CASE("tn5250 datastream: Read MDT / MDT Alternate / Input Fields with nulls and signed numeric") {
@@ -363,11 +373,11 @@ const Bytes kReadMdt{0x04, 0x52, 0x00, 0x00};
 TEST_CASE("tn5250 datastream: input fields one attribute apart are all kept") {
     // Data at row 5 columns 11-15 and 17-21: column 16 is the ending
     // attribute of the first and the leading attribute of the second.
-    for (bool reversed : {false, true}) {
-        CAPTURE(reversed);
+    // (Defined in screen order: a field before the last one is an error,
+    // FR 15-18; see test_tn5250_fr15.cpp.)
+    {
         Host h;
-        h.write(reversed ? cat({kClearAndWrite, field5(7, 10), field5(5, 16), field5(5, 10), kReadMdt})
-                         : cat({kClearAndWrite, field5(5, 10), field5(5, 16), field5(7, 10), kReadMdt}));
+        h.write(cat({kClearAndWrite, field5(5, 10), field5(5, 16), field5(7, 10), kReadMdt}));
         CHECK(h.out.empty());
         REQUIRE(h.e.fields().size() == 3);
         CHECK(h.e.fields()[0].start == 4 * 80 + 10);
@@ -389,57 +399,60 @@ TEST_CASE("tn5250 datastream: input fields one attribute apart are all kept") {
     }
 }
 
-TEST_CASE("tn5250 datastream: a field that really overlaps another replaces it") {
+TEST_CASE("tn5250 datastream: a field before or over the last field is refused") {
+    // FR 15-18: a new entry must come after the last field on the screen.
+    // The refusal and its code (10050126) are the engine's choice [design].
     Host h;
     h.write(cat({kClearAndWrite, field5(5, 10), field5(5, 16)}));
     REQUIRE(h.e.fields().size() == 2);
-    // Data at columns 5-9: its ending attribute is the first field's leading one.
-    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 4)}));
-    REQUIRE(h.e.fields().size() == 3);
-    CHECK(h.e.cell(4, 9).ch == 0x24);
-    // Data at columns 6-10 covers that leading attribute: both neighbours go.
-    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 5)}));
+    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 4)}));      // before both
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseFieldAddress);
+    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 21)}));     // on the last field's last position
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseFieldAddress);
     REQUIRE(h.e.fields().size() == 2);
-    CHECK(h.e.fields()[0].start == 4 * 80 + 5);
-    CHECK(h.e.fields()[1].start == 4 * 80 + 16);
-    // A leading attribute on another field's last data position.
-    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 21)}));
-    REQUIRE(h.e.fields().size() == 2);
-    CHECK(h.e.fields()[1].start == 4 * 80 + 21);
+    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 22)}));     // its ending attribute: fine
     CHECK(h.out.empty());
+    CHECK(h.e.fields().size() == 3);
 }
 
-TEST_CASE("tn5250 datastream: a redefined field drops the fields its new length covers") {
+TEST_CASE("tn5250 datastream: a redefined field takes the new FFW and attribute, not a new length") {
+    // FR 15-18: an SF at an existing entry modifies its FFW and leading
+    // attribute.
     Host h;
     h.write(cat({kClearAndWrite, field5(5, 10), field5(5, 16), field5(7, 10)}));
     REQUIRE(h.e.fields().size() == 3);
-    h.write(cat({{0x04, 0x11, 0x00, 0x00}, field5(5, 10)}));   // same extent: nothing else changes
-    REQUIRE(h.e.fields().size() == 3);
-    h.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x05, 0x0A, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x08});
-    REQUIRE(h.e.fields().size() == 2);
-    CHECK(h.e.fields()[0].start == 4 * 80 + 10);
-    CHECK(h.e.fields()[0].length == 8);
-    CHECK(h.e.fields()[1].start == 6 * 80 + 10);
+    h.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x05, 0x0A, 0x1D, 0x41, 0x00, 0x22, 0x00, 0x08});
     CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 3);
+    CHECK(h.e.fields()[0].length == 5);
+    CHECK(h.e.fields()[0].ffw == 0x4100);
+    CHECK(h.e.fields()[0].attr == 0x22);
+    CHECK(h.e.cell(4, 9).ch == 0x22);
 }
 
 TEST_CASE("tn5250 datastream: one record gets at most a few replies") {
     Host h;
     h.write(signon_stream());
-    Bytes many;
-    for (int k = 0; k < 1000; ++k) many.insert(many.end(), {0x04, 0x62});
-    h.write(many, kOpReadScreen);
-    REQUIRE(h.out.size() == 5);              // four screens, then the negative response
-    for (int k = 0; k < 4; ++k) CHECK(h.take().data.size() == 24 * 80);
+    // A thousand 5250 QUERY structured fields in one WSF. (Read Screen and
+    // the immediate reads must each be the last command, FR 15-107.)
+    Bytes many{0x04, 0xF3};
+    for (int k = 0; k < 1000; ++k) many.insert(many.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
+    h.write(many);
+    REQUIRE(h.out.size() == 5);              // four replies, then the negative response
+    for (int k = 0; k < 4; ++k) CHECK(h.take().data == h.e.query_reply());
     const Record neg = h.take();
     CHECK((neg.flags & kFlagErr) != 0);
     CHECK(sense_of(neg) == kSenseInvalidCommand);
 
-    // Every reply-generating command counts, and each record starts afresh.
-    Bytes mixed{0x04, 0x72, 0x04, 0x83, 0x04, 0x02, 0x04, 0xF3};
+    // Every reply-generating command counts (here a SAVE PARTIAL SCREEN, whose
+    // data would go after the stream and is dropped with it), and each record
+    // starts afresh.
+    Bytes mixed{0x04, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xF3};
     for (int k = 0; k < 10; ++k) mixed.insert(mixed.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
     h.write(mixed);
-    REQUIRE(h.out.size() == 5);
+    REQUIRE(h.out.size() == 4);              // three QUERY replies, then the negative response
     CHECK(sense_of(h.out.back()) == kSenseInvalidCommand);
     h.out.clear();
     h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
