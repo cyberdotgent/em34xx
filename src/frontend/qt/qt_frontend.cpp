@@ -10,6 +10,7 @@
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "input/clipboard_paste.hpp"
+#include "frontend/screen_copy.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -35,6 +36,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
@@ -320,7 +322,24 @@ public:
         });
     }
 
+    bool copy_text(bool entire = false) {
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        const auto text = screen_copy_text(snapshot, entire ? nullptr : &selection_);
+        if (!text) return false;
+        QApplication::clipboard()->setText(QString::fromUtf8(text->data(), qsizetype(text->size())));
+        return true;
+    }
+
+    bool select_all_text() {
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        const bool ok = selection_.select_all(snapshot);
+        update();
+        return ok;
+    }
+
     bool paste_text(const QString& text) {
+        selection_.clear();
+        update();
         cancel_paste();
         if (!paste_.start(std::u16string_view(text.toStdU16String()))) return false;
         if (!paste_.empty()) paste_timer_.start();
@@ -353,6 +372,25 @@ protected:
         release_keys();
         QWidget::focusOutEvent(e);
     }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::LeftButton) return;
+        setFocus();
+        release_keys();
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        selection_.begin(snapshot, selection_area(), e->position().x(), e->position().y());
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (!selection_.dragging()) return;
+        selection_.drag(selection_area(), e->position().x(), e->position().y());
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (e->button() != Qt::LeftButton || !selection_.dragging()) return;
+        selection_.drag(selection_area(), e->position().x(), e->position().y());
+        selection_.finish();
+        update();
+    }
     void paintEvent(QPaintEvent*) override {
         render_tube();   // no-op unless the pixel size changed (resize, new scale factor)
         QPainter p(this);
@@ -364,9 +402,18 @@ protected:
         img.setDevicePixelRatio(dpr);
         // 1:1 in device pixels, centred (letterboxed).
         p.drawImage(QPointF(qreal((px_w_ - out_w_) / 2) / dpr, qreal((px_h_ - out_h_) / 2) / dpr), img);
+        if (selection_.active()) {
+            const auto h = selection_.highlight(selection_area());
+            p.fillRect(QRectF(h.x, h.y, h.w, h.h), QColor(100, 170, 255, 95));
+        }
     }
 
 private:
+    ScreenArea selection_area() const {
+        const qreal dpr = devicePixelRatioF();
+        return text_area(fb_, {double((px_w_ - out_w_) / 2) / dpr, double((px_h_ - out_h_) / 2) / dpr,
+                               double(out_w_) / dpr, double(out_h_) / dpr});
+    }
     void cancel_paste() {
         paste_timer_.stop();
         paste_.cancel();
@@ -395,6 +442,7 @@ private:
         if (e->isAutoRepeat() || hid == 0) return;   // the terminal does its own typematic
         if (down) {
             cancel_paste();
+            if (!host_modifier_bit(hid) && selection_.active()) { selection_.clear(); update(); }
             if (!pressed_.insert(hid).second) return;
         } else if (pressed_.erase(hid) == 0) {
             return;   // pressed before the screen had the focus
@@ -408,7 +456,10 @@ private:
 
     void fetch_raster() {
         seen_generation_ = emu_.display_generation();
-        emu_.with_machine([&](Machine& m) { render_presented(m, fb_); });
+        emu_.with_machine([&](Machine& m) {
+            render_presented(m, fb_);
+            if (selection_.active() && !selection_.matches(m.screen_text())) { selection_.clear(); update(); }
+        });
         last_raster_time_ = steady::now();
     }
     void fetch() {
@@ -454,6 +505,7 @@ private:
     QTimer raster_timer_;
     QTimer paste_timer_;
     ClipboardPaste paste_;
+    ScreenSelection selection_;
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
@@ -761,6 +813,16 @@ void MainWindow::build_menus() {
     add_action(file, QStringLiteral("E&xit"), [this] { close(); });
 
     QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    a = add_action(edit, QStringLiteral("&Copy"), [this] {
+        if (!screen_->copy_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    }, cs(Qt::Key_C));
+    a->setAutoRepeat(false);
+    add_action(edit, QStringLiteral("Copy &Screen"), [this] {
+        if (!screen_->copy_text(true)) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    });
+    add_action(edit, QStringLiteral("Select &All"), [this] {
+        if (!screen_->select_all_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    }, cs(Qt::Key_A));
     a = add_action(edit, QStringLiteral("&Paste"), [this] {
         if (!screen_->paste_text(QApplication::clipboard()->text()))
             statusBar()->showMessage(QString::fromLatin1(kClipboardPasteError), 5000);

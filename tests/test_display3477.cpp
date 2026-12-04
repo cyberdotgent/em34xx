@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hw/i2c.hpp"
 #include "hw/display_controller.hpp"
+#include "frontend/screen_copy.hpp"
 
 #include "models/board_3477.hpp"
 #include <doctest/doctest.h>
@@ -513,4 +514,25 @@ TEST_CASE("3477 clipboard snapshot masks nondisplay and non-text cells") {
     r.reg(0x29, 0);
     r.reg(0x28, 0);
     CHECK_FALSE(r.disp.screen_text().valid());
+}
+
+TEST_CASE("clipboard selection preserves a rectangle and row spacing") {
+    ScreenText s{4, 2, 3, {0xc1, 0x40, 0xc2, 0xc3, 0xc4, 0xc5, 0x40, 0xc6}};
+    CHECK(screen_copy_text(s) == std::optional<std::string>("A BC\nDE F"));
+    ScreenSelection selection;
+    const ScreenArea a{10, 20, 40, 30};
+    REQUIRE(selection.begin(s, a, 39, 39));
+    selection.drag(a, 21, 21);
+    selection.finish();
+    CHECK(screen_copy_text(s, &selection) == std::optional<std::string>(" B\nE "));
+    const auto h = selection.highlight(a);
+    CHECK(h.x == 20);
+    CHECK(h.y == 20);
+    CHECK(h.w == 20);
+    CHECK(h.h == 20);
+    CHECK_FALSE(selection.begin(s, a, 11, 41)); // status row
+    REQUIRE(selection.select_all(s));
+    CHECK(screen_copy_text(s, &selection) == screen_copy_text(s));
+    s.cols = 3;
+    CHECK_FALSE(screen_copy_text(s, &selection));
 }
