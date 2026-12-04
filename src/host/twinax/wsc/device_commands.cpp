@@ -113,8 +113,8 @@ TwinaxMessage make_message(const std::vector<uint8_t>& bytes, uint8_t station) {
     return msg;
 }
 
-TwinaxMessage make_poll(uint8_t station, bool reset_lpe) {
-    const uint8_t c = uint8_t(cmd::Poll | cmd::PollAck | (reset_lpe ? cmd::PollResetLpe : 0));
+TwinaxMessage make_poll(uint8_t station, bool reset_lpe, bool ack) {
+    const uint8_t c = uint8_t(cmd::Poll | (ack ? cmd::PollAck : 0) | (reset_lpe ? cmd::PollResetLpe : 0));
     return {TwinaxFrame{c, station}};
 }
 

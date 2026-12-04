@@ -93,6 +93,10 @@ bool FakeStation::receive(const TwinaxMessage& msg, TwinaxMessage& response) {
             response.push_back(TwinaxFrame{st, address_});
             response.push_back(TwinaxFrame{uint8_t(display() ? key_reg_ : printer_status), 7});
         }
+        if (lose_) {
+            --lose_;
+            return false;
+        }
         return true;
     }
     if (lpe_) return false;   // only polls are honoured until a reset-LPE poll

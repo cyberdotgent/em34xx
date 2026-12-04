@@ -129,11 +129,16 @@ private:
     struct Channel {
         uint8_t address = 0;
         bool enabled = false;
-        bool busy = false;          // set by a data transfer, dropped by the firmware
+        bool busy = false;          // set by received data (queued command, Activate Write), dropped by the firmware
         bool lpe = false;           // line parity error latched
         bool toggle = false;        // flips on every poll response
         bool level = false;         // response level
         bool new_byte2 = false;     // firmware posted a new keyboard byte
+        bool held = false;          // that byte has not been acknowledged yet
+        bool carried = false;       // the last response carried it
+        uint8_t carried_byte = 0;   // the byte that response carried
+        bool acked = false;         // the controller acknowledged it: byte 2 reads 00 while it is unchanged
+        uint8_t acked_byte = 0;     // the byte acknowledged
         uint64_t polls = 0, queued = 0, activates = 0;
     };
 

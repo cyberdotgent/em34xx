@@ -152,8 +152,11 @@ Absent --any response--> PowerOn --Set Mode--> Identify --reads--> Init --> Onli
 | Online | one step at a time: queue load, poll until not busy, Activate Write if needed, poll again. Otherwise an idle poll every 25 ms |
 | Recover | WCD with reset-exception, or a reset-LPE poll; then the mirror is marked unknown and repainted |
 
-Polls always carry ACK (`30`, or `70` to reset a line parity error). A
-second poll byte is a new keystroke only when the response-level bit has
+Polls carry ACK (`30`, or `70` to reset a line parity error) except after
+a response the controller threw away (line parity error, exception) or
+never received (no response): the next poll is then `10` (or `50`), so the
+station sends that response's byte 2 again, at the same level. A second
+poll byte is a new keystroke only when the response-level bit has
 changed since the last response [doc PAI p.39-43]. The 25 ms cadence stays
 well inside the PAI limits (at least 40 polls in 2 s, no gap over 270 ms
 [doc PAI p.38]). It also meets the terminals' System Available timeout,
