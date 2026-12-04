@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hw/keyboard_interface.hpp"
+#include "input/clipboard_paste.hpp"
 #include "input/keyboard_ids.hpp"
 #include "input/set3_keyboard.hpp"
 
 #include <doctest/doctest.h>
 
+#include <set>
 #include <vector>
 
 using namespace em34xx;
@@ -523,4 +525,93 @@ TEST_CASE("host keymap replaced at run time") {
     CHECK(pcomm[0] == 0x5A);
     CHECK_FALSE(k.set_host_keymap("/no/such/keymap.toml", true, err));
     CHECK_FALSE(err.empty());
+}
+
+
+TEST_CASE("clipboard paste: printable US ASCII maps to unique keyboard strokes") {
+    std::set<std::pair<uint32_t, bool>> seen;
+    for (unsigned c = 0x20; c <= 0x7e; ++c) {
+        const auto s = paste_stroke(c);
+        INFO(c);
+        REQUIRE(s.hid != 0);
+        CHECK(seen.emplace(s.hid, s.shift).second);
+        CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, s.hid) != 0);
+        CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Enhanced, s.hid) != 0);
+    }
+    CHECK(seen.size() == 95);
+    CHECK(paste_stroke('A').hid == 0x04);
+    CHECK(paste_stroke('A').shift);
+    CHECK(paste_stroke('a').hid == 0x04);
+    CHECK_FALSE(paste_stroke('a').shift);
+    CHECK(paste_stroke('*').hid == 0x25);
+    CHECK(paste_stroke('*').shift);
+    CHECK(paste_stroke('(').hid == 0x26);
+    CHECK(paste_stroke(')').hid == 0x27);
+    CHECK(paste_stroke('\'').hid == 0x34);
+    CHECK_FALSE(paste_stroke('\'').shift);
+    CHECK(paste_stroke('"').hid == 0x34);
+    CHECK(paste_stroke('"').shift);
+    for (unsigned c = 0; c < 0x20; ++c) CHECK(paste_stroke(c).hid == 0);
+    CHECK(paste_stroke(0x7f).hid == 0);
+    CHECK(paste_stroke(0x100).hid == 0);
+}
+
+TEST_CASE("clipboard paste: validate, queue, replace and cancel without Enter") {
+    ClipboardPaste p;
+    REQUIRE(p.start(std::u16string_view(u"A*\r\n")));
+    auto a = p.next();
+    REQUIRE(a);
+    CHECK(a->hid == 0x04);
+    CHECK(a->shift);
+    auto star = p.next();
+    REQUIRE(star);
+    CHECK(star->hid == 0x25);
+    CHECK(star->shift);
+    CHECK(p.empty());
+    CHECK_FALSE(p.next().has_value());
+
+    REQUIRE(p.start(std::wstring_view(L"ABC")));
+    CHECK_FALSE(p.start(std::string_view("X\nY")));
+    CHECK(p.empty());
+    CHECK_FALSE(p.start(std::string_view("a\tb")));
+    CHECK_FALSE(p.start(std::u16string_view(u"A\u00e9")));
+    CHECK_FALSE(p.start(std::string_view("A\0B", 3)));
+    CHECK_FALSE(p.start(std::string_view(std::string(kClipboardPasteMaxChars + 1, 'x'))));
+    CHECK(p.empty());
+    REQUIRE(p.start(std::string_view("ABC")));
+    REQUIRE(p.next());
+    p.cancel();
+    CHECK(p.empty());
+    REQUIRE(p.start(std::string_view("\r\n")));
+    CHECK(p.empty());
+}
+
+TEST_CASE("clipboard paste: keyboard positions generate explicit Shift without host actions") {
+    for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        Set3Keyboard k(type);
+        k.power_on();
+        drain(k);
+        std::string error;
+        REQUIRE(k.set_host_keymap("pcomm", true, error));
+        const auto upper = paste_stroke('A'), lower = paste_stroke('a'), star = paste_stroke('*');
+        REQUIRE(k.paste_key(upper.hid, upper.shift));
+        CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+        REQUIRE(k.paste_key(lower.hid, lower.shift));
+        CHECK(drain(k) == Bytes{0x1c});
+        REQUIRE(k.paste_key(star.hid, star.shift));
+        CHECK(drain(k) == Bytes{0x12, 0x3e, 0xf0, 0x12});
+        k.advance_us(1000000);
+        CHECK(drain(k).empty());
+
+        // An application shortcut releases held Ctrl without Enter or Reset.
+        for (uint32_t hid : {0xe0u, 0xe4u}) {
+            k.host_key(HostKeyEvent{hid, true, ""});
+            k.host_key(HostKeyEvent{hid, false, "", true});
+            CHECK(drain(k).empty());
+        }
+        // A real Right Ctrl tap still performs Enter.
+        press(k, 0xe4, true);
+        press(k, 0xe4, false);
+        CHECK(drain(k) == Bytes{0x58});
+    }
 }
