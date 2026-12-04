@@ -9,6 +9,8 @@
 #include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
 #include "input/clipboard_paste.hpp"
+#include "frontend/screen_copy.hpp"
+#include <cstring>
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -273,6 +275,10 @@ private:
     void key(UINT msg, WPARAM wp, LPARAM lp);
     void release_keys();
     void paste_clipboard();
+    void copy_screen(bool entire);
+    void select_all_text();
+    ScreenArea selection_area() const;
+    void clear_selection();
     void cancel_paste();
     void paste_next();
     void terminal_key(const char* function);
@@ -343,6 +349,7 @@ private:
     UINT dpi_ = 96;
 
     Framebuffer fb_;
+    ScreenSelection selection_;
     CrtRenderer crt_;
     // Screen burn-in: the one tube of the application (present/burn_in.hpp).
     TubeWear tube_;
@@ -724,7 +731,10 @@ void Win32Frontend::render_now() {
     HWND h = hwnd_.load();
     dirty_ = false;
     last_raster_ = steady::now();
-    emu_->with_machine([&](Machine& m) { render_presented(m, fb_); });
+    emu_->with_machine([&](Machine& m) {
+        render_presented(m, fb_);
+        if (selection_.active() && !selection_.matches(m.screen_text())) clear_selection();
+    });
     const RECT d = display_rect();
     const int dw = std::max(1, int(d.right - d.left)), dh = std::max(1, int(d.bottom - d.top));
     int out_w = 1, out_h = 1;
@@ -776,6 +786,11 @@ void Win32Frontend::paint() {
     } else {
         FillRect(dc, &d, black);
     }
+    if (selection_.active()) {
+        const auto a = selection_.highlight(selection_area());
+        RECT sel{LONG(a.x), LONG(a.y), LONG(a.x + a.w + 0.5), LONG(a.y + a.h + 0.5)};
+        InvertRect(dc, &sel);
+    }
     EndPaint(h, &ps);
 }
 
@@ -787,6 +802,12 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     if (down && (lp & (LPARAM(1) << 30))) return;   // host auto-repeat: the terminal does its own
     // Handle Paste here, not in the accelerator table: only the terminal
     // receives it, and the auto-repeat check above prevents restarting paste.
+    if (down && (wp == 'C' || wp == 'A') && GetKeyState(VK_CONTROL) < 0 &&
+        GetKeyState(VK_SHIFT) < 0 && GetKeyState(VK_MENU) >= 0) {
+        if (wp == 'C') copy_screen(false);
+        else select_all_text();
+        return;
+    }
     if (down && wp == 'V' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 &&
         GetKeyState(VK_MENU) >= 0) {
         paste_clipboard();
@@ -804,6 +825,7 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     if (!hid) return;
     if (down) {
         cancel_paste();
+        if (!host_modifier_bit(hid)) clear_selection();
         if (!held_.insert(hid).second) return;
     } else if (!held_.erase(hid)) {
         return;   // never sent down (AltGr's fake Ctrl, a key pressed before focus)
@@ -854,7 +876,55 @@ static std::optional<std::wstring> clipboard_text(HWND owner) {
     return std::wstring(chars, end);
 }
 
+ScreenArea Win32Frontend::selection_area() const {
+    return text_area(fb_, {double(img_rect_.left), double(img_rect_.top),
+                           double(img_rect_.right - img_rect_.left), double(img_rect_.bottom - img_rect_.top)});
+}
+
+void Win32Frontend::clear_selection() {
+    if (!selection_.active()) return;
+    selection_.clear();
+    RECT d = display_rect();
+    InvalidateRect(hwnd_.load(), &d, FALSE);
+}
+
+void Win32Frontend::select_all_text() {
+    release_keys();
+    const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+    const bool ok = selection_.select_all(snapshot);
+    RECT d = display_rect();
+    InvalidateRect(hwnd_.load(), &d, FALSE);
+    if (!ok) error_box(hwnd_.load(), "Screen text is unavailable.");
+}
+
+void Win32Frontend::copy_screen(bool entire) {
+    release_keys();
+    const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+    const auto text = screen_copy_text(snapshot, entire ? nullptr : &selection_);
+    HWND h = hwnd_.load();
+    if (!text) { error_box(h, "Screen text is unavailable."); return; }
+    // CF_UNICODETEXT uses CRLF and a NUL terminator.
+    std::string lines;
+    for (char c : *text) {
+        if (c == '\n') lines += '\r';
+        lines += c;
+    }
+    const auto wide = widen(lines);
+    const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!data) { error_box(h, "Cannot allocate clipboard text."); return; }
+    void* dest = GlobalLock(data);
+    if (!dest) { GlobalFree(data); error_box(h, "Cannot lock clipboard text."); return; }
+    std::memcpy(dest, wide.c_str(), bytes);
+    GlobalUnlock(data);
+    if (!OpenClipboard(h)) { GlobalFree(data); error_box(h, "Cannot open clipboard."); return; }
+    const bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+    CloseClipboard();
+    if (!ok) { GlobalFree(data); error_box(h, "Cannot copy screen text."); }
+}
+
 void Win32Frontend::paste_clipboard() {
+    clear_selection();
     release_keys();
     HWND h = hwnd_.load();
     const auto text = clipboard_text(h);
@@ -1544,6 +1614,9 @@ void Win32Frontend::command(int id) {
     case ID_FILE_SAVE_AS: save_current(true); break;
     case ID_FILE_DISCONNECT: toggle_connection(); break;
     case ID_FILE_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
+    case ID_EDIT_COPY: copy_screen(false); break;
+    case ID_EDIT_COPY_SCREEN: copy_screen(true); break;
+    case ID_EDIT_SELECT_ALL: select_all_text(); break;
     case ID_EDIT_PASTE: paste_clipboard(); break;
     case ID_EDIT_KEYMAP: edit_keymap(); break;
     case ID_EDIT_SETTINGS: edit_settings(); break;
@@ -1687,6 +1760,35 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_QUIT:
         cur_.modified = false;   // asked to end: no questions
         DestroyWindow(hwnd);
+        return 0;
+    case WM_LBUTTONDOWN: {
+        SetFocus(hwnd);
+        release_keys();
+        const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+        if (selection_.begin(snapshot, selection_area(), short(LOWORD(lp)), short(HIWORD(lp))))
+            SetCapture(hwnd);
+        RECT d = display_rect();
+        InvalidateRect(hwnd, &d, FALSE);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (selection_.dragging()) {
+            selection_.drag(selection_area(), short(LOWORD(lp)), short(HIWORD(lp)));
+            RECT d = display_rect();
+            InvalidateRect(hwnd, &d, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (selection_.dragging()) {
+            selection_.drag(selection_area(), short(LOWORD(lp)), short(HIWORD(lp)));
+            selection_.finish();
+            RECT d = display_rect();
+            InvalidateRect(hwnd, &d, FALSE);
+        }
+        if (GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    case WM_CAPTURECHANGED:
+        selection_.finish();
         return 0;
     case WM_KEYDOWN:
     case WM_KEYUP:
