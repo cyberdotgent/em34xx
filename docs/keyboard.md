@@ -379,8 +379,28 @@ previously typed characters remain. Paste never intentionally overruns the
 keyboard's scan-code buffer. Forced key releases cancel pending tap actions; ordinary Ctrl
 taps retain their normal behavior.
 
-Screen selection/copy, multiline paste, non-US layouts and the developer
-SDL frontend are outside this feature's scope.
+Multiline paste, non-US paste layouts and the developer SDL frontend are
+outside this feature's scope.
+
+### Screen copy
+
+In the Qt and Win32 frontends, drag with the left mouse button to select a
+rectangle of character cells, then use Edit > Copy (Ctrl+Shift+C).
+Cocoa uses Command+C. Copy with no selection, or Edit > Copy Screen,
+copies the whole main display. Select All (Ctrl+Shift+A or Command+A)
+highlights the main display. Typing a terminal key or starting a paste
+clears the selection.
+
+The initial implementation supports the 5250 display controller's 24x80
+and 27x132 modes, interpreting the primary font as US EBCDIC (CCSID 37).
+It reads the current visible character cells under the emulator's machine
+lock. Each row retains all its spaces and the clipboard contains Unicode
+text, with line breaks between rows. Nondisplay cells, control codes and
+alternate-font glyphs are replaced with spaces; the status line is
+excluded. A blanked or dimmed display cannot be copied. Other character
+sets, graphics, 3270/coax displays and the developer SDL frontend are not
+supported by screen copy. This is read-only; it does not edit terminal RAM
+or implement Cut.
 
 ### `tn5250` assignments
 
