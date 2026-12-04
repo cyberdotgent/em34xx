@@ -1790,6 +1790,29 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CAPTURECHANGED:
         selection_.finish();
         return 0;
+    case WM_CONTEXTMENU: {
+        // Only the terminal display, not its toolbar or status bar.
+        // Keyboard context-menu keys belong to the emulated terminal.
+        if (reinterpret_cast<HWND>(wp) != hwnd || lp == LPARAM(-1)) break;
+        POINT at{short(LOWORD(lp)), short(HIWORD(lp))};
+        POINT client = at;
+        ScreenToClient(hwnd, &client);
+        const RECT d = display_rect();
+        if (!PtInRect(&d, client)) break;
+        release_keys();
+        HMENU popup = CreatePopupMenu();
+        if (!popup) return 0;
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY, L"&Copy\tCtrl+Shift+C");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_PASTE, L"&Paste\tCtrl+Shift+V");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_SCREEN, L"Copy &Screen");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_SELECT_ALL, L"Select &All\tCtrl+Shift+A");
+        const UINT chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                           at.x, at.y, 0, hwnd, nullptr);
+        DestroyMenu(popup);
+        if (chosen) command(int(chosen));
+        return 0;
+    }
     case WM_KEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYDOWN:

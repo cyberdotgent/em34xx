@@ -429,6 +429,24 @@ private:
     [super viewDidChangeBackingProperties];
     [self.controller viewResized];
 }
+// AppKit opens this native contextual menu on a secondary click.
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+    (void)event;
+    [self.window makeFirstResponder:self];
+    [self.controller releaseKeys];
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+    auto add = [&](NSString* title, SEL action) {
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title action:action keyEquivalent:@""];
+        item.target = self;
+        [menu addItem:item];
+    };
+    add(@"Copy", @selector(copy:));
+    add(@"Paste", @selector(paste:));
+    [menu addItem:NSMenuItem.separatorItem];
+    add(@"Copy Screen", @selector(copyScreenText:));
+    add(@"Select All", @selector(selectAll:));
+    return menu;
+}
 - (void)mouseDown:(NSEvent*)e {
     [self.window makeFirstResponder:self];
     [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:0];

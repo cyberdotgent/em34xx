@@ -389,7 +389,10 @@ rectangle of character cells, then use Edit > Copy (Ctrl+Shift+C).
 Cocoa uses Command+C. Copy with no selection, or Edit > Copy Screen,
 copies the whole main display. Select All (Ctrl+Shift+A or Command+A)
 highlights the main display. Typing a terminal key or starting a paste
-clears the selection.
+clears the selection. Right-click the terminal display (secondary click on
+macOS) for a native menu with Copy, Paste, Copy Screen and Select All.
+Opening the menu preserves the selection and stops any in-progress paste;
+the menu invokes the same clipboard handlers as Edit.
 
 The initial implementation supports the 5250 display controller's 24x80
 and 27x132 modes, interpreting the primary font as US EBCDIC (CCSID 37).

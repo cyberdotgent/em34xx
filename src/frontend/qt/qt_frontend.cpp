@@ -813,21 +813,50 @@ void MainWindow::build_menus() {
     add_action(file, QStringLiteral("E&xit"), [this] { close(); });
 
     QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
-    a = add_action(edit, QStringLiteral("&Copy"), [this] {
+    QAction* copy = add_action(edit, QStringLiteral("&Copy"), [this] {
         if (!screen_->copy_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
     }, cs(Qt::Key_C));
-    a->setAutoRepeat(false);
-    add_action(edit, QStringLiteral("Copy &Screen"), [this] {
+    copy->setAutoRepeat(false);
+    QAction* copy_screen = add_action(edit, QStringLiteral("Copy &Screen"), [this] {
         if (!screen_->copy_text(true)) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
     });
-    add_action(edit, QStringLiteral("Select &All"), [this] {
+    QAction* select_all = add_action(edit, QStringLiteral("Select &All"), [this] {
         if (!screen_->select_all_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
     }, cs(Qt::Key_A));
-    a = add_action(edit, QStringLiteral("&Paste"), [this] {
+    QAction* paste = add_action(edit, QStringLiteral("&Paste"), [this] {
         if (!screen_->paste_text(QApplication::clipboard()->text()))
             statusBar()->showMessage(QString::fromLatin1(kClipboardPasteError), 5000);
     }, cs(Qt::Key_V));
-    a->setAutoRepeat(false);
+    paste->setAutoRepeat(false);
+
+    // A right click does not move the selection. Use temporary menu items
+    // without registered shortcuts, then trigger the existing Edit action
+    // after the popup has closed and the terminal has its focus back.
+    screen_->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(screen_, &QWidget::customContextMenuRequested, this,
+                     [this, copy, paste, copy_screen, select_all](const QPoint& pos) {
+        screen_->release_keys();
+        QMenu popup;
+        auto item = [&](QAction* source) {
+            QString label = source->text();
+            if (!source->shortcut().isEmpty())
+                label += QStringLiteral("\t") + source->shortcut().toString(QKeySequence::NativeText);
+            return popup.addAction(label);
+        };
+        QAction* c = item(copy);
+        QAction* p = item(paste);
+        popup.addSeparator();
+        QAction* s = item(copy_screen);
+        QAction* all = item(select_all);
+        QAction* chosen = popup.exec(screen_->mapToGlobal(pos));
+        if (isActiveWindow()) screen_->setFocus();
+        if (!chosen) return;
+        if (chosen == c) copy->trigger();
+        else if (chosen == p) paste->trigger();
+        else if (chosen == s) copy_screen->trigger();
+        else if (chosen == all) select_all->trigger();
+    });
+
     edit->addSeparator();
     add_action(edit, QStringLiteral("&Connection Settings..."), [this] { edit_connection(); }, cs(Qt::Key_E));
     a = add_action(edit, QStringLiteral("&Keymap..."), [this] { edit_keymap(); });
