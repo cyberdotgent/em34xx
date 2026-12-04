@@ -615,3 +615,14 @@ TEST_CASE("clipboard paste: keyboard positions generate explicit Shift without h
         CHECK(drain(k) == Bytes{0x58});
     }
 }
+
+
+TEST_CASE("clipboard paste: twinax keyboard interface forwards typing to the keyboard") {
+    KeyboardInterface interface(12000000, KeyboardType::Terminal122, 0xBF, 0xBF);
+    interface.keyboard().power_on();
+    drain(interface.keyboard());
+    KeyboardSink& sink = interface;
+    const auto s = paste_stroke('A');
+    REQUIRE(sink.paste_key(s.hid, s.shift));
+    CHECK(drain(interface.keyboard()) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+}
