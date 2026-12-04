@@ -72,12 +72,19 @@ struct HostKeyEvent {
     uint32_t hid_usage = 0;
     bool pressed = false;
     std::string name;   // for logging only
+    bool cancel_tap = false;   // a forced release must not invoke a tap action
 };
 
 class KeyboardSink {
 public:
     virtual ~KeyboardSink() = default;
     virtual void host_key(const HostKeyEvent& ev) = 0;
+    // Type one US keyboard position with explicit Shift, bypassing host shortcuts.
+    virtual bool paste_key(uint32_t hid, bool shift) {
+        (void)hid;
+        (void)shift;
+        return false;
+    }
     // Press or release the terminal's own key for a function ("attn",
     // "sysrq", "reset"... as host keymap files name them), with the
     // terminal Shift/Alt its legend needs, bypassing the host keymap: what

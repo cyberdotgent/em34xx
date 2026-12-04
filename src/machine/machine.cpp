@@ -184,6 +184,10 @@ void Machine::key_event(const HostKeyEvent& ev) {
     (keyboard_ ? keyboard_ : &fallback_keyboard_)->host_key(ev);
 }
 
+bool Machine::paste_key(uint32_t hid, bool shift) {
+    return keyboard_ && keyboard_->paste_key(hid, shift);
+}
+
 bool Machine::terminal_key(const std::string& function, bool pressed) {
     return keyboard_ && keyboard_->terminal_key(function, pressed);
 }

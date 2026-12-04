@@ -72,6 +72,7 @@ public:
 
     // Host key from the front end.
     void host_key(const HostKeyEvent& ev) override;
+    bool paste_key(uint32_t hid, bool shift) override;
 
     bool terminal_key(const std::string& function, bool pressed) override;
     bool set_host_keymap(const std::string& spec, bool shift_fkeys, std::string& error) override;

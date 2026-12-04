@@ -353,10 +353,20 @@ void Set3Keyboard::command(uint8_t cmd) {
 
 void Set3Keyboard::host_key(const HostKeyEvent& ev) {
     const bool mapped = keymap_.host_key(type_, ev.hid_usage, ev.pressed,
-                                         [this](uint8_t code, bool pressed) { key(code, pressed); });
+                                         [this](uint8_t code, bool pressed) { key(code, pressed); }, ev.cancel_tap);
     if (!mapped)
         TN_LOG("kbd", Debug, "host key %s (HID %02X) has no %s mapping", ev.name.c_str(), ev.hid_usage,
                keyboard_type_name(type_));
+}
+
+bool Set3Keyboard::paste_key(uint32_t hid, bool shift) {
+    const uint8_t code = hid_to_set3(type_, hid);
+    if (!code || !scanning_) return false;
+    const TerminalStroke stroke{code, shift ? ModAction::Press : ModAction::Release, ModAction::Release};
+    const auto emit = [this](uint8_t c, bool down) { key(c, down); };
+    keymap_.stroke(stroke, true, emit);
+    keymap_.stroke(stroke, false, emit);
+    return true;
 }
 
 bool Set3Keyboard::terminal_key(const std::string& function, bool pressed) {
