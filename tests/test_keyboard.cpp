@@ -588,7 +588,9 @@ TEST_CASE("clipboard paste: validate, queue, replace and cancel without Enter") 
 
 TEST_CASE("clipboard paste: keyboard positions generate explicit Shift without host actions") {
     for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
-        Set3Keyboard k(type);
+        uint8_t id1 = 0, id2 = 0;
+        REQUIRE(keyboard_id_bytes(type, "us", id1, id2));
+        Set3Keyboard k(type, id1, id2);
         k.power_on();
         drain(k);
         std::string error;
@@ -625,4 +627,76 @@ TEST_CASE("clipboard paste: twinax keyboard interface forwards typing to the key
     const auto s = paste_stroke('A');
     REQUIRE(sink.paste_key(s.hid, s.shift));
     CHECK(drain(interface.keyboard()) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+}
+
+TEST_CASE("clipboard paste: reserve a complete stroke before queuing bytes") {
+    Set3Keyboard k;
+    k.power_on();
+    drain(k);
+    // Thirteen ordinary makes leave too little space for Shift + A + break.
+    for (size_t i = 0; i < 13; ++i) REQUIRE(k.paste_key(0x04, false));
+    CHECK_FALSE(k.paste_key(0x04, true));
+    CHECK(drain(k) == Bytes(13, 0x1c));
+    // Exactly enough space is accepted, but nothing more.
+    for (size_t i = 0; i < 12; ++i) REQUIRE(k.paste_key(0x04, false));
+    REQUIRE(k.paste_key(0x04, true));
+    CHECK_FALSE(k.paste_key(0x04, false));
+    Bytes expected(12, 0x1c);
+    expected.insert(expected.end(), {0x12, 0x1c, 0xf0, 0x12});
+    CHECK(drain(k) == expected);
+    // Firmware may also require a break for the character.
+    k.host_write(0xf8);
+    drain(k);
+    for (size_t i = 0; i < 4; ++i) REQUIRE(k.paste_key(0x04, false));
+    CHECK_FALSE(k.paste_key(0x04, true));
+    CHECK(k.output_size() == 12);
+    drain(k);
+    REQUIRE(k.paste_key(0x04, true));
+    CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x1c, 0xf0, 0x12});
+}
+
+TEST_CASE("clipboard paste: reject unavailable keyboards without emitting bytes") {
+    for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        uint8_t id1 = 0, id2 = 0;
+        REQUIRE(keyboard_id_bytes(type, "de", id1, id2));
+        Set3Keyboard k(type, id1, id2);
+        k.power_on();
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, true));
+        CHECK(drain(k).empty());
+        REQUIRE(keyboard_id_bytes(type, "us", id1, id2));
+        k.set_id(id1, id2);
+        k.host_write(0xf5);
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, true));
+        CHECK(drain(k).empty());
+        k.host_write(0xf4);
+        drain(k);
+        press(k, 0xe1, true);
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, false));
+        CHECK(drain(k).empty());
+        press(k, 0xe1, false);
+        drain(k);
+        REQUIRE(k.paste_key(0x04, true));
+        CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+    }
+}
+
+TEST_CASE("clipboard paste: bypass custom host key assignments") {
+    Set3Keyboard k;
+    k.power_on();
+    drain(k);
+    auto km = std::make_shared<Keymap>();
+    std::string error;
+    REQUIRE(parse_keymap("base = \"none\"\n[[map]]\nhost = \"a\"\nto = \"enter\"\n",
+                         "paste-test.toml", true, *km, error));
+    k.set_keymap(km);
+    press(k, 0x04, true);
+    press(k, 0x04, false);
+    const auto normal = drain(k);
+    REQUIRE_FALSE(normal.empty());
+    CHECK(normal[0] != 0x1c);
+    REQUIRE(k.paste_key(0x04, false));
+    CHECK(drain(k) == Bytes{0x1c});
 }
