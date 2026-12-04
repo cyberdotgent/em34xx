@@ -11,6 +11,7 @@
 #include "config/settings.hpp"
 #include "config/user_dirs.hpp"
 #include "em34xx_version.h"
+#include "input/clipboard_paste.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -367,6 +368,9 @@ private:
 - (void)keyEvent:(NSEvent*)e down:(bool)down;
 - (void)flagsEvent:(NSEvent*)e;
 - (void)releaseKeys;
+- (void)pasteClipboard;
+- (void)cancelPaste;
+- (void)pasteTick;
 - (void)viewResized;
 - (void)drawPicture:(NSRect)dirty inView:(NSView*)view;
 @property bool quitting;
@@ -382,6 +386,10 @@ private:
 - (BOOL)resignFirstResponder {
     [self.controller releaseKeys];
     return YES;
+}
+- (void)paste:(id)sender {
+    (void)sender;
+    [self.controller pasteClipboard];
 }
 - (void)keyDown:(NSEvent*)e {
     [self.controller keyEvent:e down:true];
@@ -437,6 +445,8 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     NSToolbarItem* _connectionItem;
     NSTimer* _statusTimer;
     NSTimer* _rasterTimer;
+    NSTimer* _pasteTimer;
+    ClipboardPaste _paste;
 
     Framebuffer _fb;
     CrtRenderer _crt;
@@ -858,6 +868,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 
 - (void)sendKey:(uint32_t)hid down:(bool)down {
     if (down) {
+        [self cancelPaste];
         if (!_held.insert(hid).second) return;
     } else if (!_held.erase(hid)) {
         return;   // never sent down (a key pressed before the focus came)
@@ -902,6 +913,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 }
 
 - (void)releaseKeys {
+    [self cancelPaste];
     if (_held.empty() || !_emu) return;
     const std::set<uint32_t> held = _held;
     _held.clear();
@@ -910,13 +922,54 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             HostKeyEvent ev;
             ev.hid_usage = hid;
             ev.pressed = false;
+            ev.cancel_tap = true;
             ev.name = host_key_name(hid);
             m.key_event(ev);
         }
     });
 }
 
+- (void)cancelPaste {
+    [_pasteTimer invalidate];
+    _pasteTimer = nil;
+    _paste.cancel();
+}
+
+- (void)pasteClipboard {
+    guarded([&] {
+        [self releaseKeys];
+        if (!_emu || !_win.isKeyWindow || _win.firstResponder != _view || _win.attachedSheet) return;
+        NSString* text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+        if (!text) return;
+        NSData* bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+        if (!bytes || !bytes.length) return;
+        if (!_paste.start(std::string_view(static_cast<const char*>(bytes.bytes), bytes.length))) {
+            error_alert(_win, kClipboardPasteError);
+            return;
+        }
+        if (_paste.empty()) return;
+        __weak EMMainController* weak = self;
+        _pasteTimer = [NSTimer timerWithTimeInterval:double(kClipboardPasteIntervalMs) / 1000.0
+                                            repeats:YES
+                                              block:^(NSTimer*) { [weak pasteTick]; }];
+        [NSRunLoop.mainRunLoop addTimer:_pasteTimer forMode:NSDefaultRunLoopMode];
+    });
+}
+
+- (void)pasteTick {
+    guarded([&] {
+        if (!_emu || !_win.isKeyWindow || _win.firstResponder != _view || _win.attachedSheet) {
+            [self cancelPaste];
+            return;
+        }
+        const auto s = _paste.next();
+        if (!s || !_emu->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); }) || _paste.empty())
+            [self cancelPaste];
+    });
+}
+
 - (void)terminalKey:(const char*)function {
+    [self cancelPaste];
     const bool ok = _emu->with_machine([&](Machine& m) {
         if (!m.terminal_key(function, true)) return false;
         m.terminal_key(function, false);
@@ -1781,7 +1834,7 @@ void CocoaFrontend::changed() {
     [file addItem:NSMenuItem.separatorItem];
     [self add:@"Connection Settings…" action:@selector(editConnection:) key:@"i" to:file];
 
-    // Standard editing commands, for the text fields of the dialogs.
+    // Standard editing commands: Paste also reaches the terminal view.
     NSMenu* edit = [self menu:@"Edit" in:bar];
     [self add:@"Undo" action:@selector(undo:) key:@"z" to:edit];
     [self add:@"Redo" action:@selector(redo:) key:@"Z" to:edit];
