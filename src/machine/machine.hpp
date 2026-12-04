@@ -189,6 +189,7 @@ public:
     // The display device's raw frame; present/display_profile.hpp applies
     // the display subtype (render_presented).
     void render(Framebuffer& fb);
+    ScreenText screen_text() const;
     void key_event(const HostKeyEvent& ev);
     bool paste_key(uint32_t hid, bool shift);
     // KeyboardSink::terminal_key / set_host_keymap on the model's keyboard;

@@ -280,6 +280,31 @@ uint8_t DisplayController::mem(uint32_t addr) const {
     return bus_.peek8(addr);
 }
 
+ScreenText DisplayController::screen_text() const {
+    if (!enabled() || (regs_[kRegDim] & kDimData)) return {};
+    const Geometry g = geometry();
+    // Limit clipboard extraction to the known text modes, not POST/test
+    // timings or a half-programmed display controller.
+    if (!((g.cols == 80 && g.rows == 24) || (g.cols == 132 && g.rows == 27)) ||
+        g.status_rows > 1) return {};
+    ScreenText out;
+    out.cols = g.cols;
+    out.rows = g.rows;
+    out.raster_rows = g.rows + g.status_rows;
+    out.cells.assign(size_t(g.rows) * size_t(g.cols), 0x40);
+    for (size_t i = 0; i < out.cells.size(); ++i) {
+        const uint32_t cell = g.main_start + uint32_t(i) * 3;
+        if (cell + 2 >= kCharGenBase) return {};
+        const auto l = decode_attr(bus_.peek8(cell + 1), bus_.peek8(cell + 2), colour_, layout_.cells);
+        // The alternate font contains graphics/status glyphs, not a known
+        // text code page. Never expose hidden fields or control codes.
+        if (l.hidden || l.font2) continue;
+        const uint8_t code = bus_.peek8(cell);
+        if (code >= 0x40 && code < 0xff) out.cells[i] = code;
+    }
+    return out;
+}
+
 void DisplayController::draw_row(Framebuffer& fb, uint32_t addr, int y0, int cols, int cell_w,
                               int cell_h, int cursor_col, bool blink_phase) {
     const bool colour = colour_;

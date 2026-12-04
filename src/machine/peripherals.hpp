@@ -53,12 +53,25 @@ struct Framebuffer {
     uint32_t* row(int y) { return pixels.data() + size_t(y) * size_t(width); }
 };
 
+// Visible 5250 character cells, in row-major EBCDIC order. The display
+// device must replace hidden/non-text cells with blanks before exposing them.
+// The status rows are omitted, but raster_rows includes them for hit testing.
+struct ScreenText {
+    int cols = 0, rows = 0, raster_rows = 0;
+    std::vector<uint8_t> cells;
+    bool valid() const {
+        return cols > 0 && rows > 0 && raster_rows >= rows &&
+               cells.size() == size_t(cols) * size_t(rows);
+    }
+};
+
 // Implemented by a model's display hardware.
 class DisplaySource {
 public:
     virtual ~DisplaySource() = default;
     // Render the current screen into fb (resizing it if needed).
     virtual void render(Framebuffer& fb) = 0;
+    virtual ScreenText screen_text() const { return {}; }
     // A value that changes whenever the picture changes over time without
     // a memory or register write (character or cursor blink phase). Writes
     // are tracked separately (Bus::observe_writes), so a device that never

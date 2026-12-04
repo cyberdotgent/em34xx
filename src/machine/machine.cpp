@@ -180,6 +180,10 @@ void Machine::render(Framebuffer& fb) {
     (display_ ? display_ : &fallback_display_)->render(fb);
 }
 
+ScreenText Machine::screen_text() const {
+    return display_ ? display_->screen_text() : ScreenText{};
+}
+
 void Machine::key_event(const HostKeyEvent& ev) {
     (keyboard_ ? keyboard_ : &fallback_keyboard_)->host_key(ev);
 }
