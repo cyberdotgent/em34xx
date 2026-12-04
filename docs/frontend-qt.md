@@ -226,7 +226,12 @@ accepts `ShortcutOverride` for everything but the window's Ctrl+Shift
 accelerators, so Alt does not open the menus, and it handles key events
 before `QWidget::event` so Tab does not move the focus. Keys that are down
 are released when the screen or the window loses the focus and before a
-menu command runs.
+menu command runs. Forced releases do not invoke tap actions such as Enter
+or Reset.
+
+**Edit > Paste (Ctrl+Shift+V)** types clipboard text into the terminal.
+See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
+pacing and limitations.
 
 ## Ending
 
