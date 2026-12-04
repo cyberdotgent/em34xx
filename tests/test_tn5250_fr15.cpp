@@ -572,6 +572,46 @@ TEST_CASE("FR 15.8: an IC order in WRITE ERROR CODE forgets the field that was b
     CHECK(h.e.indicators().error == ErrorState::None);
 }
 
+TEST_CASE("FR 15.6.6: a cursor the host moves out of the field being keyed ends it, whichever key comes next") {
+    // Field 1: mandatory fill, 4 positions at 2,2. Field 2: 2 positions at 3,2.
+    const Bytes screen{0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+                       0x01, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                       0x11, 0x02, 0x01, 0x1D, 0x40, 0x07, 0x20, 0x00, 0x04,
+                       0x11, 0x03, 0x01, 0x1D, 0x40, 0x00, 0x20, 0x00, 0x02};
+    SUBCASE("a cursor key") {
+        Host h;
+        h.write(screen);
+        h.type("AB");                                 // field 1 is active and unfilled
+        h.write({0x04, 0x11, 0x00, 0x00, 0x14, 0x0A, 0x0A});   // WTD, MC 10,10
+        REQUIRE(h.out.empty());
+        CHECK(h.e.key_function(Key::CursorRight) == KeyResult::Accepted);
+        CHECK(h.e.indicators().error == ErrorState::None);
+        CHECK(h.e.cursor_row() == 9);
+        CHECK(h.e.cursor_col() == 10);
+    }
+    SUBCASE("a data key in another field") {
+        Host h;
+        h.write(screen);
+        h.type("AB");
+        h.write({0x04, 0x11, 0x00, 0x00, 0x14, 0x03, 0x02});   // WTD, MC to field 2
+        REQUIRE(h.out.empty());
+        h.type("X");
+        CHECK(h.e.indicators().error == ErrorState::None);
+        // Field 2 is now the one being keyed; field 1 is not checked again.
+        CHECK(h.e.key_function(Key::CursorUp) == KeyResult::Accepted);
+        CHECK(h.e.indicators().error == ErrorState::None);
+    }
+    SUBCASE("a cursor the host leaves inside the field keeps it active") {
+        Host h;
+        h.write(screen);
+        h.type("AB");
+        h.write({0x04, 0x11, 0x00, 0x00, 0x14, 0x02, 0x03});   // WTD, MC 2,3: still in field 1
+        REQUIRE(h.out.empty());
+        CHECK(h.e.key_function(Key::CursorDown) == KeyResult::Error);
+        CHECK(h.e.indicators().error_code == kErrMandatoryFill);
+    }
+}
+
 TEST_CASE("FR 15.6.12.2: a signed numeric self-check field is checked up to 32 digits") {
     auto errors = [](uint8_t len) {
         int n = 0;

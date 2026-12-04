@@ -179,6 +179,7 @@ private:
     void set_ch(int addr, uint8_t ch);
     void set_ext(int addr, uint8_t primary, uint8_t color);
     void set_cursor(int addr);
+    void host_set_cursor(int addr);   // set_cursor, and end the field being keyed if it left it
     void refresh_attrs();
     void changed() { ++generation_; }
     int size() const { return rows_ * cols_; }

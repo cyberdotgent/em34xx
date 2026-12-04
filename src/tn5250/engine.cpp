@@ -258,6 +258,23 @@ void Engine::set_cursor(int addr) {
     }
 }
 
+void Engine::host_set_cursor(int addr) {
+    set_cursor(addr);
+    // A cursor the host takes out of the field being keyed ends that field
+    // without its exit checks, so the next key is judged by where the
+    // cursor is now, whichever key it is. FR 15.6.6 lets the host move the
+    // cursor in any keyboard state but does not say what becomes of the
+    // keystroke state; this follows WRITE ERROR CODE's IC order (FR 15.8,
+    // "all past knowledge of processing at the former cursor location
+    // disappears") [design]. A cursor left inside the field keeps it active.
+    if (active_field_ < 0) return;
+    const int fi = field_index_at(active_field_);
+    if (fi < 0 || cursor_ < fields_[size_t(fi)].start || cursor_ >= fields_[size_t(fi)].end()) {
+        active_field_ = -1;
+        fer_wait_ = false;
+    }
+}
+
 void Engine::refresh_attrs() {
     uint8_t cur = 0x20;
     for (int a = 0; a < size(); ++a) {
@@ -622,11 +639,11 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
         } else if (locked_) {
             locked_ = false;
             pending_aid_ = 0;
-            if (!(cc1 & 0x40)) set_cursor(home_address());
+            if (!(cc1 & 0x40)) host_set_cursor(home_address());
             changed();
         }
     }
-    if (cursor_order >= 0) set_cursor(cursor_order);
+    if (cursor_order >= 0) host_set_cursor(cursor_order);
     if (cc1 & 0x20) blink_ = false;
     if (cc1 & 0x10) blink_ = true;
     if (cc1 & 0x04) ++alarms_;
