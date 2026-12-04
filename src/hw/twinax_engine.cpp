@@ -66,8 +66,47 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     if (c.new_byte2) {
         c.level = !c.level;
         c.new_byte2 = false;
+        c.held = true;
+        c.carried = false;
+        c.acked = false;
     }
     const bool busy = c.busy || pending(ch) != 0;
+    // A byte the firmware posts (control bit 4) goes out until the
+    // controller acknowledges a response that carried it: ACK (bit 5) in a
+    // poll confirms the previous response, so a response the controller
+    // threw away (line parity error, exception) or never received is not
+    // acknowledged and the byte goes out again. After that the station
+    // answers 00 at the same level while the register still holds that
+    // byte [hypothesis]. The firmware clears the byte itself, but only some
+    // 100 ms later [observed, 3487 firmware], and the 2661's code takes
+    // every non-zero byte it is handed as a keystroke: polled faster than
+    // that, it took one key dozens of times [observed]. A byte the firmware
+    // writes without posting it, once the posted one has gone out, reads as
+    // the register holds it; one written after a post but before the poll
+    // that first sends it is the posted byte, since the poll program loads
+    // the register only when that poll arrives. Loop-back reads the
+    // register as it is. So does a printer session: the 3477 and 3487
+    // firmware post its status (10, print complete) about every other poll
+    // while it holds [observed], and a printer's byte 2 is a status, not a
+    // keystroke [doc PAI 3.5.1.1.2]; under the rule above it read 10 and 00
+    // by turns. A printer session is one whose poll loads register 5 with
+    // bit 0 set: 0B for the 3477's printer on the second channel, 43 for the
+    // 3487's on the third; every display session seen loads it clear (02,
+    // 06, and 0A for the 3477's second display) [observed; that bit 0 means
+    // "printer" is a hypothesis].
+    //
+    // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the third
+    // channel: its poll program loads 2002A [observed]).
+    const uint8_t byte2 = reg_[ch == 2 ? 0x0A : 7 + ch];
+    const bool printer = (reg_[5] & 0x01) != 0;
+    if ((cmd & 0x20) && c.carried) {
+        c.held = false;
+        c.acked = true;
+        c.acked_byte = c.carried_byte;
+    }
+    c.carried = false;
+    if (c.acked && byte2 != c.acked_byte) c.acked = false;   // changed without a post
+    const bool show = wrap_ || !c.acked;
     const uint8_t status = uint8_t((busy ? 0x80 : 0) | (c.lpe ? 0x40 : 0) | (c.toggle ? 0x20 : 0) |
                                    (reg_[6] & 0x1E) | (c.level ? 0x01 : 0));
     c.toggle = !c.toggle;
@@ -80,9 +119,11 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     const uint8_t two_frames = ch_.size() > 2 ? 0x4C : 0x0C;
     if (reg_[5] & two_frames) {
         resp.push_back(TwinaxFrame{status, c.address});
-        // Byte 2 from register 7 (channel 0), 8 (channel 1) or 0A (the
-        // third channel: its poll program loads 2002A [observed]).
-        resp.push_back(TwinaxFrame{reg_[ch == 2 ? 0x0A : 7 + ch], 7});
+        resp.push_back(TwinaxFrame{show ? byte2 : uint8_t(0), 7});
+        if (c.held && !wrap_ && !printer) {
+            c.carried = true;
+            c.carried_byte = byte2;
+        }
     } else {
         resp.push_back(TwinaxFrame{status, 7});
     }
@@ -152,7 +193,14 @@ TwinaxMessage TwinaxEngine::run_program(unsigned ch, const TwinaxMessage& msg, u
             reg_[1] = uint8_t(addr >> 8);
             reg_[2] = uint8_t(count);
             reg_[3] = uint8_t(count >> 8);
-            c.busy = true;
+            // Receiving leaves the station busy until the firmware has taken
+            // the data and writes control bit 7. Sending does not: the
+            // firmware never writes that bit after an Activate Read
+            // [observed, 3477 and 3487 firmware], and a controller that waits
+            // for not-busy before its next command (the 2661's code does)
+            // would wait out its limit after every read [observed, 3487, with
+            // busy set here].
+            if (op & 0x02) c.busy = true;
             continue;
         }
         case 0xC:

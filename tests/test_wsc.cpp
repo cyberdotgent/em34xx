@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -165,6 +166,8 @@ TEST_CASE("queue loads and message framing") {
     CHECK(make_message({cmd::ReadDeviceId}, 2).front().address == 2);   // single frame: station address
     CHECK(make_poll(1, false).front().data == 0x30);
     CHECK(make_poll(1, true).front().data == 0x70);
+    CHECK(make_poll(1, false, false).front().data == 0x10);
+    CHECK(make_poll(1, true, false).front().data == 0x50);
     // WCD with a second byte sets "byte 2 follows".
     CHECK(QueueLoad().write_control(0x00, 0x0A).bytes() == std::vector<uint8_t>{0x05, 0x40, 0x0A});
 }
@@ -704,10 +707,21 @@ TEST_CASE("recovery after no response and power cycle") {
     REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
 
     // A couple of missed responses are retried without losing the station.
+    const size_t mark = b.sent.size();
     f.drop_responses(2);
     b.run_for(100 * kMs);
     CHECK(d.lost_count == 0);
     CHECK(b.host->station(0)->state() == StationState::Online);
+    // A response lost on the line is not acknowledged: the polls after each
+    // miss leave ACK off, and the one after a clean response sets it again.
+    std::vector<uint8_t> p;
+    for (size_t i = mark; i < b.sent.size(); ++i)
+        if (b.sent[i].size() == 1 && (b.sent[i][0].data & 0x9F) == 0x10) p.push_back(b.sent[i][0].data);
+    REQUIRE(p.size() >= 4);
+    CHECK(p[0] == 0x30);   // the poll whose response was lost
+    CHECK(p[1] == 0x10);   // lost as well
+    CHECK(p[2] == 0x10);   // answered
+    CHECK(p[3] == 0x30);
 
     f.set_powered(false);
     REQUIRE(b.run_until([&] { return d.lost_count == 1; }));
@@ -729,10 +743,29 @@ TEST_CASE("exception and line parity recovery repaint the screen") {
     d.put(4, 4, "DATA");
     REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
 
+    // The polls the controller sent from a point on, by command byte.
+    const auto polls_since = [&](size_t from) {
+        std::vector<uint8_t> out;
+        for (size_t i = from; i < b.sent.size(); ++i)
+            if (b.sent[i].size() == 1 && (b.sent[i][0].data & 0x9F) == 0x10) out.push_back(b.sent[i][0].data);
+        return out;
+    };
+    // A poll acknowledges a response that arrived clean.
+    CHECK(polls_since(0).back() == 0x30);
+
+    size_t mark = b.sent.size();
     f.latch_exception(0x0A);   // overrun reported in the next poll
     REQUIRE(b.run_until([&] { return b.host->station(0)->counters().exceptions == 1; }));
     REQUIRE(b.run_until([&] { return f.exception() == 0 && screen_matches(f, d.screen); }));
+    REQUIRE(b.run_until([&] { return polls_since(mark).size() >= 3; }));
+    // The response with the exception was thrown away: the next poll does
+    // not acknowledge it, later ones do again.
+    std::vector<uint8_t> p = polls_since(mark);
+    CHECK(p[0] == 0x30);   // the poll that drew the exception
+    CHECK(p[1] == 0x10);
+    CHECK(p.back() == 0x30);
 
+    mark = b.sent.size();
     f.inject_parity_error();   // the next queue load is lost on the wire
     d.put(8, 0, "AFTER LPE");
     REQUIRE(b.run_until([&] { return b.host->station(0)->counters().parity_errors >= 1; }));
@@ -741,6 +774,65 @@ TEST_CASE("exception and line parity recovery repaint the screen") {
     }));
     CHECK(f.cell(8, 0) == ebcdic('A'));
     CHECK(d.lost_count == 0);
+    // After the parity error: reset LPE without ACK, never with it.
+    p = polls_since(mark);
+    CHECK(std::count(p.begin(), p.end(), uint8_t(0x50)) >= 1);
+    CHECK(std::count(p.begin(), p.end(), uint8_t(0x70)) == 0);
+    CHECK(p.back() == 0x30);
+}
+
+// A key whose response the controller throws away (exception, line parity
+// error) or never receives arrives once all the same: the next poll does not
+// acknowledge that response, so the station sends the key again.
+namespace {
+struct KeyBench {
+    Bench b{{display_at(0)}};
+    FakeStation f{0};
+    TestDisplay d;
+    KeyBench() {
+        b.plug(f);
+        b.host->station(0)->attach_display(&d);
+        REQUIRE(b.run_until([&] { return d.ready_count == 1; }));
+        d.set_cursor(3 * 80 + 5);
+        d.put(4, 4, "DATA");
+        REQUIRE(b.run_until([&] { return screen_matches(f, d.screen); }));
+        b.run_for(100 * kMs);
+    }
+    void check_one_a() {
+        REQUIRE(b.run_until([&] {
+            return b.host->station(0)->state() == StationState::Online && screen_matches(f, d.screen);
+        }));
+        b.run_for(500 * kMs);
+        CHECK(b.host->station(0)->counters().keys == 1);
+        REQUIRE(d.actions.size() == 1);
+        CHECK(d.actions[0].ebcdic == 0x81);   // a
+    }
+};
+}   // namespace
+
+TEST_CASE("a key in a response with an exception arrives once") {
+    KeyBench k;
+    k.f.press(0x1C);
+    k.f.latch_exception(0x0A);   // the poll that shows the key reports it too
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().exceptions >= 1; }));
+    k.check_one_a();
+}
+
+TEST_CASE("a key in a response after a line parity error arrives once") {
+    KeyBench k;
+    k.f.inject_parity_error();   // the next queue load is lost on the wire
+    k.d.put(8, 0, "LPE");
+    k.f.press(0x1C);
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().parity_errors >= 1; }));
+    k.check_one_a();
+}
+
+TEST_CASE("a key in a response lost on the line arrives once") {
+    KeyBench k;
+    k.f.press(0x1C);
+    k.f.lose_poll_responses(1);   // the poll that shows the key gets no answer
+    REQUIRE(k.b.run_until([&] { return k.b.host->station(0)->counters().no_responses >= 1; }));
+    k.check_one_a();
 }
 
 TEST_CASE("a station reset while online is rediscovered") {

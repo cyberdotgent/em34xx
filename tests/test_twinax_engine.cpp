@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <initializer_list>
 #include <memory>
+#include <utility>
 
 using namespace em34xx;
 
@@ -104,15 +105,165 @@ TEST_CASE("twinax engine: poll is answered from the descriptor") {
     r.desc(0, 0x0A, 0x06);
     r.desc(0, 0x0C, 0x00);
     r.desc(0, 0x0D, 0x45);
+    r.eng->write_control(0, 0x10);   // the firmware posts the byte
     resp = r.send(poll(2));
     REQUIRE(resp.size() == 2);
     CHECK(resp[0].address == 2);
     CHECK((resp[0].data & 0x9E) == 0);
     CHECK(resp[1].data == 0x45);
     CHECK(resp[1].address == 7);
+    // The next poll's ACK confirms the response that carried the byte: 00 at
+    // the same level from then on.
+    r.req = 0;
+    const TwinaxMessage after = r.send(poll(2));
+    CHECK(after[1].data == 0x00);
+    CHECK(((after[0].data ^ resp[0].data) & 0x01) == 0);
+    // A poll without ACK leaves the next byte in place.
+    r.req = 0;
+    r.eng->write_control(0, 0x10);
+    CHECK(r.send(poll(2, 0x10))[1].data == 0x45);
+    r.req = 0;
+    CHECK(r.send(poll(2, 0x10))[1].data == 0x45);
 
     // Messages for other addresses get no response.
     CHECK(r.send(poll(3)).empty());
+}
+
+TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknowledged") {
+    Rig r;
+    r.desc(0, 0x0A, 0x06);
+    r.desc(0, 0x0C, 0x00);
+    r.desc(0, 0x0D, 0x45);
+    const auto byte2 = [&](uint8_t cmd = 0x30) {
+        r.req = 0;
+        return r.send(poll(2, cmd))[1].data;
+    };
+
+    SUBCASE("ACK confirms the previous response, not the one it asks for") {
+        r.eng->write_control(0, 0x10);
+        CHECK(byte2() == 0x45);   // its ACK is for an earlier response
+        CHECK(byte2() == 0x00);   // this ACK confirms the response that carried it
+        CHECK(byte2() == 0x00);
+    }
+    SUBCASE("a response the controller threw away is not acknowledged") {
+        r.eng->write_control(0, 0x10);
+        CHECK(byte2() == 0x45);       // lost: line parity error, exception
+        CHECK(byte2(0x10) == 0x45);   // no ACK: the key goes out again
+        CHECK(byte2(0x50) == 0x45);   // reset-LPE poll without ACK, the same
+        CHECK(byte2() == 0x00);
+    }
+    SUBCASE("a response answered busy carries it too") {
+        r.eng->write_control(0, 0x10);
+        r.req = 0x02;   // an event the firmware has not taken: busy
+        TwinaxMessage resp = r.send(poll(2));
+        CHECK((resp[0].data & 0x80) != 0);
+        CHECK(resp[1].data == 0x45);
+        r.req = 0x02;
+        resp = r.send(poll(2));   // its ACK confirms the busy response
+        CHECK((resp[0].data & 0x80) != 0);
+        CHECK(resp[1].data == 0x00);
+        CHECK(byte2() == 0x00);
+    }
+    SUBCASE("a byte the firmware never posts reads as the register holds it") {
+        r.desc(0, 0x0D, 0x81);   // no control bit 4
+        for (int i = 0; i < 4; ++i) CHECK(byte2() == 0x81);
+    }
+    SUBCASE("a byte written without a post after an acknowledged one reads as held") {
+        r.eng->write_control(0, 0x10);
+        CHECK(byte2() == 0x45);
+        CHECK(byte2() == 0x00);   // acknowledged
+        r.desc(0, 0x0D, 0x81);    // no control bit 4
+        for (int i = 0; i < 3; ++i) CHECK(byte2() == 0x81);
+        r.desc(0, 0x0D, 0x45);    // the acknowledged value again, still unposted
+        CHECK(byte2() == 0x45);
+    }
+    SUBCASE("a byte written after a post but before its first poll is the posted byte") {
+        // The poll program loads the register when the poll arrives, so the
+        // post sends what the register holds then.
+        r.eng->write_control(0, 0x10);
+        r.desc(0, 0x0D, 0x81);    // no control bit 4
+        CHECK(byte2() == 0x81);
+        CHECK(byte2() == 0x00);   // acknowledged like any posted byte
+        CHECK(byte2() == 0x00);
+    }
+    SUBCASE("loop-back reads the register as it is") {
+        r.eng->write_control(0, 0x10);
+        r.eng->set_wrap(true);
+        for (int i = 0; i < 3; ++i) {
+            r.req = 0;
+            r.eng->inject(poll(2), false);
+            CHECK(r.eng->loopback_latch() == 0x45);
+        }
+    }
+}
+
+TEST_CASE("twinax engine: a printer session (register 5 bit 0) on the second channel reads byte 2 as held") {
+    // The 3477 in Display-Printer mode: the printer is on the second channel,
+    // whose poll loads register 5 with 0B; a second display loads 0A
+    // [observed].
+    Rig r;
+    r.desc(1, 0x0C, 0x00);
+    r.desc(1, 0x0D, 0x10);   // print complete
+    const auto byte2 = [&]() {
+        r.req = 0;
+        const TwinaxMessage resp = r.send(poll(5, 0x30));
+        REQUIRE(resp.size() == 2);
+        return resp[1].data;
+    };
+    SUBCASE("printer: 10 on every poll, ACK or not, as the firmware re-posts it") {
+        r.desc(1, 0x0A, 0x0B);
+        r.eng->write_control(1, 0x10);
+        for (int i = 0; i < 3; ++i) CHECK(byte2() == 0x10);
+        r.eng->write_control(1, 0x10);
+        CHECK(byte2() == 0x10);
+        CHECK(byte2() == 0x10);
+    }
+    SUBCASE("display: the ACK rule") {
+        r.desc(1, 0x0A, 0x0A);
+        r.eng->write_control(1, 0x10);
+        CHECK(byte2() == 0x10);
+        CHECK(byte2() == 0x00);
+    }
+}
+
+TEST_CASE("twinax engine: the third channel (the printer's) reads byte 2 as held") {
+    Rig r(3);
+    // The third channel's poll program as the 3487 installs it
+    // (kLinkLayout3486.third_programs, class 80 = program 2): byte 2 in
+    // register 0A [observed].
+    const uint8_t prog[] = {0x5A, 0x25, 0x5D, 0x2A, 0x5C, 0x26, 0x58, 0x24, 0xC0, 0x5F, 0x3B, 0x84};
+    for (size_t i = 0; i < sizeof prog; ++i) r.bus.poke8(uint32_t(0x200 + 32 * 2 + i), prog[i]);
+    r.eng->set_station_address(2, 6);
+    r.eng->set_channel_enabled(2, true);
+    r.desc(2, 0x0A, 0x43);
+    r.desc(2, 0x0C, 0x00);
+    r.desc(2, 0x0D, 0x10);   // print complete
+    const auto poll_byte2 = [&](uint8_t cmd = 0x30) {
+        r.req = 0;
+        const TwinaxMessage resp = r.send(poll(6, cmd));
+        REQUIRE(resp.size() == 2);
+        return std::make_pair(resp[0].data & 0x01, resp[1].data);
+    };
+    // Posted, then re-posted unchanged, as the 3487 firmware does: every
+    // poll reads 10, ACK or not; each post flips the level.
+    r.eng->write_control(2, 0x10);
+    const auto first = poll_byte2();
+    CHECK(first.second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    r.eng->write_control(2, 0x10);
+    const auto again = poll_byte2();
+    CHECK(again.second == 0x10);
+    CHECK(again.first != first.first);
+    CHECK(poll_byte2().second == 0x10);
+    // Printing: 00, then print complete again.
+    r.desc(2, 0x0D, 0x00);
+    r.eng->write_control(2, 0x10);
+    CHECK(poll_byte2().second == 0x00);
+    r.desc(2, 0x0D, 0x10);
+    r.eng->write_control(2, 0x10);
+    CHECK(poll_byte2().second == 0x10);
+    CHECK(poll_byte2().second == 0x10);
 }
 
 TEST_CASE("twinax engine: activate write and read move data by DMA") {
@@ -151,6 +302,8 @@ TEST_CASE("twinax engine: activate write and read move data by DMA") {
     CHECK(resp[2].address == 7);
     CHECK(r.desc16(0, 0) == 0x3103);
     CHECK((r.req & 0x04) != 0);
+    // Sending leaves the station ready: the firmware does not drop busy after a read.
+    CHECK_FALSE(r.eng->busy(0));
 
     // An activate with nothing armed is invalid.
     r.req = 0;
@@ -309,6 +462,8 @@ TEST_CASE("twinax engine: the two channels are independent") {
     r.desc(1, 0x0A, 0x0A);
     r.desc(0, 0x0D, 0x11);
     r.desc(1, 0x0D, 0x22);
+    r.eng->write_control(0, 0x10);
+    r.eng->write_control(1, 0x10);
     CHECK(r.send(poll(2))[1].data == 0x11);
     CHECK(r.send(poll(5))[1].data == 0x22);
 
