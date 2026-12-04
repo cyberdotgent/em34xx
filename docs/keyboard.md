@@ -359,7 +359,8 @@ Edit > Paste (Command+V), also retaining standard paste in dialog text
 fields. The shortcut is local to the application.
 
 Paste accepts one line of up to 4096 printable ASCII characters for the US
-terminal keyboard layout. Trailing CR and LF characters are discarded.
+terminal keyboard layout. The actual emulated keyboard ID must identify a
+US keyboard; other layouts are rejected. Trailing CR and LF characters are discarded.
 Embedded newlines, tabs, control characters and non-ASCII text reject
 the entire paste, rather than typing a partial command. Turn terminal
 Caps Lock off before pasting. No Enter, Field Exit or other terminal
@@ -372,7 +373,10 @@ emulation, not direct screen or host-memory editing: normal field
 protection, keyboard inhibit and cursor movement still apply. It does
 not detect host field boundaries or wait for host unlock. A new key
 press, loss of terminal focus or another paste cancels the remaining
-queue. Forced key releases cancel pending tap actions; ordinary Ctrl
+queue. If the keyboard is not scanning, has a key held down, or lacks
+buffer space for a complete stroke, paste stops with a notification;
+previously typed characters remain. Paste never intentionally overruns the
+keyboard's scan-code buffer. Forced key releases cancel pending tap actions; ordinary Ctrl
 taps retain their normal behavior.
 
 Screen selection/copy, multiline paste, non-US layouts and the developer
