@@ -156,6 +156,7 @@ public:
 
     // --- DisplaySource -------------------------------------------------
     void render(Framebuffer& fb) override;
+    ScreenText screen_text() const override;
     uint64_t animation_phase() const override;   // change tracking: the blink phase
 
     // --- state for tests and the monitor --------------------------------

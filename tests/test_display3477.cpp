@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hw/i2c.hpp"
 #include "hw/display_controller.hpp"
+#include "frontend/screen_copy.hpp"
 
 #include "models/board_3477.hpp"
 #include <doctest/doctest.h>
@@ -476,4 +477,62 @@ TEST_CASE("3477 display: VDO fingerprint follows what is displayed") {
     // Different selectors may give different placeholder results, but the
     // same frame and selector always give the same one.
     CHECK(r.disp.vdo_shim_signature(1) == r.disp.vdo_shim_signature(1));
+}
+
+TEST_CASE("3477 clipboard snapshot masks nondisplay and non-text cells") {
+    Rig r;
+    CHECK_FALSE(r.disp.screen_text().valid());
+    r.mode_80x24_12px();
+    r.cell(0xC200, 0, 0, 0xC1, 0x20);
+    r.cell(0xC200, 0, 1, 0xC2, 0x20);
+    r.bus.poke8(0xC200 + 5, 0x80); // hidden
+    r.cell(0xC200, 0, 2, 0xC3, 0xA0); // alternate font
+    r.cell(0xC200, 0, 3, 0x20, 0x20); // control
+    r.cell(0xEE00, 0, 0, 0xC4, 0x20); // status row
+    const auto s = r.disp.screen_text();
+    REQUIRE(s.valid());
+    CHECK(s.cols == 80);
+    CHECK(s.rows == 24);
+    CHECK(s.raster_rows == 25);
+    CHECK(s.cells[0] == 0xC1);
+    CHECK(s.cells[1] == 0x40);
+    CHECK(s.cells[2] == 0x40);
+    CHECK(s.cells[3] == 0x40);
+    CHECK(s.cells.size() == 80 * 24);
+    r.reg(0x25, 0x10);
+    r.reg(0x15, 27);
+    r.reg(0x14, 28);
+    r.reg(0x30, 0);
+    r.reg(0x31, 0);
+    const auto wide = r.disp.screen_text();
+    REQUIRE(wide.valid());
+    CHECK(wide.cols == 132);
+    CHECK(wide.rows == 27);
+    CHECK(wide.raster_rows == 28);
+    r.reg(0x29, 0x80);
+    CHECK_FALSE(r.disp.screen_text().valid());
+    r.reg(0x29, 0);
+    r.reg(0x28, 0);
+    CHECK_FALSE(r.disp.screen_text().valid());
+}
+
+TEST_CASE("clipboard selection preserves a rectangle and row spacing") {
+    ScreenText s{4, 2, 3, {0xc1, 0x40, 0xc2, 0xc3, 0xc4, 0xc5, 0x40, 0xc6}};
+    CHECK(screen_copy_text(s) == std::optional<std::string>("A BC\nDE F"));
+    ScreenSelection selection;
+    const ScreenArea a{10, 20, 40, 30};
+    REQUIRE(selection.begin(s, a, 39, 39));
+    selection.drag(a, 21, 21);
+    selection.finish();
+    CHECK(screen_copy_text(s, &selection) == std::optional<std::string>(" B\nE "));
+    const auto h = selection.highlight(a);
+    CHECK(h.x == 20);
+    CHECK(h.y == 20);
+    CHECK(h.w == 20);
+    CHECK(h.h == 20);
+    CHECK_FALSE(selection.begin(s, a, 11, 41)); // status row
+    REQUIRE(selection.select_all(s));
+    CHECK(screen_copy_text(s, &selection) == screen_copy_text(s));
+    s.cols = 3;
+    CHECK_FALSE(screen_copy_text(s, &selection));
 }
