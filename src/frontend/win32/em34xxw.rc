@@ -40,6 +40,8 @@ BEGIN
     END
     POPUP "&Edit"
     BEGIN
+        MENUITEM "&Paste\tCtrl+Shift+V",                 ID_EDIT_PASTE
+        MENUITEM SEPARATOR
         MENUITEM "&Connection Settings...\tCtrl+Shift+E", ID_EDIT_CONNECTION
         MENUITEM SEPARATOR
         MENUITEM "&Keymap...",                           ID_EDIT_KEYMAP
