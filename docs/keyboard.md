@@ -385,6 +385,16 @@ may start after any already-issued stroke has drained. Already typed text
 is not erased. Forced key releases cancel pending tap actions; ordinary
 Ctrl taps retain their normal behavior.
 
+### Adaptive paste validation
+
+The adaptive scheduler has been exercised with the original 3487-HC ROM,
+US 122-key keyboard and a single TN5250 display session in the Qt frontend.
+Repeated mixed-case test strings completed successfully with a substantial
+improvement over fixed-delay pacing. Validation of the 3477 ROM is deferred;
+this does not establish equivalent behavior on all models or frontends.
+Keeping Shift held across characters is deliberately deferred: each stroke
+still releases its own synthetic modifier before the next stroke begins.
+
 ### Diagnosing lost paste characters
 
 For an investigation, launch Qt with
