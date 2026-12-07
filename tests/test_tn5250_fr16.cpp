@@ -234,3 +234,71 @@ TEST_CASE("FR 16.2.3.3, 16.3.3.1: Erase Input and Erase EOF null the whole field
     CHECK(h.e.cursor_col() == 1);
     CHECK(h.e.fields()[0].mdt());                   // the MDT bit remains on
 }
+
+TEST_CASE("FR 16-6 step 3: the cursor sent to a mandatory enter field leaves the field exit wait behind") {
+    Host h;
+    // Field exit required on columns 2-6, mandatory enter on 11-15.
+    h.write({0x04, 0x40,
+             0x04, 0x11, 0x00, 0x08,
+             0x11, 0x02, 0x01, 0x1D, 0x40, 0x40, 0x24, 0x00, 0x05,
+             0x11, 0x02, 0x0A, 0x1D, 0x40, 0x08, 0x24, 0x00, 0x05});
+    h.type("ABCDE");
+    REQUIRE(h.e.indicators().cursor_blink);         // waiting for Field Exit
+    CHECK(h.e.key_aid(Aid::Enter) == KeyResult::Error);
+    CHECK(h.e.indicators().error_code == kErrMandatoryEnterAid);
+    CHECK(h.e.cursor_col() == 10);
+    h.e.key_function(Key::Reset);
+    CHECK_FALSE(h.e.indicators().cursor_blink);
+    CHECK(h.e.key_data(0xE7) == KeyResult::Accepted);   // X, not 0018
+    CHECK(at(h, 10) == 0xE7);
+}
+
+TEST_CASE("FR 16.1.5: WRITE ERROR CODE and loss of the system end a hex entry") {
+    Host h;
+    h.write(two_fields());
+    h.e.key_function(Key::Hex);
+    h.write(cat({{0x04, 0x21}, eb("BAD")}));
+    REQUIRE(h.e.indicators().error == ErrorState::PreHelp);
+    CHECK(h.e.key_function(Key::Help) == KeyResult::Accepted);   // sends the error, no 0023
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.take().flags == kFlagHlp);
+    CHECK(h.e.key_function(Key::Reset) == KeyResult::Accepted);
+    CHECK(h.e.indicators().error == ErrorState::None);           // one Reset leaves it
+    h.type("A");
+    CHECK(at(h, 1) == 0xC1);                                     // a typed key, not a hex digit
+
+    Host s;
+    s.write(two_fields());
+    s.e.key_function(Key::Hex);
+    s.e.set_system_available(false);
+    CHECK(s.e.key_function(Key::SysReq) == KeyResult::Accepted);
+    REQUIRE(s.out.size() == 1);
+    CHECK(s.take().flags == kFlagSrq);
+}
+
+TEST_CASE("UG 0018: Dup and a hex entry wait for the exit key like a data key") {
+    Host h;
+    h.write(two_fields(0x5040));                    // Dup allowed, field exit required
+    h.type("ABCDE");
+    REQUIRE(h.e.indicators().cursor_blink);
+    CHECK(h.e.key_function(Key::Dup) == KeyResult::Error);
+    CHECK(h.e.indicators().error_code == kErrExitKey);
+    CHECK(at(h, 5) == 0xC5);
+    h.e.key_function(Key::Reset);
+    h.e.key_function(Key::Hex);
+    h.e.key_data(0xC3);
+    CHECK(h.e.key_data(0xF1) == KeyResult::Error);  // X'C1' would overwrite E
+    CHECK(h.e.indicators().error_code == kErrExitKey);
+    CHECK(at(h, 5) == 0xC5);
+
+    // Dup fills a field exit required field and waits at its last position.
+    Host d;
+    d.write(two_fields(0x5040));
+    d.type("AB");
+    CHECK(d.e.key_function(Key::Dup) == KeyResult::Accepted);
+    for (int c = 3; c <= 5; ++c) CHECK(at(d, c) == 0x1C);
+    CHECK(d.e.cursor_col() == 5);
+    CHECK(d.e.indicators().cursor_blink);
+    CHECK(d.e.key_function(Key::FieldExit) == KeyResult::Accepted);
+    CHECK(d.e.cursor_col() == 10);
+}

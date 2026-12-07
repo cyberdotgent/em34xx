@@ -258,7 +258,7 @@ void Engine::set_cursor(int addr) {
     }
 }
 
-void Engine::host_set_cursor(int addr) {
+void Engine::relocate_cursor(int addr) {
     set_cursor(addr);
     // A cursor the host takes out of the field being keyed ends that field
     // without its exit checks, so the next key is judged by where the
@@ -267,6 +267,9 @@ void Engine::host_set_cursor(int addr) {
     // keystroke state; this follows WRITE ERROR CODE's IC order (FR 15.8,
     // "all past knowledge of processing at the former cursor location
     // disappears") [design]. A cursor left inside the field keeps it active.
+    // The engine's own moves (the cursor sent to an unentered mandatory
+    // enter field, FR 16-6 step 3; the deferred unlock's home address) end
+    // it the same way: the operator keys at the new place.
     if (active_field_ < 0) return;
     const int fi = field_index_at(active_field_);
     if (fi < 0 || cursor_ < fields_[size_t(fi)].start || cursor_ >= fields_[size_t(fi)].end()) {
@@ -338,7 +341,10 @@ void Engine::set_device_ready(bool ready) {
 void Engine::set_system_available(bool on) {
     if (system_available_ == on) return;
     system_available_ = on;
-    if (!on) locked_ = true;
+    if (!on) {
+        locked_ = true;
+        hex_ = 0;   // only Sys Req and Attn act now (FR 16.1.2)
+    }
     changed();
 }
 
@@ -640,11 +646,11 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
         } else if (locked_) {
             locked_ = false;
             pending_aid_ = 0;
-            if (!(cc1 & 0x40)) host_set_cursor(home_address());
+            if (!(cc1 & 0x40)) relocate_cursor(home_address());
             changed();
         }
     }
-    if (cursor_order >= 0) host_set_cursor(cursor_order);
+    if (cursor_order >= 0) relocate_cursor(cursor_order);
     if (cc1 & 0x20) blink_ = false;
     if (cc1 & 0x10) blink_ = true;
     if (cc1 & 0x04) ++alarms_;
@@ -1392,6 +1398,9 @@ void Engine::enter_error_state() {
         active_error_row_ = row;
     }
     error_ = ErrorState::PreHelp;
+    // An error ends a hexadecimal entry: in the error state only Reset,
+    // Help and Attn act (FR 16.1.5), and Reset must leave the error.
+    hex_ = 0;
 }
 
 KeyResult Engine::post_error(uint16_t code) {
@@ -1433,7 +1442,7 @@ void Engine::restore_error_line() {
         // the first input field, unless CC1 bit 1 said not to.
         locked_ = false;
         pending_aid_ = 0;
-        if (unlock_after_reset_move_) set_cursor(home_address());
+        if (unlock_after_reset_move_) relocate_cursor(home_address());
     }
     unlock_after_reset_ = false;
     refresh_attrs();
@@ -1599,7 +1608,7 @@ KeyResult Engine::aid_checks(Aid aid) {
         if (master)
             for (const Field& f : fields_)
                 if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
-                    set_cursor(f.start);
+                    relocate_cursor(f.start);
                     return post_error(kErrMandatoryEnterAid);
                 }
     }
@@ -1844,7 +1853,8 @@ KeyResult Engine::key_function(Key key) {
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
 
     const bool keep_fer = key == Key::FieldExit || key == Key::FieldPlus || key == Key::FieldMinus ||
-                          key == Key::Insert || key == Key::FieldMark;
+                          key == Key::Insert || key == Key::FieldMark || key == Key::Dup ||
+                          key == Key::Hex;
     if (!keep_fer) fer_wait_ = false;
     const int fi = field_index_at(cursor_);
     const bool in_input = fi >= 0 && !fields_[size_t(fi)].bypass();
@@ -1966,9 +1976,20 @@ KeyResult Engine::key_function(Key key) {
         Field& f = fields_[size_t(fi)];
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
         if (insert_) return post_error(kErrInsertExit);   // Dup leaves the field
-        for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kDupChar);
+        // Dup enters data (UG 0008-0010, 0024 list it among a field's valid
+        // entries), so a field waiting for its exit key refuses it (UG 0018),
+        // and in a field exit required field it fills to the last position
+        // and waits there like a typed last character (FR 15-19).
+        if (fer_wait_) return post_error(kErrExitKey);
+        const int last = f.last_enterable();
+        for (int a = cursor_; a <= last; ++a) set_ch(a, kDupChar);
         set_mdt(f);
         active_field_ = f.start;
+        if (f.fer()) {
+            set_cursor(last);
+            fer_wait_ = true;
+            break;
+        }
         if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
         if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
         break;
