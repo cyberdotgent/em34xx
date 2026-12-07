@@ -6,6 +6,7 @@
 #include <deque>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace em34xx {
 
@@ -13,7 +14,7 @@ constexpr int kClipboardPasteIntervalMs = 40;
 constexpr std::size_t kClipboardPasteMaxChars = 4096;
 constexpr char kClipboardPasteError[] = "Paste needs a single line of up to 4096 printable ASCII characters.";
 constexpr char kClipboardPasteStopped[] =
-    "Paste stopped: requires a US terminal keyboard that is ready to accept input. Some text may already have been typed.";
+    "Paste stopped: input was not ready or a character could not be confirmed. Some text may already have been typed. Check the field before retrying.";
 
 struct PasteStroke {
     uint32_t hid = 0;
@@ -39,8 +40,8 @@ constexpr PasteStroke paste_stroke(unsigned c) {
     return i != std::string_view::npos ? PasteStroke{keys[i], true} : PasteStroke{};
 }
 
-// One queue per terminal window. Frontends own the timer and focus checks;
-// validation is all-or-nothing, and every tick takes just one character.
+// Validated character queue. The machine owns scheduling; frontends retain
+// focus checks and status notifications.
 class ClipboardPaste {
 public:
     template<class Char>
@@ -67,6 +68,141 @@ public:
 
 private:
     std::deque<PasteStroke> pending_;
+};
+
+
+// Feedback is supplied by the receiving controller, not inferred from the
+// screen (which may hide password fields). Events count decoded operator
+// actions, including errors; modifier-only bytes do not increment it.
+struct PasteFeedback {
+    bool supported = false;
+    bool online = false;
+    bool inhibited = true;
+    bool modifiers_clear = false;
+    uint64_t session = 0;
+    uint64_t events = 0;
+    uint8_t position = 0;   // set-3 position of the last character
+    bool shift = false;
+    bool accepted = false;
+};
+
+enum class PasteStatus { Idle, Running, Complete, Failed };
+
+// Shared, emulated-time scheduler. At most one stroke is outstanding on a
+// feedback-capable link. Never retry a stroke whose outcome is uncertain.
+class PasteFlow {
+public:
+    static constexpr uint64_t kTimeoutMs = 5000;
+    static constexpr uint64_t kInitialQuietMs = 40;
+
+    bool start(ClipboardPaste queue, uint64_t now, const PasteFeedback& feedback) {
+        if (waiting_) return false;   // a cancelled stroke is still draining
+        queue_ = std::move(queue);
+        status_ = queue_.empty() ? PasteStatus::Complete : PasteStatus::Running;
+        adaptive_ = feedback.supported;
+        baseline_ = feedback.events;
+        session_ = feedback.session;
+        first_ = true;
+        due_ = now + kInitialQuietMs;
+        deadline_ = now + kTimeoutMs;
+        return true;
+    }
+
+    PasteStatus status() const { return status_; }
+    bool working() const { return status_ == PasteStatus::Running || waiting_; }
+    bool adaptive() const { return adaptive_; }
+
+    // Stop feeding immediately. Already-issued bytes cannot be recalled;
+    // continue observing the outstanding stroke before allowing a new paste.
+    void cancel() {
+        queue_.cancel();
+        status_ = PasteStatus::Idle;
+    }
+    void abort() {
+        if (status_ == PasteStatus::Running) status_ = PasteStatus::Failed;
+        queue_.cancel();
+        waiting_ = false;
+    }
+
+    template<class Position, class Inject>
+    void advance(uint64_t now, const PasteFeedback& f, bool keyboard_idle,
+                 Position position, Inject inject) {
+        if (!working()) return;
+        if (adaptive_ && (!f.supported || !f.online || f.session != session_)) {
+            abort();
+            return;
+        }
+        if (waiting_) {
+            if (f.events != baseline_) {
+                if (f.events != baseline_ + 1 || !f.accepted ||
+                    f.position != expected_position_ || f.shift != expected_shift_) {
+                    abort();
+                    return;
+                }
+                // The character was accepted, but the synthetic Shift break
+                // and any remaining keyboard bytes must also be consumed.
+                if (keyboard_idle && f.modifiers_clear) {
+                    waiting_ = false;
+                    baseline_ = f.events;
+                    if (status_ != PasteStatus::Running) return;
+                    if (queue_.empty()) {
+                        status_ = PasteStatus::Complete;
+                        return;
+                    }
+                    due_ = now;
+                    deadline_ = now + kTimeoutMs;
+                }
+            }
+            if (waiting_) {
+                if (now >= deadline_) abort();
+                return;
+            }
+        }
+        if (status_ != PasteStatus::Running) return;
+        if (adaptive_) {
+            // Do not continue into a new host screen after input locks.
+            // Waiting for an already-issued stroke is handled above.
+            if (f.inhibited || now >= deadline_) {
+                abort();
+                return;
+            }
+            // Drain any preceding manual input before the first stroke.
+            if (f.events != baseline_) {
+                if (!first_) { abort(); return; }
+                baseline_ = f.events;
+                due_ = now + kInitialQuietMs;
+            }
+            if (now < due_ || !keyboard_idle || !f.modifiers_clear) return;
+        } else if (now < due_) {
+            return;
+        }
+
+        const auto stroke = queue_.next();
+        if (!stroke) { status_ = PasteStatus::Complete; return; }
+        if (adaptive_) {
+            expected_position_ = position(stroke->hid);
+            expected_shift_ = stroke->shift;
+            if (!expected_position_) { abort(); return; }
+        }
+        if (!inject(*stroke)) { abort(); return; }
+        first_ = false;
+        if (adaptive_) {
+            baseline_ = f.events;
+            waiting_ = true;
+            deadline_ = now + kTimeoutMs;
+        } else {
+            due_ = now + kClipboardPasteIntervalMs;
+            if (queue_.empty()) status_ = PasteStatus::Complete;
+        }
+    }
+
+private:
+    ClipboardPaste queue_;
+    PasteStatus status_ = PasteStatus::Idle;
+    bool adaptive_ = false, waiting_ = false, first_ = true;
+    uint64_t session_ = 0, baseline_ = 0, due_ = 0, deadline_ = 0;
+    uint8_t expected_position_ = 0;
+    bool expected_shift_ = false;
 };
 
 } // namespace em34xx

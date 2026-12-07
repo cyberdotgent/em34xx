@@ -487,7 +487,6 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     NSTimer* _statusTimer;
     NSTimer* _rasterTimer;
     NSTimer* _pasteTimer;
-    ClipboardPaste _paste;
 
     Framebuffer _fb;
     ScreenSelection _selection;
@@ -981,9 +980,9 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
 }
 
 - (void)cancelPaste {
+    if (_pasteTimer && _emu) _emu->with_machine([](Machine& m) { m.cancel_paste(); });
     [_pasteTimer invalidate];
     _pasteTimer = nil;
-    _paste.cancel();
 }
 
 - (ScreenArea)selectionArea {
@@ -1047,11 +1046,16 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         if (!text) return;
         NSData* bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
         if (!bytes || !bytes.length) return;
-        if (!_paste.start(std::string_view(static_cast<const char*>(bytes.bytes), bytes.length))) {
+        ClipboardPaste queue;
+        if (!queue.start(std::string_view(static_cast<const char*>(bytes.bytes), bytes.length))) {
             error_alert(_win, kClipboardPasteError);
             return;
         }
-        if (_paste.empty()) return;
+        if (queue.empty()) return;
+        if (!_emu->with_machine([&](Machine& m) { return m.start_paste(std::move(queue)); })) {
+            error_alert(_win, kClipboardPasteStopped);
+            return;
+        }
         __weak EMMainController* weak = self;
         _pasteTimer = [NSTimer timerWithTimeInterval:double(kClipboardPasteIntervalMs) / 1000.0
                                             repeats:YES
@@ -1066,13 +1070,11 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             [self cancelPaste];
             return;
         }
-        const auto s = _paste.next();
-        if (s && !_emu->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
-            [self cancelPaste];
-            error_alert(_win, kClipboardPasteStopped);
-            return;
-        }
-        if (_paste.empty()) [self cancelPaste];
+        const auto status = _emu->with_machine([](Machine& m) { return m.paste_status(); });
+        if (status == PasteStatus::Running) return;
+        [_pasteTimer invalidate];
+        _pasteTimer = nil;
+        if (status == PasteStatus::Failed) error_alert(_win, kClipboardPasteStopped);
     });
 }
 

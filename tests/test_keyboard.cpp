@@ -700,3 +700,122 @@ TEST_CASE("clipboard paste: bypass custom host key assignments") {
     REQUIRE(k.paste_key(0x04, false));
     CHECK(drain(k) == Bytes{0x1c});
 }
+
+
+TEST_CASE("adaptive clipboard paste waits for actual acceptance and modifier drain") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("AAa")));
+    PasteFlow flow;
+    PasteFeedback f;
+    f.supported = f.online = f.modifiers_clear = true;
+    f.inhibited = false;
+    f.session = 1;
+    std::vector<PasteStroke> injected;
+    const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+    const auto inject = [&](PasteStroke s) { injected.push_back(s); return true; };
+    REQUIRE(flow.start(std::move(q), 0, f));
+    flow.advance(39, f, true, pos, inject);
+    CHECK(injected.empty());
+    flow.advance(40, f, true, pos, inject);
+    REQUIRE(injected.size() == 1);
+    flow.advance(100, f, true, pos, inject);
+    CHECK(injected.size() == 1);   // no timer-based advance
+    ++f.events; f.accepted = true; f.position = 0x1c; f.shift = true;
+    f.modifiers_clear = false;
+    flow.advance(101, f, true, pos, inject);
+    CHECK(injected.size() == 1);
+    f.modifiers_clear = true;
+    flow.advance(102, f, false, pos, inject);
+    CHECK(injected.size() == 1);
+    flow.advance(103, f, true, pos, inject);
+    REQUIRE(injected.size() == 2);
+    ++f.events;
+    flow.advance(104, f, true, pos, inject);
+    REQUIRE(injected.size() == 3);
+    CHECK_FALSE(injected.back().shift);
+    CHECK(flow.status() == PasteStatus::Running);
+    ++f.events; f.shift = false;
+    flow.advance(105, f, true, pos, inject);
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK_FALSE(flow.working());
+}
+
+TEST_CASE("adaptive clipboard paste never retries unconfirmed or rejected strokes") {
+    for (int failure = 0; failure < 5; ++failure) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("ab")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.session = 1;
+        unsigned count = 0;
+        const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+        const auto inject = [&](PasteStroke) { ++count; return true; };
+        REQUIRE(flow.start(std::move(q), 0, f));
+        flow.advance(40, f, true, pos, inject);
+        REQUIRE(count == 1);
+        if (failure == 0) {
+            flow.advance(5040, f, true, pos, inject); // timeout
+        } else {
+            ++f.events; f.accepted = true; f.position = 0x1c;
+            if (failure == 1) f.accepted = false;
+            if (failure == 2) f.position = 0x32;
+            if (failure == 3) ++f.events;
+            if (failure == 4) ++f.session;
+            flow.advance(41, f, true, pos, inject);
+        }
+        CHECK(flow.status() == PasteStatus::Failed);
+        CHECK_FALSE(flow.working());
+        flow.advance(10000, f, true, pos, inject);
+        CHECK(count == 1);
+    }
+}
+
+TEST_CASE("adaptive clipboard paste drains a cancelled stroke before restart") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("ab")));
+    PasteFlow flow;
+    PasteFeedback f;
+    f.supported = f.online = f.modifiers_clear = true;
+    f.inhibited = false;
+    f.session = 1;
+    unsigned count = 0;
+    const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+    const auto inject = [&](PasteStroke) { ++count; return true; };
+    REQUIRE(flow.start(q, 0, f));
+    flow.advance(40, f, true, pos, inject);
+    flow.cancel();
+    CHECK(flow.status() == PasteStatus::Idle);
+    CHECK(flow.working());
+    CHECK_FALSE(flow.start(q, 41, f));
+    ++f.events; f.accepted = true; f.position = 0x1c;
+    flow.advance(42, f, true, pos, inject);
+    CHECK_FALSE(flow.working());
+    CHECK(count == 1);
+    REQUIRE(flow.start(std::move(q), 43, f));
+    f.inhibited = true;
+    flow.advance(83, f, true, pos, inject);
+    CHECK(flow.status() == PasteStatus::Failed);
+    CHECK(count == 1);
+}
+
+TEST_CASE("clipboard paste timed fallback uses emulated time without catch-up bursts") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("abc")));
+    PasteFlow flow;
+    PasteFeedback f;
+    unsigned count = 0;
+    const auto pos = [](uint32_t) { return uint8_t(0); };
+    const auto inject = [&](PasteStroke) { ++count; return true; };
+    REQUIRE(flow.start(std::move(q), 0, f));
+    flow.advance(1000, f, true, pos, inject);
+    CHECK(count == 1);
+    flow.advance(1000, f, true, pos, inject);
+    CHECK(count == 1);
+    flow.advance(1040, f, true, pos, inject);
+    CHECK(count == 2);
+    flow.advance(1080, f, true, pos, inject);
+    CHECK(count == 3);
+    CHECK(flow.status() == PasteStatus::Complete);
+}

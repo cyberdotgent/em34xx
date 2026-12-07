@@ -371,7 +371,7 @@ private:
     std::atomic<bool> quit_{false};
 
     std::set<uint32_t> held_;   // HID usages held, sent to the terminal
-    ClipboardPaste paste_;
+    bool paste_active_ = false;
 
     std::mutex text_mu_;
     std::string title_, status_note_;
@@ -929,20 +929,28 @@ void Win32Frontend::paste_clipboard() {
     HWND h = hwnd_.load();
     const auto text = clipboard_text(h);
     if (!text) return;
-    if (!paste_.start(std::wstring_view(*text))) {
+    ClipboardPaste queue;
+    if (!queue.start(std::wstring_view(*text))) {
         error_box(h, kClipboardPasteError);
         return;
     }
     SetFocus(h);
-    if (!paste_.empty() && !SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr)) {
+    if (queue.empty()) return;
+    if (!emu_->with_machine([&](Machine& m) { return m.start_paste(std::move(queue)); })) {
+        error_box(h, kClipboardPasteStopped);
+        return;
+    }
+    paste_active_ = true;
+    if (!SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr)) {
         cancel_paste();
-        error_box(h, "Cannot start the clipboard paste timer.");
+        error_box(h, "Cannot start the clipboard paste status timer.");
     }
 }
 
 void Win32Frontend::cancel_paste() {
     if (HWND h = hwnd_.load()) KillTimer(h, kTimerPaste);
-    paste_.cancel();
+    if (paste_active_ && emu_) emu_->with_machine([](Machine& m) { m.cancel_paste(); });
+    paste_active_ = false;
 }
 
 void Win32Frontend::paste_next() {
@@ -950,13 +958,11 @@ void Win32Frontend::paste_next() {
         cancel_paste();
         return;
     }
-    const auto s = paste_.next();
-    if (s && !emu_->with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
-        cancel_paste();
-        error_box(hwnd_.load(), kClipboardPasteStopped);
-        return;
-    }
-    if (paste_.empty()) cancel_paste();
+    const auto status = emu_->with_machine([](Machine& m) { return m.paste_status(); });
+    if (status == PasteStatus::Running) return;
+    if (HWND h = hwnd_.load()) KillTimer(h, kTimerPaste);
+    paste_active_ = false;
+    if (status == PasteStatus::Failed) error_box(hwnd_.load(), kClipboardPasteStopped);
 }
 
 void Win32Frontend::terminal_key(const char* function) {

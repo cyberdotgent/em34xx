@@ -341,8 +341,14 @@ public:
         selection_.clear();
         update();
         cancel_paste();
-        if (!paste_.start(std::u16string_view(text.toStdU16String()))) return false;
-        if (!paste_.empty()) paste_timer_.start();
+        ClipboardPaste queue;
+        if (!queue.start(std::u16string_view(text.toStdU16String()))) return false;
+        if (queue.empty()) return true;
+        if (!emu_.with_machine([&](Machine& m) { return m.start_paste(std::move(queue)); })) {
+            if (paste_stopped) paste_stopped();
+            return true;
+        }
+        paste_timer_.start();
         return true;
     }
 
@@ -415,8 +421,10 @@ private:
                                double(out_w_) / dpr, double(out_h_) / dpr});
     }
     void cancel_paste() {
-        paste_timer_.stop();
-        paste_.cancel();
+        if (paste_timer_.isActive()) {
+            paste_timer_.stop();
+            emu_.with_machine([](Machine& m) { m.cancel_paste(); });
+        }
     }
 
     void paste_next() {
@@ -424,13 +432,10 @@ private:
             cancel_paste();
             return;
         }
-        const auto s = paste_.next();
-        if (s && !emu_.with_machine([&](Machine& m) { return m.paste_key(s->hid, s->shift); })) {
-            cancel_paste();
-            if (paste_stopped) paste_stopped();
-            return;
-        }
-        if (paste_.empty()) cancel_paste();
+        const auto status = emu_.with_machine([](Machine& m) { return m.paste_status(); });
+        if (status == PasteStatus::Running) return;
+        paste_timer_.stop();
+        if (status == PasteStatus::Failed && paste_stopped) paste_stopped();
     }
 
     void key(QKeyEvent* e) {
@@ -504,7 +509,6 @@ private:
     QSize hint_;
     QTimer raster_timer_;
     QTimer paste_timer_;
-    ClipboardPaste paste_;
     ScreenSelection selection_;
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;

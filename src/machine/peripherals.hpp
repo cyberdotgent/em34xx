@@ -93,6 +93,8 @@ public:
     virtual ~KeyboardSink() = default;
     virtual void host_key(const HostKeyEvent& ev) = 0;
     // Type one US keyboard position with explicit Shift, bypassing host shortcuts.
+    virtual bool paste_idle() const { return true; }
+    virtual uint8_t paste_position(uint32_t hid) const { (void)hid; return 0; }
     virtual bool paste_key(uint32_t hid, bool shift) {
         (void)hid;
         (void)shift;

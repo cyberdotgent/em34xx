@@ -51,6 +51,11 @@ public:
 
     void host_key(const HostKeyEvent& ev) override { kbd_.host_key(ev); }
     bool paste_key(uint32_t hid, bool shift) override { return kbd_.paste_key(hid, shift); }
+    bool paste_idle() const override {
+        return kbd_.scanning() && !kbd_.has_output() && !rx_full_ && !rx_active_ &&
+               !tx_done_ && !tx_loaded_ && !tx_left_ && (ctl_ & 3) == 2;
+    }
+    uint8_t paste_position(uint32_t hid) const override { return Set3Keyboard::hid_to_set3(kbd_.type(), hid); }
     bool terminal_key(const std::string& function, bool pressed) override {
         return kbd_.terminal_key(function, pressed);
     }

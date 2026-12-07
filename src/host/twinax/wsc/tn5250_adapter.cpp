@@ -37,10 +37,15 @@ void Tn5250DisplayAdapter::screen_snapshot(ScreenState& out) const {
 void Tn5250DisplayAdapter::operator_action(const OperatorAction& a) {
     using K = OperatorAction::Kind;
     using tn5250::Key;
+    ++paste_feedback_.events;
+    paste_feedback_.position = a.position;
+    paste_feedback_.shift = a.shift;
+    paste_feedback_.accepted = false;
     switch (a.kind) {
     case K::Character: {
         const int row = session_.cursor_row(), col = session_.cursor_col();
         const auto result = session_.key_data(a.ebcdic);
+        paste_feedback_.accepted = result == tn5250::KeyResult::Accepted && !a.alt;
         const char* status = result == tn5250::KeyResult::Accepted ? "accepted" :
                              result == tn5250::KeyResult::Ignored ? "ignored" : "error";
         LOG_DEBUG("paste", "TN5250 data result=%s cursor=%d,%d -> %d,%d inhibited=%u",

@@ -87,6 +87,15 @@ bool DisplayStationPort::take_alarm() { return adapter_->take_alarm(); }
 
 void DisplayStationPort::operator_action(const OperatorAction& action) { adapter_->operator_action(action); }
 
+PasteFeedback DisplayStationPort::paste_feedback() const {
+    PasteFeedback f = adapter_->paste_feedback();
+    f.supported = true;
+    f.online = online_ && connected() && link_.state() == StationState::Online;
+    f.modifiers_clear = link_.paste_modifiers_clear();
+    f.session = (uint64_t(sessions_started()) << 32) | uint32_t(link_.counters().discoveries);
+    return f;
+}
+
 bool DisplayStationPort::connected() const { return client_->state() == tn5250::ConnState::Ready; }
 
 SessionPhase DisplayStationPort::phase() const {
@@ -422,6 +431,18 @@ Tn5250Bridge::~Tn5250Bridge() {
     // Stations hold raw pointers to the ports; detach before the ports go.
     for (auto& d : displays_) sched_.station(uint8_t(d->station().address))->attach_display(nullptr);
     for (auto& p : printers_) sched_.station(p.first)->attach_printer(nullptr);
+}
+
+PasteFeedback Tn5250Bridge::paste_feedback() const {
+    // Dual-display mode can change the destination in firmware. Until the
+    // active station can be determined, leave its paste on the legacy path.
+    if (displays_.size() != 1) return {};
+    return displays_.front()->paste_feedback();
+}
+
+void Tn5250Bridge::set_paste_polling(bool active) {
+    if (displays_.size() == 1)
+        sched_.station(uint8_t(displays_.front()->station().address))->set_paste_polling(active, sched_.now());
 }
 
 void Tn5250Bridge::advance(uint64_t emu_ns) {
