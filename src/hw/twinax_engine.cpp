@@ -36,7 +36,11 @@ uint8_t TwinaxEngine::pending(unsigned ch) const { return pending_ ? uint8_t(pen
 void TwinaxEngine::write_control(unsigned ch, uint8_t v) {
     Channel& c = ch_.at(ch);
     if (v & 0x80) c.busy = false;
-    if (v & 0x10) c.new_byte2 = true;
+    if (v & 0x10) {
+        LOG_DEBUG("paste", "firmware posts twinax byte cycle=%llu channel=%u pending_post=%u held=%u",
+                  (unsigned long long)now_, ch, unsigned(c.new_byte2), unsigned(c.held));
+        c.new_byte2 = true;
+    }
 }
 
 uint8_t TwinaxEngine::read_control(unsigned ch) const {
@@ -100,6 +104,8 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     const uint8_t byte2 = reg_[ch == 2 ? 0x0A : 7 + ch];
     const bool printer = (reg_[5] & 0x01) != 0;
     if ((cmd & 0x20) && c.carried) {
+        LOG_DEBUG("paste", "twinax ACK cycle=%llu channel=%u byte=%02X level=%u",
+                  (unsigned long long)now_, ch, unsigned(c.carried_byte), unsigned(c.level));
         c.held = false;
         c.acked = true;
         c.acked_byte = c.carried_byte;
@@ -121,6 +127,8 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
         resp.push_back(TwinaxFrame{status, c.address});
         resp.push_back(TwinaxFrame{show ? byte2 : uint8_t(0), 7});
         if (c.held && !wrap_ && !printer) {
+            LOG_DEBUG("paste", "twinax carries cycle=%llu channel=%u byte=%02X level=%u",
+                      (unsigned long long)now_, ch, unsigned(byte2), unsigned(c.level));
             c.carried = true;
             c.carried_byte = byte2;
         }

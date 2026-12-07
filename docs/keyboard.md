@@ -379,6 +379,22 @@ previously typed characters remain. Paste never intentionally overruns the
 keyboard's scan-code buffer. Forced key releases cancel pending tap actions; ordinary Ctrl
 taps retain their normal behavior.
 
+### Diagnosing lost paste characters
+
+For an investigation, start the Qt frontend with `--log info,paste=debug,time`
+and `--log-file /tmp/em34xx-paste.log`. On Win32 or Cocoa, use the same log
+spec in `EM34XX_LOG`. Paste only a non-sensitive test string in a sufficiently
+large editable field; do not sign on or enter passwords with this trace enabled.
+The trace includes keyboard scan codes from ordinary typing as well as paste.
+
+The `paste` category records each requested stroke and whether it queued,
+keyboard receive bytes and firmware interrupt clears, Twinax posts and poll
+acknowledgments, WSC fresh-response decisions, and the TN5250 data-key result
+and cursor positions. A keyboard interrupt clear or Twinax ACK alone is not
+proof that a data character was accepted by the 5250 field-processing engine.
+Compare these stages to locate missing input before changing pacing. The
+40 ms interval and existing input behavior are unchanged by this diagnostic.
+
 Multiline paste, non-US paste layouts and the developer SDL frontend are
 outside this feature's scope.
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host/twinax/wsc/tn5250_adapter.hpp"
+#include "util/log.hpp"
 
 namespace em34xx {
 namespace wsc {
@@ -37,9 +38,16 @@ void Tn5250DisplayAdapter::operator_action(const OperatorAction& a) {
     using K = OperatorAction::Kind;
     using tn5250::Key;
     switch (a.kind) {
-    case K::Character:
-        session_.key_data(a.ebcdic);
+    case K::Character: {
+        const int row = session_.cursor_row(), col = session_.cursor_col();
+        const auto result = session_.key_data(a.ebcdic);
+        const char* status = result == tn5250::KeyResult::Accepted ? "accepted" :
+                             result == tn5250::KeyResult::Ignored ? "ignored" : "error";
+        LOG_DEBUG("paste", "TN5250 data result=%s cursor=%d,%d -> %d,%d inhibited=%u",
+                  status, row, col, session_.cursor_row(), session_.cursor_col(),
+                  unsigned(session_.indicators().input_inhibited));
         return;
+    }
     case K::Aid:
         if (a.aid == uint8_t(tn5250::Aid::Help)) session_.key_function(Key::Help);   // error help in error state
         else session_.key_aid(tn5250::Aid(a.aid));
