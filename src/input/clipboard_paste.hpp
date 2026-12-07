@@ -9,7 +9,7 @@
 
 namespace em34xx {
 
-constexpr int kClipboardPasteIntervalMs = 80;
+constexpr int kClipboardPasteIntervalMs = 40;
 constexpr std::size_t kClipboardPasteMaxChars = 4096;
 constexpr char kClipboardPasteError[] = "Paste needs a single line of up to 4096 printable ASCII characters.";
 constexpr char kClipboardPasteStopped[] =
