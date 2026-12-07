@@ -88,9 +88,9 @@ struct OperatorAction {
     KeyFunction function = KeyFunction::None;
     uint8_t aid = 0;
     uint8_t scan = 0;            // raw 5250 scan code (make)
-    uint8_t position = 0;        // set-3 physical position for a data character
     bool shift = false;
     bool alt = false;
+    uint8_t position = 0;        // set-3 physical position for a data character
 };
 
 const char* operator_action_name(OperatorAction::Kind k);
