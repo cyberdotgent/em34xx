@@ -66,7 +66,11 @@ telnet::Connection::Options session_options() {
 
 Client::Client(TelnetConfig cfg, TransportFactory factory)
     : conn_(cfg, telnet_settings_for(cfg), session_options(), std::move(factory)),
-      engine_(EngineOptions::for_terminal_type(effective_type(cfg))) {
+      engine_([&cfg] {
+          EngineOptions o = EngineOptions::for_terminal_type(effective_type(cfg));
+          o.codepage = ebcdic::CodePage::find(cfg.codepage);
+          return o;
+      }()) {
     engine_.set_record_sink([this](const Record& r) { queue_outbound(r); });
     telnet::Connection::Hooks hooks;
     hooks.on_transparent = [this](const telnet::TelnetCodec&) {
