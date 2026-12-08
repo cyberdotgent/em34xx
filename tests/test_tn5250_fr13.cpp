@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The engine's negative responses against the 5494 Functions Reference
+// (SC30-3533-04) chapter 13, Table 13-26 (the 5250 data stream sense codes,
+// FR 13-30 to 13-34), and the chapter 15 conditions that raise them: one
+// case per point where an audit found the engine differing, and one for
+// each code no other test pinned.
+#include "tn5250_test_util.hpp"
+
+#include <doctest/doctest.h>
+
+using namespace tn5250_test;
+
+namespace {
+
+uint32_t sense_of(const Record& r) {
+    REQUIRE((r.flags & kFlagErr) != 0);
+    REQUIRE(r.data.size() == 4);
+    return (uint32_t(r.data[0]) << 24) | (uint32_t(r.data[1]) << 16) | (uint32_t(r.data[2]) << 8) | r.data[3];
+}
+
+// Clear Unit, then a WTD of these orders, unlocking the keyboard.
+Bytes wtd(const Bytes& orders) {
+    return cat({{0x04, 0x40, 0x04, 0x11, 0x00, 0x08}, orders});
+}
+
+// SF at row 2, column c (the attribute position), length 5.
+Bytes sf(uint8_t c, uint16_t ffw, std::initializer_list<uint16_t> fcws = {}, uint16_t len = 5) {
+    Bytes b{0x11, 0x02, c, 0x1D, uint8_t(ffw >> 8), uint8_t(ffw)};
+    for (uint16_t w : fcws) {
+        b.push_back(uint8_t(w >> 8));
+        b.push_back(uint8_t(w));
+    }
+    b.insert(b.end(), {0x24, uint8_t(len >> 8), uint8_t(len)});
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("FR 13-32 10050111: a WDSF is refused, as no GUI construct is claimed") {
+    // Class 00, which no table lists, and Create Window (D9 51), which a
+    // 5494 with GUI support would draw (FR 15-34, Table 15-11).
+    for (uint8_t cls : {uint8_t(0x00), uint8_t(0xD9)}) {
+        CAPTURE(int(cls));
+        Host h;
+        h.write(wtd(cat({{0x11, 0x01, 0x01}, eb("A"), {0x15, 0x00, 0x06, cls, 0x51, 0x00, 0x00}})));
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseSfClassType);
+        CHECK(h.e.cell(0, 0).ch == 0xC1);                  // what came before it stays
+        CHECK(h.e.indicators().keyboard_locked);           // its CC1 is not applied (FR 15-8)
+    }
+    Host s;                                                 // the length is checked first
+    s.write(wtd({0x15, 0x00, 0x03, 0xD9}));
+    REQUIRE(s.out.size() == 1);
+    CHECK(sense_of(s.take()) == kSenseSfLength);
+}
+
+TEST_CASE("FR 15-133: a QUERY is answered only when its whole WSF is valid") {
+    Host h;
+    // QUERY, then a WTD: the WSF runs to the end of the record, so 04 11 is
+    // read as a length that overruns it.
+    h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00, 0x04, 0x11, 0x00, 0x08});
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSensePrematureEnd);
+    // QUERY, then a structured field that is not claimed.
+    h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00, 0x00, 0x04, 0xD9, 0x72});
+    REQUIRE(h.out.size() == 1);
+    CHECK(sense_of(h.take()) == kSenseSfClassType);
+    h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
+    REQUIRE(h.out.size() == 1);
+    CHECK(h.take().data == h.e.query_reply());
+}
+
+TEST_CASE("FR 15-17/18, 15-21: an SF that modifies a field ignores its FCWs and length") {
+    Host h;
+    h.write(wtd(sf(0x01, 0x4000)));
+    REQUIRE(h.e.fields().size() == 1);
+    // Same address: a length past the end of the screen, and more FCWs than
+    // a new field may carry.
+    Bytes many{0x11, 0x02, 0x01, 0x1D, 0x41, 0x00};
+    for (int k = 0; k < 40; ++k) many.insert(many.end(), {0x84, 0x00});
+    many.insert(many.end(), {0x22, 0xFF, 0xFF});
+    h.write(cat({{0x04, 0x11, 0x00, 0x00}, many}));
+    CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 1);
+    CHECK(h.e.fields()[0].ffw == 0x4100);
+    CHECK(h.e.fields()[0].attr == 0x22);
+    CHECK(h.e.fields()[0].length == 5);
+    CHECK(h.e.fields()[0].fcws.empty());
+
+    // A new field is still checked.
+    Host n;
+    n.write(wtd(cat({many})));
+    REQUIRE(n.out.size() == 1);
+    CHECK(sense_of(n.take()) == kSenseFormatOverflow);
+}
+
+TEST_CASE("FR 15-25 10050135: continued entry field segments that are not valid") {
+    auto refused = [](const Bytes& orders) {
+        Host h;
+        h.write(wtd(orders));
+        return h.out.size() == 1 && sense_of(h.out.front()) == kSenseContinuedEntry;
+    };
+    CHECK(refused(sf(0x01, 0x4000, {0x8600})));            // segment bits B'00'
+    // A first segment that is signed numeric, right adjust, mandatory
+    // fill, self-check, MSR, selector light pen or I/O attention.
+    CHECK(refused(sf(0x01, 0x4700, {0x8601})));
+    CHECK(refused(sf(0x01, 0x4005, {0x8601})));
+    CHECK(refused(sf(0x01, 0x4007, {0x8601})));
+    for (uint16_t w : {0xB1A0, 0x8101, 0x8102, 0x8103, 0x8106}) {
+        CAPTURE(w);
+        CHECK(refused(sf(0x01, 0x4000, {0x8601, w})));
+    }
+    // Resequencing on the screen, before or after the continued field.
+    CHECK(refused(cat({sf(0x01, 0x4000, {0x8002}), sf(0x0A, 0x4000, {0x8601})})));
+    CHECK(refused(cat({sf(0x01, 0x4000, {0x8601}), sf(0x0A, 0x4000, {0x8603}), sf(0x14, 0x4000, {0x8001})})));
+
+    // Valid: first and last segments, a middle one, word wrap (8680), and
+    // a later segment that carries what the first may not.
+    Host ok;
+    ok.write(wtd(cat({sf(0x01, 0x4000, {0x8601}), sf(0x0A, 0x4000, {0x8603}),
+                      sf(0x14, 0x4700, {0x8602}), sf(0x1E, 0x4000, {0x8680})})));
+    CHECK(ok.out.empty());
+    CHECK(ok.e.fields().size() == 4);
+}
+
+TEST_CASE("FR 13-33/34: codes no other test pins") {
+    SUBCASE("10050128: a field that extends past the end of the display") {
+        Host h;
+        h.write(wtd({0x11, 0x18, 0x46, 0x1D, 0x40, 0x00, 0x24, 0x00, 0x14}));   // 24,70 + 20
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseFieldPastEnd);
+    }
+    SUBCASE("10050130: a field attribute that is not valid") {
+        Host h;
+        h.write(wtd({0x11, 0x02, 0x01, 0x1D, 0x40, 0x00, 0x10, 0x00, 0x05}));
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseFieldAttr);
+    }
+    SUBCASE("10050132: WRITE ERROR CODE TO WINDOW columns that are not valid (FR 15-104)") {
+        for (Bytes cols : {Bytes{0x00, 0x05}, Bytes{0x05, 0x05}, Bytes{0x05, 0x51}}) {
+            CAPTURE(int(cols[0]));
+            Host h;
+            h.write(signon_stream());
+            h.write(cat({{0x04, 0x22}, cols, eb("X")}));
+            REQUIRE(h.out.size() == 1);
+            CHECK(sense_of(h.take()) == kSenseWecwRowCol);
+        }
+    }
+    SUBCASE("10050142: X'FF' written to the screen") {
+        Host h;
+        h.write(wtd({0x11, 0x01, 0x01, 0xC1, 0xFF}));
+        REQUIRE(h.out.size() == 1);
+        CHECK(sense_of(h.take()) == kSenseWriteFF);
+        CHECK(h.e.cell(0, 0).ch == 0xC1);
+    }
+}

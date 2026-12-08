@@ -803,6 +803,7 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             uint16_t ffw = 0;
             bool input = false;
             std::vector<uint16_t> fcws;
+            size_t nfcws = 0;
             if ((d[i] & 0xC0) == 0x40) {
                 need(2);
                 ffw = uint16_t((d[i] << 8) | d[i + 1]);
@@ -810,40 +811,49 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
                 input = true;
                 while (i < d.size() && (d[i] & 0xC0) == 0x80) {
                     need(2);
-                    if (fcws.size() >= kMaxFcws) throw Error{kSenseFormatOverflow};
-                    fcws.push_back(uint16_t((d[i] << 8) | d[i + 1]));
+                    // Counted past the limit but not kept: an SF that
+                    // modifies an existing field ignores its FCWs (below).
+                    if (++nfcws <= kMaxFcws) fcws.push_back(uint16_t((d[i] << 8) | d[i + 1]));
                     i += 2;
                 }
             }
             need(3);
             const uint8_t attr = d[i];
-            const int len = (d[i + 1] << 8) | d[i + 2];
+            int len = (d[i + 1] << 8) | d[i + 2];
             i += 3;
             if ((attr & 0xE0) != 0x20) throw Error{kSenseFieldAttr};
             const int start = addr + 1;
             if (start < 0 || start >= size()) throw Error{kSenseFieldAddress};
-            if (input && len < 1) throw Error{kSenseFieldLength};
+            // FR 15-17/18: an SF at an existing entry's start modifies its
+            // FFW and leading attribute. Its FCWs are ignored (FR 15-21),
+            // and so is its length: FR names only those two, so neither is
+            // checked.
+            const auto it = input ? std::find_if(fields_.begin(), fields_.end(),
+                                                 [&](const Field& f) { return f.start == start; })
+                                  : fields_.end();
+            const bool modify = input && it != fields_.end();
+            if (modify) len = it->length;
+            if (input && !modify) {
+                if (nfcws > kMaxFcws) throw Error{kSenseFormatOverflow};
+                if (len < 1) throw Error{kSenseFieldLength};
+            }
             // A signed numeric field is at least 2 long (FR 15-20).
             if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
+            if (input && !modify) check_continued_entry(ffw, fcws);
             if (input) {
-                // FR 15-17/18: an SF at an existing entry's start modifies its
-                // FFW and leading attribute (its FCWs are ignored, and so is
-                // the length: FR names only those two); otherwise the new field
-                // must come after the last one on the screen. Its leading
-                // attribute may be that field's ending attribute.
+                // A new field must come after the last one on the screen.
+                // Its leading attribute may be that field's ending attribute.
                 // FR does not say that a field before it is refused, nor
                 // with which code: 10050126 is the engine's choice [design].
-                auto it = std::find_if(fields_.begin(), fields_.end(),
-                                       [&](const Field& f) { return f.start == start; });
-                if (it == fields_.end() && !fields_.empty() && start - 1 < fields_.back().end())
+                if (!modify && !fields_.empty() && start - 1 < fields_.back().end())
                     throw Error{kSenseFieldAddress};
-                if (it == fields_.end() && fields_.size() >= 256) throw Error{kSenseFormatOverflow};
+                if (!modify && fields_.size() >= 256) throw Error{kSenseFormatOverflow};
                 if (addr >= 0) set_ch(addr, attr);
                 lock_keyboard();
                 insert_ = false;
                 pending_aid_ = 0;
-                if (it != fields_.end()) {
+                if (modify) {
                     it->ffw = ffw;
                     it->attr = attr;
                 } else {
@@ -865,18 +875,19 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             sf_next = start + len;
             break;
         }
-        case 0x15: {  // WDSF (FR 15-34): GUI constructs, not claimed; skip
+        case 0x15: {  // WDSF (FR 15-34): GUI constructs, not claimed
             need(2);
             const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
             // At least the length, class and type; at most 8191 (FR 15-34).
             if (ll < 4 || ll > 8191) throw Error{kSenseSfLength};
             need(ll);
-            TN_LOG("tn5250", Info, "WDSF of %zu bytes ignored", ll);
-            i += ll;
-            break;
+            // No GUI support is claimed in the Query reply, so no class and
+            // type is valid: refused like an unclaimed WSF (FR 13-32).
+            TN_LOG("tn5250", Info, "WDSF class %02X type %02X refused", d[i + 2], d[i + 3]);
+            throw Error{kSenseSfClassType};
         }
         default:  // data: characters, attributes and the low controls FR 15.6.2 allows
-            if (b == 0xFF) throw Error{0x10050142};
+            if (b == 0xFF) throw Error{kSenseWriteFF};
             if (addr < 0 || addr >= size()) throw Error{kSenseWritePastEnd};
             set_ch(addr++, b);
             break;
@@ -983,11 +994,43 @@ void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
     }
 }
 
+void Engine::check_continued_entry(uint16_t ffw, const std::vector<uint16_t>& fcws) const {
+    // FR 15-25. A continued entry field FCW (86nn, but not 8680, word wrap)
+    // with segment bits B'00' causes a negative response. So does a first
+    // segment that is self-check, right adjust, I/O attention, signed
+    // numeric, mandatory fill, selector light pen or MSR, or one on a
+    // screen that has resequencing. FR names no code for these:
+    // 10050135, continued entry field segment not valid (FR 13-33).
+    auto first = [](uint16_t w, uint8_t type) { return (w >> 8) == type; };
+    bool first_segment = false;
+    for (uint16_t w : fcws)
+        if (first(w, 0x86) && (w & 0xFF) != 0x80) {
+            if ((w & 0x03) == 0) throw Error{kSenseContinuedEntry};
+            if ((w & 0xFF) == 0x01) first_segment = true;
+            break;   // the first FCW of a type is used (FR 15-21)
+        }
+    const bool resequenced = resequence_ != 0 ||
+        std::any_of(fcws.begin(), fcws.end(), [&](uint16_t w) { return first(w, 0x80); }) ||
+        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return f.fcw(0x80) >= 0; });
+    const bool continued_on_screen = first_segment ||
+        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return f.fcw(0x86) == 0x01; });
+    if (continued_on_screen && resequenced) throw Error{kSenseContinuedEntry};
+    if (!first_segment) return;
+    const int shift = (ffw >> 8) & 0x07, adjust = ffw & 0x07;
+    if (shift == 7 || adjust >= 5) throw Error{kSenseContinuedEntry};
+    for (uint16_t w : fcws)
+        if (first(w, 0xB1) || w == 0x8101 || w == 0x8102 || w == 0x8103 || w == 0x8106)
+            throw Error{kSenseContinuedEntry};
+}
+
 void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i) {
     // FR 15.27.2 says 5250 QUERY is the last command of its chain; every
     // WSF is taken so [design], so structured fields run to the end of the
     // record. An 04 here is the high byte of a
     // length, not the ESC of another command.
+    // Every structured field is checked before any Query is answered, so a
+    // record that is refused gets only the negative response.
+    int queries = 0;
     while (i < d.size()) {
         if (i + 4 > d.size()) throw Error{kSensePrematureEnd};
         const size_t ll = (size_t(d[i]) << 8) | d[i + 1];
@@ -999,7 +1042,7 @@ void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i
             if (ll != 5) throw Error{kSenseSfLength};
             if (d[i + 4] != 0x00) throw Error{kSenseSfParameter};
             count_reply();
-            send(kOpNoOp, 0, query_reply());
+            ++queries;
         } else {
             // Query Station State, text support, pass-through and the rest
             // are not claimed in the Query reply: class/type not valid
@@ -1009,6 +1052,7 @@ void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i
         }
         i += ll;
     }
+    for (int q = 0; q < queries; ++q) send(kOpNoOp, 0, query_reply());
 }
 
 std::vector<uint8_t> Engine::query_reply() const {
