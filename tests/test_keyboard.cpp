@@ -528,17 +528,18 @@ TEST_CASE("host keymap replaced at run time") {
 }
 
 
-TEST_CASE("clipboard paste: printable US ASCII maps to unique keyboard strokes") {
+TEST_CASE("clipboard paste: supported printable US ASCII maps to unique keyboard strokes") {
     std::set<std::pair<uint32_t, bool>> seen;
     for (unsigned c = 0x20; c <= 0x7e; ++c) {
         const auto s = paste_stroke(c);
         INFO(c);
+        if (c == '^') { CHECK(s.hid == 0); continue; }
         REQUIRE(s.hid != 0);
         CHECK(seen.emplace(s.hid, s.shift).second);
         CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, s.hid) != 0);
         CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Enhanced, s.hid) != 0);
     }
-    CHECK(seen.size() == 95);
+    CHECK(seen.size() == 94);
     CHECK(paste_stroke('A').hid == 0x04);
     CHECK(paste_stroke('A').shift);
     CHECK(paste_stroke('a').hid == 0x04);
@@ -574,6 +575,8 @@ TEST_CASE("clipboard paste: validate, queue, replace and cancel without Enter") 
     CHECK_FALSE(p.start(std::string_view("X\nY")));
     CHECK(p.empty());
     CHECK_FALSE(p.start(std::string_view("a\tb")));
+    CHECK_FALSE(p.start(std::string_view("ABC^DEF")));
+    CHECK(p.empty());
     CHECK_FALSE(p.start(std::u16string_view(u"A\u00e9")));
     CHECK_FALSE(p.start(std::string_view("A\0B", 3)));
     CHECK_FALSE(p.start(std::string_view(std::string(kClipboardPasteMaxChars + 1, 'x'))));

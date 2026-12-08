@@ -14,7 +14,7 @@ namespace em34xx {
 
 constexpr int kClipboardPasteIntervalMs = 40;
 constexpr std::size_t kClipboardPasteMaxChars = 4096;
-constexpr char kClipboardPasteError[] = "Paste needs a single line of up to 4096 printable ASCII characters.";
+constexpr char kClipboardPasteError[] = "Paste needs a single line of up to 4096 supported printable ASCII characters. The caret (^) is not supported by the current US keyboard mapping.";
 constexpr char kClipboardPasteStopped[] =
     "Paste stopped: input was not ready or a character could not be confirmed. Some text may already have been typed. Check the field before retrying.";
 
@@ -28,7 +28,9 @@ constexpr PasteStroke paste_stroke(unsigned c) {
     if (c >= 'a' && c <= 'z') return {0x04u + c - 'a', false};
     if (c >= 'A' && c <= 'Z') return {0x04u + c - 'A', true};
     if (c == 0x60 || c == '~') return {0x35, c == '~'};
-    if (c < 0x20 || c > 0x7e) return {};
+    // Shift+6 is EBCDIC 5F (logical not), not B0 (caret), in both
+    // current US controller tables. Refuse rather than silently substitute.
+    if (c < 0x20 || c > 0x7e || c == '^') return {};
     constexpr std::string_view digits = "1234567890", shifted = "!@#$%^&*()";
     auto i = digits.find(char(c));
     if (i != std::string_view::npos) return {0x1eu + uint32_t(i), false};

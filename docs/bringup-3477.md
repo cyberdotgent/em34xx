@@ -908,3 +908,33 @@ observes the existing controller's input processing, not direct writes to
 terminal memory or bypasses of keyboard firmware. No key content was
 logged by the paste-specific timing instrumentation. Punctuation correctness
 is a separate investigation; these results concern letters, digits and spaces.
+
+### Clipboard punctuation capture (2026-12-08)
+
+Observed with the same 3477-FC US 122-key setup using an isolated diagnostic
+branch (afe91e7). The 64-character string alternated a letter marker and
+each of the 32 ASCII punctuation characters. Events 33 through 96 were
+all accepted, and paste completed. Interpreted as CCSID 37, 63 of 64
+characters matched the requested input, including 31 of 32 punctuation
+characters. The only mismatching controller value was caret: Shift+6,
+wire 36h, produced 5Fh (logical not), rather than B0h (caret).
+
+| Requested | Wire code | Shift | Controller byte (CCSID 37) |
+| --- | --- | --- | --- |
+| exclamation | 31 | yes | 5A |
+| left bracket | 2B | no | BA |
+| right bracket | 2C | no | BB |
+| caret | 36 | yes | 5F (logical not) |
+| vertical bar | 1C | yes | 4F |
+
+The earlier screen-copy result returned vertical bar, cent, exclamation,
+left bracket, and right bracket respectively for these five inputs. The
+controller capture therefore does not support remapping the four correct
+ASCII strokes to other key positions. Screen-copy decoding of the actual
+firmware display cells needs separate investigation. The observed
+substitutions resemble, but are not fully explained by, CCSID 500: in
+particular the logical-not case differs. Do not assume a universal code
+page without verifying the display representation on each supported ROM.
+Until a verified caret mapping exists, reject a paste containing caret
+before any keystroke is issued. The automated wire regression uses the
+existing firmware stand-in, not execution of the original ROM.
