@@ -740,7 +740,13 @@ for these terminals had a middle button is not known.
     movement into a clamp sets it. Movement sent as soon as the firmware
     enables reporting is not taken (observed: three packets then left it
     there); once the station is on line it is. So the first park waits
-    until reporting has been on for 2 s [design].
+    until reporting has been on for 2 s [design], and so does following
+    the host's pointer: one already over the screen during power-on is
+    only remembered, and the pointer is homed and moved to it once that
+    time is up, and again after the firmware resets the mouse. Sent
+    straight away, that movement was lost but counted in the estimate, so
+    the pointer stayed off the host's until it left the screen and was
+    parked (observed: em34xx.app, and `mouse at` during boot headless).
   - The firmware sends `F4` again about ten times a second. The model
     clears its movement counters only on the `F4` that turns reporting on,
     not on these [design]: clearing them cut a park short.

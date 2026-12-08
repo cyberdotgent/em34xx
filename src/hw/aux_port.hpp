@@ -86,15 +86,23 @@ private:
     PointerFollower follower_;
     bool parked_ = true;          // not following the host's pointer
     bool park_pending_ = true;    // parked_, and not moved there yet
+    // Following, but the firmware was not taking movement when the host's
+    // pointer last moved: go to follow_fx_, follow_fy_ once it is.
+    bool follow_pending_ = false;
+    double follow_fx_ = 0, follow_fy_ = 0;
     uint64_t mouse_resets_ = 0;   // as last seen
     // Reporting has been on this long (cycles, saturating). The firmware
     // takes no movement for a while after it enables reporting: the pointer
-    // is not parked before kParkAfterEnableMs [observed: a park sent at once
-    // left the pointer off the screen; one sent once the station is on line
-    // works].
-    static constexpr uint64_t kParkAfterEnableMs = 2000;
+    // is neither parked nor moved to the host's before kMoveAfterEnableMs
+    // [observed: a park sent at once left the pointer off the screen; one
+    // sent once the station is on line works. Movement sent earlier while
+    // the host's pointer was over the screen left the follower's estimate
+    // wrong, so the pointer stayed off by that much until it was parked].
+    static constexpr uint64_t kMoveAfterEnableMs = 2000;
     uint64_t reporting_cycles_ = 0;
+    bool takes_movement() const;
     void park();
+    void follow(unsigned buttons);
     std::function<ScreenCells()> screen_cells_;
     uint64_t clock_hz_;
     uint64_t byte_cycles_;

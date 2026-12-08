@@ -37,6 +37,7 @@ void AuxPort::reset() {
     follower_.lost();
     parked_ = true;
     park_pending_ = true;
+    follow_pending_ = false;
     reporting_cycles_ = 0;
     sample_left_ = 0;
 }
@@ -109,11 +110,15 @@ void AuxPort::pointer_event(int dx, int dy, unsigned buttons) {
 void AuxPort::pointer_left() {
     parked_ = true;
     park_pending_ = true;   // at the next sample
+    follow_pending_ = false;
+}
+
+bool AuxPort::takes_movement() const {
+    return screen_cells_ && mouse_.reporting() && reporting_cycles_ >= clock_hz_ / 1000 * kMoveAfterEnableMs;
 }
 
 void AuxPort::park() {
-    if (!screen_cells_ || !mouse_.reporting()) return;   // again at the next sample
-    if (reporting_cycles_ < clock_hz_ / 1000 * kParkAfterEnableMs) return;
+    if (!takes_movement()) return;   // again at the next sample
     const ScreenCells s = screen_cells_();
     PointerFollower::Step step;
     if (!follower_.park(s, step)) return;
@@ -127,8 +132,23 @@ void AuxPort::pointer_at(double fx, double fy, unsigned buttons) {
     // known, so no homing).
     parked_ = false;
     park_pending_ = false;
+    follow_fx_ = fx;
+    follow_fy_ = fy;
+    if (!takes_movement()) {
+        // Movement now would be lost, and the estimate with it: home and go
+        // there once the firmware takes it (tick). Buttons go as they are.
+        follower_.lost();
+        follow_pending_ = true;
+        mouse_.move(0, 0, buttons);
+        return;
+    }
+    follow(buttons);
+}
+
+void AuxPort::follow(unsigned buttons) {
+    follow_pending_ = false;
     PointerFollower::Step step;
-    if (!screen_cells_ || !follower_.follow(fx, fy, screen_cells_(), step)) {
+    if (!follower_.follow(follow_fx_, follow_fy_, screen_cells_(), step)) {
         mouse_.move(0, 0, buttons);
         return;
     }
@@ -149,8 +169,10 @@ void AuxPort::tick(uint64_t cycles) {
             mouse_resets_ = mouse_.resets();
             follower_.lost();
             if (parked_) park_pending_ = true;
+            else follow_pending_ = true;   // back to the host's pointer
         }
         if (park_pending_) park();
+        else if (follow_pending_ && takes_movement()) follow(mouse_.buttons());
         mouse_.sample();
         sample_left_ = period;
     } else {

@@ -662,3 +662,56 @@ TEST_CASE("3486 second serial port with a mouse: bytes both ways, a held line ab
     CHECK(receive() == 0x02);
     CHECK(receive() == 0x00);
 }
+
+TEST_CASE("3486 second serial port: the pointer goes to the host's once the firmware takes movement") {
+    AuxPort aux(kClock);
+    aux.attach_mouse(true);
+    aux.set_screen_cells([] { return ScreenCells{80, 24, 25}; });
+    aux.reset();   // the line stays held: the mouse's bytes wait in its queue
+    Ps2Mouse& m = aux.mouse();
+    auto drain = [&m]() { while (m.has_output()) m.read_output(); };
+    // Total movement of the packets queued, dy positive down (host sense).
+    auto moved = [&m](int& dx, int& dy) {
+        dx = dy = 0;
+        while (m.has_output()) {
+            const uint8_t b0 = m.read_output();
+            REQUIRE(m.has_output());
+            const int x = m.read_output();
+            REQUIRE(m.has_output());
+            const int y = m.read_output();
+            dx += x - ((b0 & 0x10) ? 256 : 0);
+            dy -= y - ((b0 & 0x20) ? 256 : 0);
+        }
+    };
+    auto run_ms = [&aux](unsigned ms) {
+        for (unsigned i = 0; i < ms; ++i) aux.tick(kClock / 1000);
+    };
+    drain();   // AA 00
+
+    // The host's pointer is over the screen while the terminal boots.
+    aux.pointer_at(10.5 / 80, 5.5 / 25, 0);
+    run_ms(100);
+    m.host_write(0xF4);   // the firmware enables reporting
+    drain();              // FA
+    // For a while after that the firmware takes no movement: none is sent.
+    run_ms(1500);
+    CHECK_FALSE(m.has_output());
+    // Then the pointer is homed and moved to the cell under the host's,
+    // without the host's pointer moving again.
+    run_ms(1500);
+    int dx = 0, dy = 0;
+    moved(dx, dy);
+    CHECK(dx == -(474 + 256) + 63);
+    CHECK(dy == -(207 + 256) + 49);
+
+    // The firmware resets the mouse while the host's pointer stays over the
+    // screen: once reporting is back and settled, the pointer goes back.
+    m.host_write(0xFF);
+    run_ms(50);
+    m.host_write(0xF4);
+    drain();
+    run_ms(3000);
+    moved(dx, dy);
+    CHECK(dx == -(474 + 256) + 63);
+    CHECK(dy == -(207 + 256) + 49);
+}

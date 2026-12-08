@@ -33,6 +33,7 @@ public:
     // host window systems report it) or changed the buttons. Movement adds
     // up until the next report (sample()).
     void move(int dx, int dy, unsigned buttons);
+    unsigned buttons() const { return buttons_; }   // as last given to move()
     // In stream mode the mouse reports at most once per sample period
     // (sample_rate() a second), with the movement since the last report;
     // only when something changed. The port calls this once a period.
