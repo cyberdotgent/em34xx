@@ -8,6 +8,9 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+#include <vector>
+
 using namespace tn5250_test;
 
 namespace {
@@ -203,4 +206,56 @@ TEST_CASE("FR 13-33/34: codes no other test pins") {
         CHECK(sense_of(h.take()) == kSenseWriteFF);
         CHECK(h.e.cell(0, 0).ch == 0xC1);
     }
+}
+
+namespace {
+
+Bytes hex(const char* s) {
+    Bytes b;
+    for (; s[0] && s[1]; s += 2) b.push_back(uint8_t(std::stoi(std::string(s, 2), nullptr, 16)));
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("OS/400 V4R5 to a 5251-11: re-sent SFs and its fallback for CNTFLD are accepted") {
+    // Records seen from the host, without their GDS headers: a display file
+    // with two fields, written again with PUTOVR/OVRATR and DSPATR(RI/PC/HI)
+    // on, then off; then a format with SNGCHCFLD, MLTCHCFLD and CNTFLD(20).
+    Host h;
+    h.write(hex("04400411002801070000001800000411011d20c6d9f1f340c6d4e3c12011030120d5c1d4c57a20"
+                "11030d1d402024000a0000000000000000000011040120d8e3e87a2011040d1d4300240005f0f0"
+                "f0f0f011170120c6f37ec5a789a32004520000"));
+    REQUIRE(h.e.fields().size() == 2);
+    // The second and third writes send SF orders to both fields again.
+    h.write(hex("0411002811030d1d402025000a11040d1d430026000513040e04520000"));
+    CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 2);
+    CHECK(h.e.fields()[0].start == 2 * 80 + 13);
+    CHECK(h.e.fields()[0].attr == 0x25);
+    CHECK(h.e.fields()[0].length == 10);
+    CHECK(h.e.fields()[1].attr == 0x26);
+    h.write(hex("0411002811030d1d402024000a11040d1d430024000504520000"));
+    CHECK(h.out.empty());
+    CHECK(h.e.fields()[0].attr == 0x24);
+    CHECK(h.e.fields()[1].attr == 0x24);
+
+    // No WDSF and no 86xx: the choices are characters and one-position
+    // fields, and each CNTFLD row is a field with FCW 8100, which Table
+    // 15-8 does not list (FR 15-20).
+    h.write(hex("0440041100280107000000180000041103011d430024000111030320f14b40d9858440402011040320"
+                "f24b40c7998585952011050320f34b40c293a48540201108011d40002400011109011d40002400"
+                "01110a011d400024000111080320c381a3402011090320c496874020110a0320c689a28820110e"
+                "011d40208100240014110f011d4020810024001411011d20c6d9f1f340c6d4e3e220110d0120c3"
+                "d5e3c6d3c440f4f040899540f2f060a6898485409996a6a27a20110e0124020e1500110f012402"
+                "0f150011170120c6f37ec5a789a32004520000"));
+    CHECK(h.out.empty());
+    REQUIRE(h.e.fields().size() == 6);
+    for (int i : {4, 5}) {
+        CAPTURE(i);
+        CHECK(h.e.fields()[i].length == 20);
+        CHECK(h.e.fields()[i].fcws == std::vector<uint16_t>{0x8100});
+    }
+    CHECK(h.e.fields()[4].start == 13 * 80 + 1);
+    CHECK(h.e.fields()[5].start == 14 * 80 + 1);
 }
