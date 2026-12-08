@@ -4,7 +4,7 @@
 #pragma once
 
 #include "host/twinax/wsc/session_port.hpp"
-#include "input/clipboard_paste.hpp"
+#include "machine/paste_feedback.hpp"
 #include "tn5250/session_api.hpp"
 
 namespace em34xx {

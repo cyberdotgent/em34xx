@@ -11,7 +11,7 @@
 // and do not care which line it is.
 #pragma once
 
-#include "input/clipboard_paste.hpp"
+#include "machine/paste_feedback.hpp"
 
 #include <cstdint>
 #include <string>

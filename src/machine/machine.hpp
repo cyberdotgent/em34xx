@@ -5,6 +5,7 @@
 
 #include "bus/bus.hpp"
 #include "cpu/cpu.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "machine/display_subtype.hpp"
 #include "machine/peripherals.hpp"
 #include "machine/twinax_port.hpp"

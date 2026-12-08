@@ -6,6 +6,7 @@
 #include "tn5250_test_util.hpp"
 
 #include "host/twinax/wsc/tn5250_bridge.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "telnet/telnet.hpp"
