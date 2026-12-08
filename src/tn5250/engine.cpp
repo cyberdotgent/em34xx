@@ -258,7 +258,7 @@ void Engine::set_cursor(int addr) {
     }
 }
 
-void Engine::host_set_cursor(int addr) {
+void Engine::relocate_cursor(int addr) {
     set_cursor(addr);
     // A cursor the host takes out of the field being keyed ends that field
     // without its exit checks, so the next key is judged by where the
@@ -267,6 +267,9 @@ void Engine::host_set_cursor(int addr) {
     // keystroke state; this follows WRITE ERROR CODE's IC order (FR 15.8,
     // "all past knowledge of processing at the former cursor location
     // disappears") [design]. A cursor left inside the field keeps it active.
+    // The engine's own moves (the cursor sent to an unentered mandatory
+    // enter field, FR 16-6 step 3; the deferred unlock's home address) end
+    // it the same way: the operator keys at the new place.
     if (active_field_ < 0) return;
     const int fi = field_index_at(active_field_);
     if (fi < 0 || cursor_ < fields_[size_t(fi)].start || cursor_ >= fields_[size_t(fi)].end()) {
@@ -338,7 +341,10 @@ void Engine::set_device_ready(bool ready) {
 void Engine::set_system_available(bool on) {
     if (system_available_ == on) return;
     system_available_ = on;
-    if (!on) locked_ = true;
+    if (!on) {
+        locked_ = true;
+        hex_ = 0;   // only Sys Req and Attn act now (FR 16.1.2)
+    }
     changed();
 }
 
@@ -563,6 +569,7 @@ void Engine::cmd_clear_unit(int r, int c) {
     cursor_ = 0;
     locked_ = true;
     insert_ = false;
+    hex_ = 0;
     blink_ = false;
     error_ = ErrorState::None;
     error_code_ = 0;
@@ -639,11 +646,11 @@ void Engine::apply_cc1(uint8_t cc1, int cursor_order) {
         } else if (locked_) {
             locked_ = false;
             pending_aid_ = 0;
-            if (!(cc1 & 0x40)) host_set_cursor(home_address());
+            if (!(cc1 & 0x40)) relocate_cursor(home_address());
             changed();
         }
     }
-    if (cursor_order >= 0) host_set_cursor(cursor_order);
+    if (cursor_order >= 0) relocate_cursor(cursor_order);
     if (cc1 & 0x20) blink_ = false;
     if (cc1 & 0x10) blink_ = true;
     if (cc1 & 0x04) ++alarms_;
@@ -1305,6 +1312,7 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_ru
     ic_ = ic == 0xFFFF ? -1 : int(ic);
     locked_ = locked;
     insert_ = insert;
+    hex_ = 0;
     blink_ = blink;
     error_ = ErrorState(err);
     error_code_ = err_code;
@@ -1371,6 +1379,7 @@ void Engine::lock_keyboard() {
         changed();
     }
     insert_ = false;
+    hex_ = 0;
     active_field_ = -1;
     if (error_ != ErrorState::None) {
         // The host locked the keyboard during the error: it stays locked
@@ -1389,6 +1398,9 @@ void Engine::enter_error_state() {
         active_error_row_ = row;
     }
     error_ = ErrorState::PreHelp;
+    // An error ends a hexadecimal entry: in the error state only Reset,
+    // Help and Attn act (FR 16.1.5), and Reset must leave the error.
+    hex_ = 0;
 }
 
 KeyResult Engine::post_error(uint16_t code) {
@@ -1396,6 +1408,7 @@ KeyResult Engine::post_error(uint16_t code) {
     const int row = error_row();
     error_code_ = code;
     insert_ = false;
+    hex_ = 0;
     ++alarms_;
     // Show the code on the error line: reverse-image attribute, four
     // digits (columns 2-5, which Help sends back), normal attribute.
@@ -1429,7 +1442,7 @@ void Engine::restore_error_line() {
         // the first input field, unless CC1 bit 1 said not to.
         locked_ = false;
         pending_aid_ = 0;
-        if (unlock_after_reset_move_) set_cursor(home_address());
+        if (unlock_after_reset_move_) relocate_cursor(home_address());
     }
     unlock_after_reset_ = false;
     refresh_attrs();
@@ -1573,16 +1586,20 @@ KeyResult Engine::leave_active_field(int to) {
     return KeyResult::Accepted;
 }
 
-KeyResult Engine::aid_checks(Aid aid) {
-    // FR 16-6/16-7 and UG 0014/0015/0020: in an active field, mandatory fill
+uint16_t Engine::active_field_error() const {
+    // FR 16.2.1.2/16.2.1.7 and UG 0014/0015/0020: in an active field, mandatory fill
     // and self-check must be complete, and an active right-adjust field must
     // be exited with Field Exit/+/- first.
     const int fi = field_index_at(cursor_);
-    if (fi >= 0 && fields_[size_t(fi)].start == active_field_) {
-        const Field& f = fields_[size_t(fi)];
-        if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
-        if (f.adjust() == 5 || f.adjust() == 6) return post_error(kErrRightAdjustKey);
-    }
+    if (fi < 0 || fields_[size_t(fi)].start != active_field_) return 0;
+    const Field& f = fields_[size_t(fi)];
+    if (const uint16_t e = completion_error(f, field_contents(f), false)) return e;
+    if (f.adjust() == 5 || f.adjust() == 6) return kErrRightAdjustKey;
+    return 0;
+}
+
+KeyResult Engine::aid_checks(Aid aid) {
+    if (const uint16_t e = active_field_error()) return post_error(e);
     // With the master MDT on, an unentered mandatory enter field stops the
     // AID and gets the cursor (FR 16-6 step 3; UG 0007).
     if (aid_includes_data(uint8_t(aid))) {
@@ -1591,7 +1608,7 @@ KeyResult Engine::aid_checks(Aid aid) {
         if (master)
             for (const Field& f : fields_)
                 if (!f.bypass() && f.mandatory_enter() && !f.mdt()) {
-                    set_cursor(f.start);
+                    relocate_cursor(f.start);
                     return post_error(kErrMandatoryEnterAid);
                 }
     }
@@ -1617,13 +1634,43 @@ KeyResult Engine::advance_after_field(int fi) {
 
 KeyResult Engine::key_data(uint8_t c) {
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
+    if (hex_ != 0) return hex_digit(c);
+    return enter_data(c, Entry::Typed);
+}
+
+// Hexadecimal entry (FR 16.2.3.5; UG 0023): two hex digits make one
+// character, X'40' to X'FE'. The first digit is 4-9 or A-F, the second 0-9
+// or A-F; anything else is error 0023.
+KeyResult Engine::hex_digit(uint8_t c) {
+    int v = -1;
+    if (is_digit(c)) v = c & 0x0F;
+    else if ((c >= 0xC1 && c <= 0xC6) || (c >= 0x81 && c <= 0x86)) v = 9 + (c & 0x0F);
+    if (hex_ == 1) {
+        if (v < 4) return post_error(kErrHexEntry);
+        hex_high_ = uint8_t(v);
+        hex_ = 2;
+        return KeyResult::Accepted;
+    }
+    const int ch = v < 0 ? -1 : (hex_high_ << 4 | v);
+    hex_ = 0;
+    if (ch < 0 || ch == 0xFF) return post_error(kErrHexEntry);
+    return enter_data(uint8_t(ch), Entry::Hex);
+}
+
+KeyResult Engine::enter_data(uint8_t c, Entry how) {
     const int fi = field_index_at(cursor_);
     if (fi < 0 || fields_[size_t(fi)].bypass()) return post_error(kErrProtected);
     Field& f = fields_[size_t(fi)];
     if (fer_wait_) return post_error(kErrExitKey);
     if (f.signed_numeric() && cursor_ > f.last_enterable()) return post_error(kErrSignPosition);
-    uint8_t ch = f.monocase() ? monocase(c) : c;
-    switch (f.shift()) {
+    // A hexadecimal entry is not valid in an alphabetic-only, numeric-only,
+    // digits-only, signed numeric or I/O field (FR 16.2.3.5; UG 0023).
+    if (how == Entry::Hex && (f.shift() == 1 || f.shift() == 3 || f.shift() >= 5)) return post_error(kErrHexEntry);
+    uint8_t ch = how == Entry::Typed && f.monocase() ? monocase(c) : c;
+    // Field Mark is taken in any field that allows it (FR 16.3.3.2); the
+    // field type is not checked, except that an I/O field takes no keyboard
+    // data at all [design: FR does not say].
+    switch (how == Entry::Typed || f.shift() == 6 ? f.shift() : 0u) {
     case 1:  // alphabetic only: A-Z, comma, period, dash, blank (FR 15-19), the
              // apostrophe (UG 0008) and World Trade letters (FR 15-19)
         if (!(is_lower(ch) || is_upper(ch) || national_letter(ch) || ch == 0x6B || ch == 0x4B ||
@@ -1648,8 +1695,10 @@ KeyResult Engine::key_data(uint8_t c) {
     if (insert_) {
         // Insert needs a free last position. FR says null; a blank is
         // accepted too, as screens often pad fields with blanks [design].
+        // The last character of a field cannot be entered in insert mode
+        // (UG 0012): it would leave the field, which insert mode forbids.
         const uint8_t tail = cells_[size_t(last)].ch;
-        if (tail != kNull && tail != kBlank) return post_error(kErrInsertFull);
+        if (cursor_ == last || (tail != kNull && tail != kBlank)) return post_error(kErrInsertFull);
         for (int a = last; a > cursor_; --a) set_ch(a, cells_[size_t(a - 1)].ch);
     }
     set_ch(cursor_, ch);
@@ -1674,6 +1723,9 @@ KeyResult Engine::field_exit(Key how) {
     const int fi = field_index_at(cursor_);
     if (fi < 0 || fields_[size_t(fi)].bypass()) return post_error(kErrProtected);
     Field& f = fields_[size_t(fi)];
+    // Insert mode must be reset before the operator leaves the field (FR
+    // 16.2.3.7; UG 0013).
+    if (insert_) return post_error(kErrInsertExit);
     // Field- is valid in numeric-only, digits-only and signed numeric fields
     // (UG 0016).
     const bool numeric = f.shift() == 3 || f.shift() == 5 || f.signed_numeric();
@@ -1732,10 +1784,24 @@ KeyResult Engine::key_aid(Aid aid) {
     if (aid == Aid::Help) return key_function(Key::Help);
     if (aid == Aid::None || aid == Aid::QueryReply) return KeyResult::Ignored;
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
+    if (hex_ != 0) return post_error(kErrHexEntry);   // not a hex digit (UG 0023)
+    // A Roll key in insert mode is an error (FR 16.2.1.4). FR names no code;
+    // 0013, "insert mode; only data keys permitted", is the one that fits
+    // [hyp].
+    if (insert_ && (aid == Aid::RollUp || aid == Aid::RollDown)) return post_error(kErrInsertExit);
     return aid_checks(aid);
 }
 
 KeyResult Engine::key_function(Key key) {
+    // In hexadecimal entry only hex digits are valid (UG 0023). Error Reset
+    // leaves the mode [design: FR does not say how to abandon an entry], and
+    // Attn is a signal key that touches no keyboard state (FR 16.2.2.1).
+    if (hex_ != 0 && key != Key::Attention) {
+        if (key != Key::Reset) return post_error(kErrHexEntry);
+        hex_ = 0;
+        changed();
+        return KeyResult::Accepted;
+    }
     switch (key) {
     case Key::Attention:  // works locked or unlocked (FR 16.2.2)
         send(kOpNoOp, kFlagAtn, {});
@@ -1759,23 +1825,27 @@ KeyResult Engine::key_function(Key key) {
             uint8_t nib[4];
             for (int k = 0; k < 4; ++k) nib[k] = uint8_t(cells_[size_t(base + 1 + k)].ch & 0x0F);
             send(kOpNoOp, kFlagHlp, {uint8_t(nib[0] << 4 | nib[1]), uint8_t(nib[2] << 4 | nib[3])});
-            // After WRITE ERROR CODE, Help puts a high intensity non-blink
-            // attribute in column 1 of the error line whatever was there
-            // (FR 15-103); after the window form, in its start column [design].
-            if (host_error_col_ >= 0) {
-                set_ch(base + host_error_col_, 0x22);
-                refresh_attrs();
-            }
+            // In post-help the leading attribute of the error line is
+            // highlighted (FR 16.1.6): high intensity, non-blink, in column
+            // 1 whatever was there (FR 15-103); after WRITE ERROR CODE TO
+            // WINDOW, in the window's start column [design].
+            set_ch(base + (host_error_col_ >= 0 ? host_error_col_ : 0), 0x22);
+            refresh_attrs();
             error_ = ErrorState::PostHelp;
             changed();
             return KeyResult::Accepted;
         }
         if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
-        return send_aid(Aid::Help);
+        return aid_checks(Aid::Help);   // UG 0020 lists Help among the AID keys
     case Key::SysReq:
         // RFC 1205 4.3: a header-only record with SRQ; the host answers
         // with Cancel Invite / Save Screen / its menu.
         if (error_ != ErrorState::None) return KeyResult::Ignored;
+        // Used to exit a field, Sys Req must find the field's requirements
+        // met, or it is an error and Sys Req is ignored (FR 16.2.4.1; UG
+        // 0020 lists it for a right-adjust field).
+        if (!locked_)
+            if (const uint16_t e = active_field_error()) return post_error(e);
         send(kOpNoOp, kFlagSrq, {});
         return KeyResult::Accepted;
     default: break;
@@ -1783,14 +1853,23 @@ KeyResult Engine::key_function(Key key) {
     if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
 
     const bool keep_fer = key == Key::FieldExit || key == Key::FieldPlus || key == Key::FieldMinus ||
-                          key == Key::Insert;
-    if (!keep_fer) fer_wait_ = false;
+                          key == Key::Insert || key == Key::FieldMark || key == Key::Dup ||
+                          key == Key::Hex;
+    // Any other key ends the field exit wait, but only once it is accepted:
+    // a refused key leaves the cursor on the last position, still waiting
+    // (UG 0018).
     const int fi = field_index_at(cursor_);
     const bool in_input = fi >= 0 && !fields_[size_t(fi)].bypass();
     const int sz = size();
     // A key that moves the cursor out of the field the operator is keying
     // in must find that field complete (FR 15-20; UG 0014, 0015).
+    // Insert mode must be reset before the cursor leaves the field (FR
+    // 16.2.3.7; UG 0013).
+    auto leaves_in_insert = [&](int to) {
+        return insert_ && in_input && (to < fields_[size_t(fi)].start || to >= fields_[size_t(fi)].end());
+    };
     auto move_to = [&](int to) {
+        if (leaves_in_insert(to)) return post_error(kErrInsertExit);
         const KeyResult r = leave_active_field(to);
         if (r == KeyResult::Accepted) set_cursor(to);
         return r;
@@ -1811,7 +1890,11 @@ KeyResult Engine::key_function(Key key) {
         break;
     case Key::Home: {
         const int h = home_address();
-        if (cursor_ == h) return aid_checks(Aid::RecordBackspace);  // FR 16.2.3
+        if (cursor_ == h) {   // Record Backspace (FR 16.2.3)
+            const KeyResult r = aid_checks(Aid::RecordBackspace);
+            if (r == KeyResult::Accepted) fer_wait_ = false;
+            return r;
+        }
         if (move_to(h) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
@@ -1852,6 +1935,10 @@ KeyResult Engine::key_function(Key key) {
         insert_ = !insert_;
         changed();
         break;
+    case Key::Hex:
+        hex_ = 1;
+        changed();
+        break;
     case Key::Delete: {
         if (!in_input) return post_error(kErrProtected);
         Field& f = fields_[size_t(fi)];
@@ -1866,27 +1953,52 @@ KeyResult Engine::key_function(Key key) {
     case Key::EraseEof: {
         if (!in_input) return post_error(kErrProtected);
         Field& f = fields_[size_t(fi)];
-        for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kNull);
+        // Through the end of the field, a signed numeric field's sign
+        // position included, and the character attributes of the nulled
+        // positions go back to their defaults (FR 16.3.3.1).
+        for (int a = cursor_; a < f.end(); ++a) {
+            set_ch(a, kNull);
+            set_ext(a, 0, 0);
+        }
         set_mdt(f);
         active_field_ = f.start;
         break;
     }
     case Key::EraseInput: {
+        // Every modified field is cleared to nulls and the cursor goes to
+        // the first input field; the MDT bits stay on (FR 16.2.3.3).
+        const int n = next_input_field(-1, true);
+        const int to = n >= 0 ? fields_[size_t(n)].start : home_address();
+        if (leaves_in_insert(to)) return post_error(kErrInsertExit);
         for (Field& f : fields_)
             if (!f.bypass() && f.mdt())
-                for (int a = f.start; a <= f.last_enterable(); ++a) set_ch(a, kNull);
+                for (int a = f.start; a < f.end(); ++a) set_ch(a, kNull);
         active_field_ = -1;   // every modified field is empty now
-        const int n = next_input_field(-1, true);
-        set_cursor(n >= 0 ? fields_[size_t(n)].start : home_address());
+        set_cursor(to);
         break;
     }
     case Key::Dup: {
         if (!in_input) return post_error(kErrProtected);
         Field& f = fields_[size_t(fi)];
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
-        for (int a = cursor_; a <= f.last_enterable(); ++a) set_ch(a, kDupChar);
+        // Insert mode refuses Dup whether it leaves the field or, in a field
+        // exit required field, waits at its last position: either way it
+        // ends the insertion (UG 0013) [design].
+        if (insert_) return post_error(kErrInsertExit);
+        // Dup enters data (UG 0008-0010, 0024 list it among a field's valid
+        // entries), so a field waiting for its exit key refuses it (UG 0018),
+        // and in a field exit required field it fills to the last position
+        // and waits there like a typed last character (FR 15-19).
+        if (fer_wait_) return post_error(kErrExitKey);
+        const int last = f.last_enterable();
+        for (int a = cursor_; a <= last; ++a) set_ch(a, kDupChar);
         set_mdt(f);
         active_field_ = f.start;
+        if (f.fer()) {
+            set_cursor(last);
+            fer_wait_ = true;
+            break;
+        }
         if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
         if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
         break;
@@ -1895,18 +2007,8 @@ KeyResult Engine::key_function(Key key) {
         if (!in_input) return post_error(kErrProtected);
         Field& f = fields_[size_t(fi)];
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
-        const int last = f.last_enterable();
-        if (cursor_ > last) return post_error(kErrSignPosition);
-        set_ch(cursor_, kFieldMarkChar);
-        set_mdt(f);
-        active_field_ = f.start;
-        if (cursor_ < last) {
-            set_cursor(cursor_ + 1);
-        } else {
-            if (const uint16_t e = completion_error(f, field_contents(f), false)) return post_error(e);
-            if (advance_after_field(fi) == KeyResult::Error) return KeyResult::Error;
-        }
-        break;
+        // Processed the same as a data character key (FR 16.3.3.2).
+        return enter_data(kFieldMarkChar, Entry::FieldMark);
     }
     case Key::FieldExit:
     case Key::FieldPlus:
@@ -1917,6 +2019,7 @@ KeyResult Engine::key_function(Key key) {
     }
     default: return KeyResult::Ignored;
     }
+    if (!keep_fer) fer_wait_ = false;
     refresh_attrs();
     changed();
     return KeyResult::Accepted;
