@@ -118,7 +118,7 @@ TEST_CASE("FR 15-25 10050135: continued entry field segments that are not valid"
     CHECK(refused(sf(0x01, 0x4700, {0x8601})));
     CHECK(refused(sf(0x01, 0x4005, {0x8601})));
     CHECK(refused(sf(0x01, 0x4007, {0x8601})));
-    for (uint16_t w : {0xB1A0, 0x8101, 0x8102, 0x8103, 0x8106}) {
+    for (uint16_t w : std::initializer_list<uint16_t>{0xB1A0, 0x8101, 0x8102, 0x8103, 0x8106}) {
         CAPTURE(w);
         CHECK(refused(sf(0x01, 0x4000, {0x8601, w})));
     }
