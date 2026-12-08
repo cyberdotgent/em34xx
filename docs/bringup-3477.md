@@ -935,6 +935,27 @@ firmware display cells needs separate investigation. The observed
 substitutions resemble, but are not fully explained by, CCSID 500: in
 particular the logical-not case differs. Do not assume a universal code
 page without verifying the display representation on each supported ROM.
-Until a verified caret mapping exists, reject a paste containing caret
-before any keystroke is issued. The automated wire regression uses the
-existing firmware stand-in, not execution of the original ROM.
+### Logical NOT versus caret
+
+The owner recalled that IBM mainframe keyboards use a logical NOT legend
+where a PC keyboard has caret. This is consistent with IBM's support note
+[NetView: How to Code or Type the Not Sign](https://www.ibm.com/support/pages/netview-how-code-or-type-not-sign-%C2%AC-netview-automation-table),
+which describes NOT entry using a 3270/5250 keyboard layout, and with
+[Century Software's 3270 keyboard layout documentation](https://www.censoft.com/help/windows/3270-keyboard-layouts.php),
+which explicitly describes Shift+6 as NOT. These references corroborate
+IBM keyboard conventions, not the exact legends of every 5250 variant.
+
+Observed on the emulated 3477-FC with US 122-key ID BF BF: Shift+6
+produces wire code 36h with shift active; the controller maps it to
+CCSID 37 5Fh (U+00AC, NOT). The caret (U+005E) is a distinct character
+at B0h. The current controller tables for both keyboard types use 5Fh
+for Shift+6; live Enhanced-keyboard validation is still outstanding.
+This is a keyboard-layout limitation for clipboard input, not evidence
+of a defect in the IBM firmware. Preserve ordinary key behavior and
+reject any paste containing caret before issuing a stroke, until a valid
+caret entry path is established. Direct Unicode NOT paste is a possible
+follow-up; it must remain distinct from caret. Do not infer a cent-sign
+stroke from the earlier screen-copy discrepancy.
+
+The automated wire regression uses the existing firmware stand-in,
+not execution of the original ROM.
