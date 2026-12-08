@@ -1102,12 +1102,15 @@ std::vector<uint8_t> Engine::query_reply() const {
     r.insert(r.end(), 2, 0x00);                         // reserved
     // Device capabilities, 22 bytes (FR 15-134 to 15-139). Byte 0: Read MDT
     // Alternate (0x20), PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW
-    // (0x02), Read Modified Immediate Alternate (0x01); no row 1/column 1
-    // support is claimed (FR does not say what "limited" means). Byte 1:
+    // (0x02), Read Modified Immediate Alternate (0x01), and row 1/column 1
+    // fields (0x40): FR calls B'01' "limited support" without saying what
+    // the limit is, RFC 1205 section 5 calls the same value "Row 1/Col 1
+    // support" and section 5.2 defines the field, which is what the engine
+    // implements [observed: OS/400 V5R2 accepts the reply]. Byte 1:
     // 27x132 (0x20) when the type has it, 24x80 (0x10) always, colour
     // (0x01). Byte 4 bit 7: WRITE ERROR CODE TO WINDOW (0x01). Nothing else:
     // no extended attributes, enhanced interface, DBCS or graphics.
-    r.push_back(0x3B);
+    r.push_back(0x7B);
     r.push_back(uint8_t(0x10 | (opt_.wide ? 0x20 : 0) | (opt_.color ? 0x01 : 0)));
     r.insert(r.end(), {0x00, 0x00, 0x01});      // bytes 2, 3, 4
     r.insert(r.end(), 17, 0x00);
