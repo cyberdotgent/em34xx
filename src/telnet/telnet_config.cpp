@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "telnet/telnet_config.hpp"
 
+#include "telnet/signon.hpp"
+
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
 
@@ -23,8 +25,33 @@ std::string TelnetConfig::validate() const {
     if (tls_max_version != TlsVersion::Any && tls_max_version < tls_min_version)
         return format("tn5250 tls_min_version %s is newer than tls_max_version %s", tls_version_name(tls_min_version),
                       tls_version_name(tls_max_version));
-    for (const auto& kv : env)
+    if (user.empty() != password.empty())
+        return user.empty() ? "tn5250 password is set without a user" : "tn5250 user is set without a password";
+    if (!user.empty()) {
+        std::string e;
+        if (!telnet::signon_ebcdic(user, e))
+            return "tn5250 user must be 1 to 10 characters of A-Z, 0-9, #, $, _ and @";
+        if (!telnet::signon_ebcdic(password, e))
+            return "tn5250 password must be 1 to 10 characters of A-Z, 0-9, #, $, _ and @ "
+                   "(the DES password substitute of RFC 2877 handles no other)";
+        if (env.count("USER") || env.count("IBMRSEED") || env.count("IBMSUBSPW"))
+            return "tn5250 user/password and env USER, IBMRSEED or IBMSUBSPW contradict each other; drop one";
+    }
+    // RFC 2877 section 3: at most 1024 bytes of environment strings; sections
+    // 4 and 5 give the lengths of the values the server defines.
+    size_t total = device_name.empty() ? 0 : 7 + device_name.size();
+    for (const auto& kv : env) {
         if (kv.first.empty()) return "tn5250 environment variable with empty name";
+        total += kv.first.size() + kv.second.size();
+        size_t limit = 0;
+        if (kv.first == "KBDTYPE") limit = 3;
+        else if (kv.first == "CODEPAGE" || kv.first == "CHARSET") limit = 5;
+        else if (kv.first == "USER" || kv.first == "IBMCURLIB" || kv.first == "IBMIMENU" || kv.first == "IBMPROGRAM")
+            limit = 10;
+        if (limit && kv.second.size() > limit)
+            return format("tn5250 environment variable %s is longer than %zu characters", kv.first.c_str(), limit);
+    }
+    if (total > 1024) return "tn5250 environment variables exceed 1024 bytes (RFC 2877 section 3)";
     return {};
 }
 
@@ -40,6 +67,7 @@ std::string TelnetConfig::describe() const {
         out += format("  protocol %s to %s\n", tls_version_name(tls_min_version),
                       tls_max_version == TlsVersion::Any ? "newest" : tls_version_name(tls_max_version));
     }
+    if (!user.empty()) out += format("  auto sign-on as %s\n", user.c_str());
     for (const auto& kv : env) out += format("  env %s=%s\n", kv.first.c_str(), kv.second.c_str());
     return out;
 }

@@ -5,6 +5,8 @@
 #include "host/host_config.hpp"
 #include "tn5250/client.hpp"
 #include "tn5250/record.hpp"
+#include "host/twinax/wsc/tn5250_bridge.hpp"
+#include "telnet/signon.hpp"
 #include "telnet/telnet.hpp"
 
 #include <doctest/doctest.h>
@@ -171,6 +173,121 @@ TEST_CASE("tn5250 negotiation: SEND for one variable answers only that one") {
         h.feed(cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_USERVAR}, str("DEVNAME"), {IAC, SE}}));
     CHECK(reply == cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_IS, ENV_USERVAR}, str("DEVNAME"), {ENV_VALUE},
                         str("EM34XX01"), {IAC, SE}}));
+}
+
+TEST_CASE("tn5250 negotiation: DEVNAME asked for again means the host refused it (RFC 2877 6)") {
+    Harness h(settings_3477());
+    h.feed({IAC, DO, OPT_NEW_ENVIRON});
+    h.feed({IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_VAR, ENV_USERVAR, IAC, SE});
+    CHECK_FALSE(h.codec.device_name_refused());
+    const Bytes reply =
+        h.feed(cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_USERVAR}, str("DEVNAME"), {IAC, SE}}));
+    CHECK(reply == cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_IS, ENV_USERVAR}, str("DEVNAME"), {ENV_VALUE},
+                        str("EM34XX01"), {IAC, SE}}));
+    CHECK(h.codec.device_name_refused());
+}
+
+TEST_CASE("tn5250 sign-on: DES and the RFC 2877 5.3 password substitute") {
+    // FIPS 46 worked example.
+    CHECK(des_encrypt(DesBlock{0x13, 0x34, 0x57, 0x79, 0x9B, 0xBC, 0xDF, 0xF1},
+                      DesBlock{0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF}) ==
+          DesBlock{0x85, 0xE8, 0x13, 0x54, 0x0F, 0x0A, 0xB4, 0x05});
+    DesBlock out{};
+    REQUIRE(password_substitute("USER123", "ABCDEFG", DesBlock{0x7D, 0x4C, 0x23, 0x19, 0xF2, 0x80, 0x04, 0xB2},
+                                DesBlock{0x08, 0xBE, 0xF6, 0x62, 0xD8, 0x51, 0xF4, 0xB1}, out));
+    CHECK(out == DesBlock{0x5A, 0x58, 0xBD, 0x50, 0xE4, 0xDD, 0x9B, 0x5F});
+    // Lower case is folded; anything outside the name alphabet is refused.
+    DesBlock lower{};
+    REQUIRE(password_substitute("user123", "abcdefg", DesBlock{0x7D, 0x4C, 0x23, 0x19, 0xF2, 0x80, 0x04, 0xB2},
+                                DesBlock{0x08, 0xBE, 0xF6, 0x62, 0xD8, 0x51, 0xF4, 0xB1}, lower));
+    CHECK(lower == out);
+    CHECK_FALSE(password_substitute("USER123", "pass word", DesBlock{}, DesBlock{}, out));
+    CHECK_FALSE(password_substitute("USER1234567", "X", DesBlock{}, DesBlock{}, out));
+    // Ten-character names and passwords take the folding and two-token paths.
+    DesBlock a{}, b{};
+    REQUIRE(password_substitute("LONGUSER01", "PASSWORD90", DesBlock{1}, DesBlock{2}, a));
+    REQUIRE(password_substitute("LONGUSER02", "PASSWORD91", DesBlock{1}, DesBlock{2}, b));
+    CHECK(a != b);
+}
+
+TEST_CASE("tn5250 sign-on: the seed request is answered as the RFC 2877 section 5 transcript") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.codepage = "500";                // no KBDTYPE: nothing but the sign-on goes out
+    cfg.user = "dummyusr";
+    cfg.password = "DUMMYPW";
+    REQUIRE(cfg.validate().empty());
+    telnet::TelnetSettings s = telnet_settings_for(cfg);
+    s.client_seed = {0x4E, 0x41, 0x42, 0x33, 0x4E, 0x41, 0x42, 0x33};
+    Harness h(s);
+    h.feed({IAC, DO, OPT_NEW_ENVIRON});
+    const Bytes req = cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_USERVAR}, str("IBMRSEED"),
+                           {0x7D, 0x3E, 0x48, 0x8F, 0x18, 0x08, 0x04, 0x04},
+                           {ENV_USERVAR}, str("IBMSUBSPW"), {ENV_VAR, ENV_USERVAR, IAC, SE}});
+    CHECK(h.feed(req) == cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_IS, ENV_VAR}, str("USER"), {ENV_VALUE}, str("DUMMYUSR"),
+                              {ENV_USERVAR}, str("IBMRSEED"), {ENV_VALUE},
+                              {0x4E, 0x41, 0x42, 0x33, 0x4E, 0x41, 0x42, 0x33},
+                              {ENV_USERVAR}, str("IBMSUBSPW"), {ENV_VALUE},
+                              {0xDF, 0xB0, 0x40, 0x2F, 0x22, 0xAB, 0xA3, 0xBA}, {IAC, SE}}));
+    CHECK(h.codec.signon_sent());
+    for (const auto& line : h.codec.log()) CHECK(line.find("DUMMYPW") == std::string::npos);
+}
+
+TEST_CASE("tn5250 sign-on: nothing without a server seed; a random client seed otherwise") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.codepage = "500";
+    cfg.user = "USER1";
+    cfg.password = "SECRET";
+    Harness h(telnet_settings_for(cfg));
+    h.feed({IAC, DO, OPT_NEW_ENVIRON});
+    CHECK(h.feed({IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_VAR, ENV_USERVAR, IAC, SE}) ==
+          Bytes{IAC, SB, OPT_NEW_ENVIRON, ENV_IS, IAC, SE});
+    CHECK_FALSE(h.codec.signon_sent());
+    const Bytes req = cat({{IAC, SB, OPT_NEW_ENVIRON, ENV_SEND, ENV_USERVAR}, str("IBMRSEED"),
+                           {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80}, {IAC, SE}});
+    const Bytes r1 = h.feed(req), r2 = h.feed(req);
+    CHECK(h.codec.signon_sent());
+    CHECK(r1 != r2);                     // fresh seed each time
+    const std::string text(r1.begin(), r1.end());
+    CHECK(text.find("SECRET") == std::string::npos);
+}
+
+TEST_CASE("tn5250 sign-on: configuration checks; another system gets no credentials") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.user = "USER1";
+    CHECK(cfg.validate().find("without a password") != std::string::npos);
+    cfg.password = "has space";
+    CHECK(cfg.validate().find("password must be") != std::string::npos);
+    cfg.password = "OK_1";
+    CHECK(cfg.validate().empty());
+    cfg.env["USER"] = "OTHER";
+    CHECK(cfg.validate().find("contradict") != std::string::npos);
+    cfg.env.clear();
+
+    em34xx::StationConfig st;
+    CHECK(em34xx::wsc::station_session_config(cfg, st, true, "IBM-3477-FC").user == "USER1");
+    st.host = "elsewhere";
+    const TelnetConfig other = em34xx::wsc::station_session_config(cfg, st, true, "IBM-3477-FC");
+    CHECK(other.user.empty());
+    CHECK(other.password.empty());
+}
+
+TEST_CASE("tn5250 settings: device name in upper case; RFC 2877 environment limits") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.device_name = "dsp_a01";
+    const telnet::TelnetSettings s = telnet_settings_for(cfg);
+    REQUIRE_FALSE(s.environment.empty());
+    CHECK(s.environment[0].name == "DEVNAME");
+    CHECK(std::string(s.environment[0].value.begin(), s.environment[0].value.end()) == "DSP_A01");
+    CHECK(cfg.validate().empty());
+    cfg.env["KBDTYPE"] = "USBX";
+    CHECK(cfg.validate().find("KBDTYPE") != std::string::npos);
+    cfg.env["KBDTYPE"] = "USB";
+    cfg.env["NOTE"] = std::string(1024, 'x');
+    CHECK(cfg.validate().find("1024") != std::string::npos);
 }
 
 TEST_CASE("tn5250 settings: DEVNAME only when configured; KBDTYPE only when known") {

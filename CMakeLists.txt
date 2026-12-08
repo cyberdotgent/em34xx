@@ -307,6 +307,7 @@ target_link_libraries(em34xx_machines PUBLIC em34xx_emu PRIVATE em34xx_tomlplusp
 em34xx_library(em34xx_telnet
   src/telnet/connection.cpp
   src/telnet/socket.cpp
+  src/telnet/signon.cpp
   src/telnet/telnet.cpp
   src/telnet/telnet_config.cpp
   src/telnet/tls_policy.cpp
