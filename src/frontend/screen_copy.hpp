@@ -70,11 +70,12 @@ private:
     ScreenCell anchor_, end_;
 };
 
-// The initial 5250 text copy supports the US EBCDIC character set. Each
+// Decode the display's primary font, which can differ from the host's
+// EBCDIC code page. Each
 // row keeps its spaces (including trailing spaces); there is no final LF.
 inline std::optional<std::string> screen_copy_text(const ScreenText& s, const ScreenSelection* selection = nullptr) {
     if (!s.valid() || (selection && selection->active() && !selection->matches(s))) return std::nullopt;
-    const auto* cp = ebcdic::CodePage::find("37");
+    const auto* cp = ebcdic::CodePage::find(std::to_string(s.ccsid));
     if (!cp) return std::nullopt;
     const auto r = selection && selection->active() ? selection->rect() : ScreenRect{0, 0, s.cols, s.rows};
     std::string out;

@@ -932,9 +932,10 @@ left bracket, and right bracket respectively for these five inputs. The
 controller capture therefore does not support remapping the four correct
 ASCII strokes to other key positions. Screen-copy decoding of the actual
 firmware display cells needs separate investigation. The observed
-substitutions resemble, but are not fully explained by, CCSID 500: in
-particular the logical-not case differs. Do not assume a universal code
-page without verifying the display representation on each supported ROM.
+substitutions are all explained by CCSID 500 when the intended character
+at wire 36h is understood to be logical NOT rather than caret. Do not
+assume a universal code page without verifying the display representation
+on each supported ROM.
 ### Logical NOT versus caret
 
 The owner recalled that IBM mainframe keyboards use a logical NOT legend
@@ -959,3 +960,32 @@ stroke from the earlier screen-copy discrepancy.
 
 The automated wire regression uses the existing firmware stand-in,
 not execution of the original ROM.
+
+### Comparing the 3487-HC display (2026-12-08)
+
+The same 64-character diagnostic on the 3487-HC produced identical
+controller scan codes, positions, Shift states and EBCDIC bytes. All 64
+were accepted. Paste completed in 867 ms (3477-FC: 580 ms). The copied
+3487-HC command field instead contained the intended characters, with
+logical NOT in place of caret. The 3487 therefore needs no change to its
+existing CCSID 37 copy decoder for the tested characters.
+
+The 3477-FC's five divergent copied characters imply the following raw
+cell bytes (inferred from the old CCSID 37 clipboard decoder):
+
+| Controller byte | Inferred display byte | Old CCSID 37 copy | CCSID 500 copy |
+| --- | --- | --- | --- |
+| 5A | 4F | vertical bar | exclamation |
+| BA | 4A | cent | left bracket |
+| BB | 5A | exclamation | right bracket |
+| 5F | BA | left bracket | logical NOT |
+| 4F | BB | right bracket | vertical bar |
+
+All five agree with CCSID 500. Carry the display-layout CCSID in the
+screen snapshot and use it in clipboard decoding. The colour 3477
+layout selects 500; the 3486/3487 layout and untested monochrome 3477
+retain 37. This is a working model of the tested primary font, not yet
+an exhaustive mapping of every glyph or national font. No rendering,
+controller translation or terminal key behavior changes. Retest live
+copy after rebuilding, and verify other variants before extending the
+assumption. Hidden cells and alternate fonts remain masked.

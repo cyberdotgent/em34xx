@@ -98,6 +98,9 @@ struct DisplayLayout {
         uint8_t hidden;
     };
     Cells cells;
+    // Character representation in the primary display font. Clipboard only;
+    // rendering continues to use the firmware's glyph RAM directly.
+    unsigned text_ccsid = 37;
 };
 
 class DisplayController : public Device, public DisplaySource {

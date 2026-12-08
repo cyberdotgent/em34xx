@@ -536,3 +536,25 @@ TEST_CASE("clipboard selection preserves a rectangle and row spacing") {
     s.cols = 3;
     CHECK_FALSE(screen_copy_text(s, &selection));
 }
+
+TEST_CASE("3477 colour clipboard decodes observed primary-font punctuation as CCSID 500") {
+    Rig r(true);
+    r.mode_80x24_12px();
+    r.reg(0x28, 0xC0); // colour firmware video enable
+    // Cell values inferred from the original firmware's copied screen and
+    // the previous CCSID 37 decoder. The separate controller capture gave
+    // 5A BA BB 5F 4F for these five characters.
+    const uint8_t raw[] = {0x4F, 0x4A, 0x5A, 0xBA, 0xBB};
+    for (int i = 0; i < 5; ++i) r.cell(0xC200, 0, i, raw[i], 0x20);
+    r.cell(0xC200, 0, 5, 0x4F, 0x20);
+    r.bus.poke8(0xC200 + 5 * 3 + 2, 0x80); // hidden remains blank
+    const auto s = r.disp.screen_text();
+    REQUIRE(s.valid());
+    CHECK(s.ccsid == 500);
+    const auto copied = screen_copy_text(s);
+    REQUIRE(copied.has_value());
+    CHECK(copied->substr(0, 7) == std::string(u8"![]\u00ac| "));
+    // A CCSID 37 display carrying these same logical characters is unchanged.
+    const ScreenText other{5, 1, 1, {0x5A, 0xBA, 0xBB, 0x5F, 0x4F}, 37};
+    CHECK(screen_copy_text(other) == std::optional<std::string>(u8"![]\u00ac|"));
+}

@@ -291,6 +291,7 @@ ScreenText DisplayController::screen_text() const {
     out.cols = g.cols;
     out.rows = g.rows;
     out.raster_rows = g.rows + g.status_rows;
+    out.ccsid = layout_.text_ccsid;
     out.cells.assign(size_t(g.rows) * size_t(g.cols), 0x40);
     for (size_t i = 0; i < out.cells.size(); ++i) {
         const uint32_t cell = g.main_start + uint32_t(i) * 3;

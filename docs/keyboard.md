@@ -408,7 +408,9 @@ Opening the menu preserves the selection and stops any in-progress paste;
 the menu invokes the same clipboard handlers as Edit.
 
 The initial implementation supports the 5250 display controller's 24x80
-and 27x132 modes, interpreting the primary font as US EBCDIC (CCSID 37).
+and 27x132 modes, interpreting the primary font according to the display
+layout (CCSID 500 for the tested 3477-FC, CCSID 37 otherwise). The display
+encoding need not be the TN5250 session code page.
 It reads the current visible character cells under the emulator's machine
 lock. Each row retains all its spaces and the clipboard contains Unicode
 text, with line breaks between rows. Nondisplay cells, control codes and

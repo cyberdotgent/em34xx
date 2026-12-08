@@ -61,6 +61,7 @@ constexpr bool is_screen_text_byte(uint8_t code) { return code >= 0x40 && code <
 struct ScreenText {
     int cols = 0, rows = 0, raster_rows = 0;
     std::vector<uint8_t> cells;
+    unsigned ccsid = 37; // primary display font encoding, not the host session CCSID
     bool valid() const {
         return cols > 0 && rows > 0 && raster_rows >= rows &&
                cells.size() == size_t(cols) * size_t(rows);
