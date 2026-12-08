@@ -841,6 +841,10 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
                 if (nfcws > kMaxFcws) throw Error{kSenseFormatOverflow};
                 if (len < 1) throw Error{kSenseFieldLength};
             }
+            // RFC 1205 5.2: a Row 1/Column 1 input field has no attribute
+            // position, so it may not be nondisplay. The RFC names no sense
+            // code; the invalid-attribute one is used [design].
+            if (input && addr < 0 && attr_nondisplay(attr)) throw Error{kSenseFieldAttr};
             // A signed numeric field is at least 2 long (FR 15-20).
             if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
@@ -1860,8 +1864,9 @@ KeyResult Engine::key_aid(Aid aid) {
 KeyResult Engine::key_function(Key key) {
     // In hexadecimal entry only hex digits are valid (UG 0023). Error Reset
     // leaves the mode [design: FR does not say how to abandon an entry], and
-    // Attn is a signal key that touches no keyboard state (FR 16.2.2.1).
-    if (hex_ != 0 && key != Key::Attention) {
+    // Attn is a signal key that touches no keyboard state (FR 16.2.2.1), and
+    // Test Request is treated the same [design].
+    if (hex_ != 0 && key != Key::Attention && key != Key::TestRequest) {
         if (key != Key::Reset) return post_error(kErrHexEntry);
         hex_ = 0;
         changed();
@@ -1902,6 +1907,12 @@ KeyResult Engine::key_function(Key key) {
         }
         if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
         return aid_checks(Aid::Help);   // UG 0020 lists Help among the AID keys
+    case Key::TestRequest:
+        // RFC 1205 section 3: a header-only record with TRQ, the telnet
+        // form of the 5494's REQTEST (FR 13). Like Attention it works
+        // locked or unlocked.
+        send(kOpNoOp, kFlagTrq, {});
+        return KeyResult::Accepted;
     case Key::SysReq:
         // RFC 1205 4.3: a header-only record with SRQ; the host answers
         // with Cancel Invite / Save Screen / its menu.
