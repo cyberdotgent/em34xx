@@ -454,6 +454,8 @@ TEST_CASE("FR 15-118 to 15-154: structured fields and commands this display does
     CHECK(sense_after({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x01}) == kSenseSfParameter);    // QUERY, F1 01
     CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x66}) == kSenseFaxNotSupported);      // image/fax
     CHECK(sense_after({0x04, 0xF4, 0x00, 0x04, 0xD9, 0x71}) == kSenseSfClassType);          // WSC customization
+    // True Transparency Write (FR Appendix B): unsupported by the 5494.
+    CHECK(sense_after({0x04, 0xF4, 0x00, 0x06, 0xD9, 0x6A, 0x01, 0x41}) == kSenseSfClassType);
     CHECK(sense_after({0x04, 0x16, 0x01, 0x00}) == kSenseLsidNotAssigned);                  // copy to printer
 }
 

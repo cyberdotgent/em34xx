@@ -520,8 +520,12 @@ void Engine::process_stream(const std::vector<uint8_t>& d, uint8_t opcode) {
                 const uint8_t cls = d[i + 2], type = d[i + 3];
                 TN_LOG("tn5250", Info, "WSSF class %02X type %02X refused", cls, type);
                 // Image/fax (D9 66, 67) on a display without it: 10050148 (FR
-                // 13-33); anything else (WSC customization, video, ...) is
-                // not claimed in the Query reply: class/type not valid.
+                // 13-33); anything else (WSC customization, video, True
+                // Transparency Write D9 6A, ...) is not claimed in the Query
+                // reply: class/type not valid. The 5494 itself does not
+                // support True Transparency Write (FR Appendix B), and
+                // capability byte 18 bit 7 is reserved in FR 15-137.
+                // [documented]
                 if (cls == 0xD9 && (type == 0x66 || type == 0x67)) throw Error{kSenseFaxNotSupported};
                 throw Error{kSenseSfClassType};
             }
