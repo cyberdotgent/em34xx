@@ -207,9 +207,9 @@ private:
     // in (FR 16.2.1, 16.2.4.1; UG 0014, 0015, 0020): 0 if nothing does.
     uint16_t active_field_error() const;
     // Puts one character at the cursor as a data key does: insert mode, the
-    // field-exit-required wait, the sign position, auto advance. `typed`:
-    // a keyboard character, checked against the field type and monocased;
-    // otherwise Field Mark or a hexadecimal entry.
+    // field-exit-required wait, the sign position, auto advance. `how`:
+    // Typed, a keyboard character, checked against the field type and
+    // monocased; FieldMark or Hex, entered as given.
     enum class Entry : uint8_t { Typed, FieldMark, Hex };
     KeyResult enter_data(uint8_t c, Entry how);
     KeyResult hex_digit(uint8_t c);

@@ -1855,7 +1855,9 @@ KeyResult Engine::key_function(Key key) {
     const bool keep_fer = key == Key::FieldExit || key == Key::FieldPlus || key == Key::FieldMinus ||
                           key == Key::Insert || key == Key::FieldMark || key == Key::Dup ||
                           key == Key::Hex;
-    if (!keep_fer) fer_wait_ = false;
+    // Any other key ends the field exit wait, but only once it is accepted:
+    // a refused key leaves the cursor on the last position, still waiting
+    // (UG 0018).
     const int fi = field_index_at(cursor_);
     const bool in_input = fi >= 0 && !fields_[size_t(fi)].bypass();
     const int sz = size();
@@ -1888,7 +1890,11 @@ KeyResult Engine::key_function(Key key) {
         break;
     case Key::Home: {
         const int h = home_address();
-        if (cursor_ == h) return aid_checks(Aid::RecordBackspace);  // FR 16.2.3
+        if (cursor_ == h) {   // Record Backspace (FR 16.2.3)
+            const KeyResult r = aid_checks(Aid::RecordBackspace);
+            if (r == KeyResult::Accepted) fer_wait_ = false;
+            return r;
+        }
         if (move_to(h) != KeyResult::Accepted) return KeyResult::Error;
         break;
     }
@@ -1975,7 +1981,10 @@ KeyResult Engine::key_function(Key key) {
         if (!in_input) return post_error(kErrProtected);
         Field& f = fields_[size_t(fi)];
         if (!f.dup_enabled()) return post_error(kErrDupNotAllowed);
-        if (insert_) return post_error(kErrInsertExit);   // Dup leaves the field
+        // Insert mode refuses Dup whether it leaves the field or, in a field
+        // exit required field, waits at its last position: either way it
+        // ends the insertion (UG 0013) [design].
+        if (insert_) return post_error(kErrInsertExit);
         // Dup enters data (UG 0008-0010, 0024 list it among a field's valid
         // entries), so a field waiting for its exit key refuses it (UG 0018),
         // and in a field exit required field it fills to the last position
@@ -2010,6 +2019,7 @@ KeyResult Engine::key_function(Key key) {
     }
     default: return KeyResult::Ignored;
     }
+    if (!keep_fer) fer_wait_ = false;
     refresh_attrs();
     changed();
     return KeyResult::Accepted;

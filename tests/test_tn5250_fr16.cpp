@@ -302,3 +302,47 @@ TEST_CASE("UG 0018: Dup and a hex entry wait for the exit key like a data key") 
     CHECK(d.e.key_function(Key::FieldExit) == KeyResult::Accepted);
     CHECK(d.e.cursor_col() == 10);
 }
+
+TEST_CASE("UG 0018: a refused key leaves the field exit wait in place") {
+    // Leaving the field in insert mode (0013): a cursor key and Erase Input.
+    for (Key k : {Key::CursorRight, Key::EraseInput}) {
+        CAPTURE(key_name(k));
+        Host h;
+        h.write(two_fields(0x4040));
+        h.e.key_function(Key::FieldAdvance);        // Erase Input must leave the field
+        h.type("ABCDE");
+        REQUIRE(h.e.indicators().cursor_blink);
+        h.e.key_function(Key::Insert);
+        CHECK(h.e.key_function(k) == KeyResult::Error);
+        CHECK(h.e.indicators().error_code == kErrInsertExit);
+        h.e.key_function(Key::Reset);
+        CHECK(h.e.indicators().cursor_blink);
+        CHECK(h.e.key_data(0xE9) == KeyResult::Error);
+        CHECK(h.e.indicators().error_code == kErrExitKey);
+        CHECK(at(h, 14) == 0xC5);
+        h.e.key_function(Key::Reset);
+        CHECK(h.e.key_function(Key::FieldExit) == KeyResult::Accepted);
+    }
+
+    // A cursor key refused because the field fails its self-check (0015).
+    Host s;
+    s.write({0x04, 0x40, 0x04, 0x11, 0x00, 0x08,
+             0x11, 0x02, 0x01, 0x1D, 0x45, 0x40, 0xB1, 0xA0, 0x20, 0x00, 0x06});
+    s.type("612482");
+    REQUIRE(s.e.indicators().cursor_blink);
+    CHECK(s.e.key_function(Key::CursorRight) == KeyResult::Error);
+    CHECK(s.e.indicators().error_code == kErrSelfCheck);
+    s.e.key_function(Key::Reset);
+    CHECK(s.e.key_data(0xF1) == KeyResult::Error);
+    CHECK(s.e.indicators().error_code == kErrExitKey);
+    CHECK(s.e.cell(1, 6).ch == 0xF2);
+
+    // An accepted key still ends the wait.
+    Host a;
+    a.write(two_fields(0x4040));
+    a.type("ABCDE");
+    CHECK(a.e.key_function(Key::CursorLeft) == KeyResult::Accepted);
+    CHECK_FALSE(a.e.indicators().cursor_blink);
+    CHECK(a.e.key_data(0xE9) == KeyResult::Accepted);
+    CHECK(at(a, 4) == 0xE9);
+}
