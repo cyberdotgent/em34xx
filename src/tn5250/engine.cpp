@@ -840,7 +840,7 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
             // A signed numeric field is at least 2 long (FR 15-20).
             if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
-            if (input && !modify) check_continued_entry(ffw, fcws);
+            if (input) check_continued_entry(ffw, modify ? it->fcws : fcws);
             if (input) {
                 // A new field must come after the last one on the screen.
                 // Its leading attribute may be that field's ending attribute.
@@ -994,33 +994,50 @@ void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
     }
 }
 
-void Engine::check_continued_entry(uint16_t ffw, const std::vector<uint16_t>& fcws) const {
-    // FR 15-25. A continued entry field FCW (86nn, but not 8680, word wrap)
-    // with segment bits B'00' causes a negative response. So does a first
-    // segment that is self-check, right adjust, I/O attention, signed
-    // numeric, mandatory fill, selector light pen or MSR, or one on a
-    // screen that has resequencing. FR names no code for these:
-    // 10050135, continued entry field segment not valid (FR 13-33).
-    auto first = [](uint16_t w, uint8_t type) { return (w >> 8) == type; };
-    bool first_segment = false;
+namespace {
+// The continued entry segment a field's FCWs define (FR 15-24/25). Word wrap
+// (8680) and continued entry (8601-8603) are both FCWs of type 86, and only
+// the first FCW of a type is used (FR 15-21). A low byte with its top bit
+// set is word wrap; otherwise its bits 6-7 are the segment: 1 first, 2 last,
+// 3 middle, and B'00' not valid (-1). 0: no continued entry.
+int continued_segment(const std::vector<uint16_t>& fcws) {
     for (uint16_t w : fcws)
-        if (first(w, 0x86) && (w & 0xFF) != 0x80) {
-            if ((w & 0x03) == 0) throw Error{kSenseContinuedEntry};
-            if ((w & 0xFF) == 0x01) first_segment = true;
-            break;   // the first FCW of a type is used (FR 15-21)
+        if ((w >> 8) == 0x86) {
+            if (w & 0x80) return 0;
+            const int seg = w & 0x03;
+            return seg ? seg : -1;
         }
-    const bool resequenced = resequence_ != 0 ||
-        std::any_of(fcws.begin(), fcws.end(), [&](uint16_t w) { return first(w, 0x80); }) ||
-        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return f.fcw(0x80) >= 0; });
-    const bool continued_on_screen = first_segment ||
-        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return f.fcw(0x86) == 0x01; });
-    if (continued_on_screen && resequenced) throw Error{kSenseContinuedEntry};
-    if (!first_segment) return;
-    const int shift = (ffw >> 8) & 0x07, adjust = ffw & 0x07;
-    if (shift == 7 || adjust >= 5) throw Error{kSenseContinuedEntry};
+    return 0;
+}
+
+int first_fcw(const std::vector<uint16_t>& fcws, uint8_t type) {
     for (uint16_t w : fcws)
-        if (first(w, 0xB1) || w == 0x8101 || w == 0x8102 || w == 0x8103 || w == 0x8106)
-            throw Error{kSenseContinuedEntry};
+        if ((w >> 8) == type) return w & 0xFF;
+    return -1;
+}
+} // namespace
+
+void Engine::check_continued_entry(uint16_t ffw, const std::vector<uint16_t>& fcws) const {
+    // FR 15-25: segment bits B'00' cause a negative response, and so do
+    // resequencing on a screen with continued entry fields, and a first
+    // segment that is self-check, right adjust, I/O attention, signed
+    // numeric, mandatory fill, selector light pen or MSR. FR names no code:
+    // 10050135, continued entry field segment not valid (FR 13-33). The
+    // checks apply to a new field and to an SF that modifies one (its new
+    // FFW against the FCWs it has).
+    const int seg = continued_segment(fcws);
+    if (seg < 0) throw Error{kSenseContinuedEntry};
+    const bool resequenced = resequence_ != 0 || first_fcw(fcws, 0x80) >= 0 ||
+        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return f.fcw(0x80) >= 0; });
+    const bool continued = seg > 0 ||
+        std::any_of(fields_.begin(), fields_.end(), [](const Field& f) { return continued_segment(f.fcws) > 0; });
+    if (continued && resequenced) throw Error{kSenseContinuedEntry};
+    if (seg != 1) return;
+    const int shift = (ffw >> 8) & 0x07, adjust = ffw & 0x07;
+    const int pen = first_fcw(fcws, 0x81);   // MSR 01, light pen 02, both 03, I/O attention 06
+    if (shift == 7 || adjust >= 5 || first_fcw(fcws, 0xB1) >= 0 ||
+        pen == 0x01 || pen == 0x02 || pen == 0x03 || pen == 0x06)
+        throw Error{kSenseContinuedEntry};
 }
 
 void Engine::cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i) {

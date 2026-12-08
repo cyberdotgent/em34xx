@@ -48,6 +48,11 @@ TEST_CASE("FR 13-32 10050111: a WDSF is refused, as no GUI construct is claimed"
         CHECK(h.e.cell(0, 0).ch == 0xC1);                  // what came before it stays
         CHECK(h.e.indicators().keyboard_locked);           // its CC1 is not applied (FR 15-8)
     }
+    Host a;                                                 // nothing after it is done
+    a.write(wtd(cat({{0x15, 0x00, 0x04, 0xD9, 0x51}, {0x11, 0x01, 0x01}, eb("B")})));
+    REQUIRE(a.out.size() == 1);
+    CHECK(sense_of(a.take()) == kSenseSfClassType);
+    CHECK(a.e.cell(0, 0).ch == 0x00);
     Host s;                                                 // the length is checked first
     s.write(wtd({0x15, 0x00, 0x03, 0xD9}));
     REQUIRE(s.out.size() == 1);
@@ -87,6 +92,13 @@ TEST_CASE("FR 15-17/18, 15-21: an SF that modifies a field ignores its FCWs and 
     CHECK(h.e.fields()[0].length == 5);
     CHECK(h.e.fields()[0].fcws.empty());
 
+    // The new FFW is still checked against the kept length (FR 15-20).
+    Host one;
+    one.write(wtd(sf(0x01, 0x4000, {}, 1)));
+    one.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x01, 0x1D, 0x47, 0x00, 0x24, 0x00, 0x05});
+    REQUIRE(one.out.size() == 1);
+    CHECK(sense_of(one.take()) == kSenseFieldLength);
+
     // A new field is still checked.
     Host n;
     n.write(wtd(cat({many})));
@@ -113,6 +125,44 @@ TEST_CASE("FR 15-25 10050135: continued entry field segments that are not valid"
     // Resequencing on the screen, before or after the continued field.
     CHECK(refused(cat({sf(0x01, 0x4000, {0x8002}), sf(0x0A, 0x4000, {0x8601})})));
     CHECK(refused(cat({sf(0x01, 0x4000, {0x8601}), sf(0x0A, 0x4000, {0x8603}), sf(0x14, 0x4000, {0x8001})})));
+
+    // Any segment on a resequenced screen: SOH resequencing, or an 80nn FCW.
+    const Bytes soh_reseq{0x01, 0x07, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00};
+    CHECK(refused(cat({soh_reseq, sf(0x01, 0x4000, {0x8602})})));
+    CHECK(refused(cat({sf(0x01, 0x4000, {0x8602}), sf(0x0A, 0x4000, {0x8001})})));
+    // Only the first type-86 FCW counts: word wrap first, continued entry
+    // ignored; continued entry first, word wrap ignored.
+    {
+        Host w;
+        w.write(wtd(cat({sf(0x01, 0x4000, {0x8680, 0x8601}), sf(0x0A, 0x4000, {0x8001})})));
+        CHECK(w.out.empty());
+    }
+    {
+        Host w;                                             // so a signed numeric field is fine
+        w.write(wtd(sf(0x01, 0x4700, {0x8680, 0x8601})));
+        CHECK(w.out.empty());
+    }
+    CHECK(refused(cat({sf(0x01, 0x4000, {0x8601, 0x8680}), sf(0x0A, 0x4000, {0x8001})})));
+    // The segment is bits 6-7 alone: 8605 is a first segment, 8681 word wrap.
+    CHECK(refused(sf(0x01, 0x4700, {0x8605})));
+    {
+        Host w;
+        w.write(wtd(sf(0x01, 0x4700, {0x8681})));
+        CHECK(w.out.empty());
+    }
+    // An SF that modifies a first segment is checked with its new FFW.
+    {
+        Host m;
+        m.write(wtd(sf(0x01, 0x4000, {0x8601})));
+        REQUIRE(m.out.empty());
+        m.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x01, 0x1D, 0x47, 0x00, 0x24, 0x00, 0x05});
+        REQUIRE(m.out.size() == 1);
+        CHECK(sense_of(m.take()) == kSenseContinuedEntry);
+        CHECK(m.e.fields()[0].ffw == 0x4000);
+        m.write({0x04, 0x11, 0x00, 0x00, 0x11, 0x02, 0x01, 0x1D, 0x41, 0x00, 0x24, 0x00, 0x05});
+        CHECK(m.out.empty());
+        CHECK(m.e.fields()[0].ffw == 0x4100);
+    }
 
     // Valid: first and last segments, a middle one, word wrap (8680), and
     // a later segment that carries what the first may not.
