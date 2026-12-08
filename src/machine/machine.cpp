@@ -225,10 +225,7 @@ void Machine::tick_paste() {
 }
 
 bool Machine::paste_key(uint32_t hid, bool shift) {
-    const bool accepted = keyboard_ && keyboard_->paste_key(hid, shift);
-    LOG_DEBUG("paste", "inject cycle=%llu HID=%02X shift=%u queued=%u",
-              (unsigned long long)cpu_->cycles(), unsigned(hid), unsigned(shift), unsigned(accepted));
-    return accepted;
+    return keyboard_ && keyboard_->paste_key(hid, shift);
 }
 
 bool Machine::terminal_key(const std::string& function, bool pressed) {

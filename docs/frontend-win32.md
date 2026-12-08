@@ -268,7 +268,10 @@ startup profile only open files in `profiles\` and do not ask.
 | File | Save As... | | save under a new name in `profiles\` |
 | File | Disconnect / Reconnect (Ctrl+Shift+D) | yes (a toggle) | on line: take the TN5250 bridge off the line; off line: reconnect the current profile without a power cycle. The button's picture and tooltip follow the state |
 | File | Exit | | asks to save an unsaved or changed profile |
+| Edit | Copy (Ctrl+Shift+C) | | copy selection, or the full main display if none |
 | Edit | Paste (Ctrl+Shift+V) | | type clipboard text at the terminal cursor |
+| Edit | Copy Screen | | copy the full main display |
+| Edit | Select All (Ctrl+Shift+A) | | select all main display cells |
 | Edit | Connection Settings... (Ctrl+Shift+E) | | the running profile in the editor (OK, Cancel). A change marks the profile modified (`*`; saved with Save, asked about on exit or when another profile is opened) and applies at once: the CRT type and scan lines as in "Applying a profile's terminal settings", connection changes (hosts, ports, devices, TLS) by reconnecting with the terminal running. Without a profile it is New Connection |
 | Edit | Keymap... | yes | the keymap editor |
 | Edit | Settings... | yes | startup profile, speed, default TLS minimum, screen burn-in, ROM images, file association |

@@ -385,32 +385,6 @@ may start after any already-issued stroke has drained. Already typed text
 is not erased. Forced key releases cancel pending tap actions; ordinary
 Ctrl taps retain their normal behavior.
 
-### Adaptive paste validation
-
-The adaptive scheduler has been exercised with the original 3487-HC ROM,
-US 122-key keyboard and a single TN5250 display session in the Qt frontend.
-Repeated mixed-case test strings completed successfully with a substantial
-improvement over fixed-delay pacing. Validation of the 3477 ROM is deferred;
-this does not establish equivalent behavior on all models or frontends.
-Keeping Shift held across characters is deliberately deferred: each stroke
-still releases its own synthetic modifier before the next stroke begins.
-
-### Diagnosing lost paste characters
-
-For an investigation, launch Qt with
-`EM34XX_LOG="info,paste=debug,time" ./build/release/em34xx-qt 2>&1 | tee /tmp/em34xx-paste.log`.
-On Win32 or Cocoa, use the same log spec in `EM34XX_LOG`. Paste only a non-sensitive test string in a sufficiently
-large editable field; do not sign on or enter passwords with this trace enabled.
-The trace includes keyboard scan codes from ordinary typing as well as paste.
-
-The `paste` category records each requested stroke and whether it queued,
-keyboard receive bytes and firmware interrupt clears, Twinax posts and poll
-acknowledgments, WSC fresh-response decisions, and the TN5250 data-key result
-and cursor positions. A keyboard interrupt clear or Twinax ACK alone is not
-proof that a data character was accepted by the 5250 field-processing engine.
-Compare these stages to locate missing or mismatched input. The GUI timer
-now reports status only; it does not schedule character injection.
-
 Multiline paste, non-US paste layouts and the developer SDL frontend are
 outside this feature's scope.
 

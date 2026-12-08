@@ -101,8 +101,6 @@ void KeyboardInterface::write(unsigned reg, uint8_t v) {
     }
     case 2:
         if (rx_full_ || tx_done_) {
-            if (rx_full_) LOG_DEBUG("paste", "firmware clears keyboard RX byte=%02X received=%llu",
-                                    unsigned(rx_), (unsigned long long)received_);
             rx_full_ = false;
             tx_done_ = false;
             if (ic_) ic_->lower(GateArrayInterrupts::Source::Keyboard);
@@ -153,8 +151,6 @@ void KeyboardInterface::tick(uint64_t cycles) {
     rx_active_ = false;
     const uint8_t b = kbd_.read_output();
     LOG_DEBUG("kbd", "keyboard -> host %02X", b);
-    LOG_DEBUG("paste", "keyboard RX byte=%02X received=%llu remaining=%zu",
-              unsigned(b), (unsigned long long)(received_ + 1), kbd_.output_size());
     set_rx(b);
 }
 

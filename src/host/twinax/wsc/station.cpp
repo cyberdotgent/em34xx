@@ -333,8 +333,6 @@ void Station::handle_byte2(uint8_t level, uint8_t byte2) {
     // A new keystroke only when the response level changed [doc PAI p.42].
     const bool fresh = level_ < 0 || int(level) != level_;
     level_ = level;
-    if (byte2 != 0) LOG_DEBUG("paste", "WSC poll station=%u byte=%02X level=%u fresh=%u",
-                              unsigned(cfg_.address), unsigned(byte2), unsigned(level), unsigned(fresh));
     if (!fresh || byte2 == 0) return;
     // Keys before Init are dropped. A recovery from an exception or a line
     // parity error on line takes them: the response that carried the key
@@ -357,8 +355,6 @@ void Station::handle_byte2(uint8_t level, uint8_t byte2) {
                   a.shift ? " (shift)" : "");
     }
     if (acted && display_) {
-        LOG_DEBUG("paste", "WSC dispatch station=%u byte=%02X action=%s",
-                  unsigned(cfg_.address), unsigned(byte2), operator_action_name(a.kind));
         display_->operator_action(a);
     }
 }

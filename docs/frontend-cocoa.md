@@ -201,7 +201,7 @@ other key, Control and Option included, does.
 | File | Close (⌘W) | ends the terminal in front; AppKit titles it Close Tab in a window with tabs (File > Exit for its window) |
 | File | Save (⌘S), Save As… (⇧⌘S) | (File > Save, Save As) |
 | File | Connection Settings… (⌘I) | the running profile in the editor (Edit > Connection Settings): the HIG puts document settings in File, and the Edit menu is for editing content |
-| Edit | Undo, Redo, Cut, Copy, Paste, Select All | standard editing for text fields of dialogs; Paste (⌘V) also types clipboard text into the terminal view |
+| Edit | Undo, Redo, Cut, Copy, Paste, Select All | standard editing for dialog text fields; Copy, Paste and Select All also act on the terminal view; Copy Screen copies the full main display |
 | View | Actual Size (⌘0), Zoom 1.5×, Zoom 2×, Zoom In (⌘+), Zoom Out (⌘-) | (View > Zoom) |
 | View | Output Tray… (⇧⌘T) | the terminal's printouts (below); em34xx-qt's View > Output Tray |
 | View | Burn-in > Off, Slow, Fast, Hyper, Replace CRT… | screen burn-in (docs/burn-in.md); the application's, so they work with no window open (View > Burn-in) |
@@ -375,7 +375,8 @@ usages by position (`hid_from_keycode()`); modifiers come from
   Control+arrows, F11 Show Desktop when set so) do not reach the terminal;
   change them in System Settings > Keyboard or map other keys.
 
-**Edit > Paste (Command+V)** reaches the terminal view through the
+**Edit > Copy (Command+C), Paste (Command+V), Select All (Command+A)**
+and Copy Screen reach the terminal view through the
 normal responder chain. Text fields keep their ordinary Paste behavior.
 Forced key releases do not invoke tap actions. See
 [keyboard.md](keyboard.md#clipboard-paste) for supported text, pacing and
@@ -403,8 +404,6 @@ once any sheet or dialog on it has gone.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
 - Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
-- Copying or selecting screen text: not implemented. Clipboard paste into
-  the terminal is supported separately.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings

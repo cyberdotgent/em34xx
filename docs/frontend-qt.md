@@ -229,7 +229,8 @@ are released when the screen or the window loses the focus and before a
 menu command runs. Forced releases do not invoke tap actions such as Enter
 or Reset.
 
-**Edit > Paste (Ctrl+Shift+V)** types clipboard text into the terminal.
+**Edit > Copy (Ctrl+Shift+C), Paste (Ctrl+Shift+V), Select All (Ctrl+Shift+A)**
+and Copy Screen provide native terminal clipboard operations.
 See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
 pacing and limitations.
 
