@@ -440,11 +440,6 @@ PasteFeedback Tn5250Bridge::paste_feedback() const {
     return displays_.front()->paste_feedback();
 }
 
-void Tn5250Bridge::set_paste_polling(bool active) {
-    if (displays_.size() == 1)
-        sched_.station(uint8_t(displays_.front()->station().address))->set_paste_polling(active, sched_.now());
-}
-
 void Tn5250Bridge::advance(uint64_t emu_ns) {
     sched_.advance(emu_ns);   // pumps every display session
     bool any_connected = false;

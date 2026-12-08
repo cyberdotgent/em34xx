@@ -53,7 +53,6 @@ public:
     virtual bool bridges_sessions() const { return false; }
     // Optional clipboard flow control; no feedback for raw/script/coax links.
     virtual PasteFeedback paste_feedback() const { return {}; }
-    virtual void set_paste_polling(bool active) { (void)active; }
     // The terminal was reset or switched off (Machine::reset(), power-off).
     // A host session belongs to one run of the terminal: sessions it was
     // using end here, and it meets new ones when it comes back, as on a

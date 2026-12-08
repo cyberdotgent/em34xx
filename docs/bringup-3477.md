@@ -870,3 +870,41 @@ is the crystal and an 80-column cell is 16 dots, CRT register 00 = 67h
    firmware (a zero count, a transfer cut short by a parity error).
 3. Confirm the strap/display-type mapping and the CPU type and clock on a
    board.
+
+
+### Clipboard pacing comparison (2026-12-08)
+
+Observed on Intel macOS, Cocoa, 3477-FC original firmware, US 122-key
+keyboard (BF BF, controller ID 02), single TN5250 connection to OS/400 V3R2.
+The experimental branch (6771a06) compared keyboard idle alone, acceptance
+feedback with normal polling, and acceptance feedback with accelerated
+idle polling. The test string was 77 characters: uppercase alphabet,
+space, digits 0 through 9, space, lowercase alphabet, space, AAAABBBBCCCC.
+Each mode used repeated pastes into the Command Entry field without Enter.
+
+| Mode | Completed uninterrupted requests | Median wall-clock time | Observation |
+| --- | ---: | ---: | --- |
+| Keyboard idle only, normal polls | 10 | 364 ms | Repeated missing uppercase characters, despite completed status |
+| Acceptance and modifier drain, normal polls | 16 | 542 ms | No visible discrepancies; earlier overlapping requests excluded |
+| Acceptance and modifier drain, 2 ms idle polls | 18 | 448 ms | Completed; field wrapped and overwrote its start |
+
+These are start-to-completion log timings, not a byte-for-byte capture
+of the entire host field. The normal-poll screen was visually consistent
+with the expected text. The accelerated-poll screenshot cannot establish
+integrity of overwritten cells. The idle-only failure is directly visible:
+for example, the initial ABCDEFGHIJKLMNOPQRSTUVWXYZ became
+ABKLMNOPQRSTUVWXYZ. Keyboard-interface idle is therefore insufficient on
+its own: firmware can still have work pending after consuming keyboard
+bytes. This experiment does not establish precisely which firmware or
+controller stage lost the characters.
+
+Decision: retain one outstanding stroke and the existing TN5250
+controller's character-acceptance feedback, but remove the paste-specific
+poll acceleration entirely. The normal 25 ms idle timing and immediate
+repoll after a key are unchanged. Accelerating polling saved about 94 ms
+per test string, not enough to justify the extra timing hooks. The
+feedback is an emulator convenience (not a real hardware signal); it
+observes the existing controller's input processing, not direct writes to
+terminal memory or bypasses of keyboard firmware. No key content was
+logged by the paste-specific timing instrumentation. Punctuation correctness
+is a separate investigation; these results concern letters, digits and spaces.

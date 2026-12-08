@@ -97,14 +97,6 @@ void Station::set_plugged(bool on, uint64_t now) {
     flushed_generation_ = ~uint64_t(0);
 }
 
-void Station::set_paste_polling(bool active, uint64_t now) {
-    if (paste_polling_ == active) return;
-    paste_polling_ = active;
-    if (active && plugged_ && state_ == StationState::Online && ops_.empty() &&
-        expect_ == Expect::Nothing && ready_at_ > now + idle_poll_ns())
-        ready_at_ = now + idle_poll_ns();
-}
-
 bool Station::due(uint64_t now) const {
     if (!plugged_) return false;
     if (now >= ready_at_) return true;
@@ -167,7 +159,7 @@ void Station::op_done(uint64_t now) {
         fn();
     }
     if (ops_.empty() && state_ == StationState::Online && !poll_soon())
-        ready_at_ = now + idle_poll_ns();
+        ready_at_ = now + timing_.idle_poll_ns;
 }
 
 void Station::on_response(const TwinaxMessage& msg, uint64_t now) {
@@ -209,7 +201,7 @@ void Station::on_response(const TwinaxMessage& msg, uint64_t now) {
         return;
     }
     // An idle poll or an absent-address probe.
-    ready_at_ = poll_soon() ? now : now + idle_poll_ns();
+    ready_at_ = poll_soon() ? now : now + timing_.idle_poll_ns;
 }
 
 void Station::on_no_response(uint64_t now) {

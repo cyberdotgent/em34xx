@@ -567,7 +567,6 @@ TEST_CASE("tn5250 bridge: adaptive paste confirms repeated characters through ac
     REQUIRE(q.start(std::string_view("AAabb")));
     PasteFlow flow;
     REQUIRE(flow.start(std::move(q), b.t / 1'000'000, host->paste_feedback()));
-    host->set_paste_polling(true);
     unsigned injected = 0;
     // Stand-in for the observed 122-key firmware translation, not a ROM test.
     const auto pos = [](uint32_t hid) -> uint8_t { return hid == 0x04 ? 0x1c : 0x32; };
@@ -582,7 +581,6 @@ TEST_CASE("tn5250 bridge: adaptive paste confirms repeated characters through ac
         flow.advance(b.t / 1'000'000, host->paste_feedback(), true, pos, inject);
         return !flow.working();
     }));
-    host->set_paste_polling(false);
     CHECK(flow.status() == PasteStatus::Complete);
     CHECK(injected == 5);
     CHECK(host->paste_feedback().events == 5);

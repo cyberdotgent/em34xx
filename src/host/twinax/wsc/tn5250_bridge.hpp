@@ -227,7 +227,6 @@ public:
     std::string describe() const override;
     bool bridges_sessions() const override { return true; }
     PasteFeedback paste_feedback() const override;
-    void set_paste_polling(bool active) override;
     void terminal_reset() override;
     bool disconnect_station(unsigned address) override { return address < 8 && hold(uint8_t(address)); }
     std::vector<TwinaxSessionStatus> session_status() const override;

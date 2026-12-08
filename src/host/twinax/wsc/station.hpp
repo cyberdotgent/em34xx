@@ -92,7 +92,6 @@ public:
     bool paste_modifiers_clear() const {
         return !keymap_.shift() && !keymap_.alt() && !keymap_.caps_lock() && !keymap_.cmd_pending();
     }
-    void set_paste_polling(bool active, uint64_t now);
     bool type_mismatch() const { return type_mismatch_; }
     std::string describe() const;
 
@@ -122,9 +121,6 @@ private:
     void op_done(uint64_t now);
     FlushOptions flush_options() const;
     bool poll_soon() { const bool p = poll_soon_; poll_soon_ = false; return p; }
-    uint64_t idle_poll_ns() const {
-        return paste_polling_ && timing_.idle_poll_ns > 2'000'000 ? 2'000'000 : timing_.idle_poll_ns;
-    }
 
     StationConfig cfg_;
     WscTiming timing_;
@@ -159,7 +155,6 @@ private:
     uint64_t flushed_generation_ = ~uint64_t(0);
     bool announced_ = false;         // device_ready() was sent to the session
     bool poll_soon_ = false;         // a key arrived: poll again without waiting
-    bool paste_polling_ = false;    // faster idle polls only during adaptive paste
     StationState resume_state_ = StationState::Online;   // after Recover
 };
 

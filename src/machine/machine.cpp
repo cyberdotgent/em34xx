@@ -198,19 +198,16 @@ uint64_t Machine::paste_time_ms() const {
 bool Machine::start_paste(ClipboardPaste queue) {
     const auto feedback = line_host_->paste_feedback();
     if (!paste_flow_.start(std::move(queue), paste_time_ms(), feedback)) return false;
-    line_host_->set_paste_polling(paste_flow_.working() && paste_flow_.adaptive());
     LOG_DEBUG("paste", "paste started: %s", feedback.supported ? "adaptive" : "timed fallback");
     return true;
 }
 
 void Machine::cancel_paste() {
     paste_flow_.cancel();
-    if (!paste_flow_.working()) line_host_->set_paste_polling(false);
 }
 
 void Machine::stop_paste_for_reset() {
     paste_flow_.abort();
-    if (line_host_) line_host_->set_paste_polling(false);
 }
 
 void Machine::tick_paste() {
@@ -219,7 +216,6 @@ void Machine::tick_paste() {
     paste_flow_.advance(paste_time_ms(), feedback, keyboard_ && keyboard_->paste_idle(),
         [this](uint32_t hid) { return keyboard_ ? keyboard_->paste_position(hid) : uint8_t(0); },
         [this](PasteStroke s) { return paste_key(s.hid, s.shift); });
-    if (!paste_flow_.working()) line_host_->set_paste_polling(false);
     if (paste_flow_.status() != old)
         LOG_DEBUG("paste", "paste state=%u", unsigned(paste_flow_.status()));
 }

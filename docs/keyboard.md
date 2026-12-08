@@ -371,9 +371,8 @@ explicit Shift via the existing set-3 keyboard model, independent of custom
 host keymap rules. On a single TN5250 display session, it waits for the
 actual data-key acceptance result, checks the physical key position and
 Shift state, then waits for keyboard bytes and controller modifiers to
-clear. Only one character is outstanding. Idle polls accelerate from 25
-ms to at most 2 ms of emulated time during adaptive paste; the ordinary
-poll cadence resumes when it stops. Other line types and multi-display
+clear. Only one character is outstanding. The controller's normal poll
+schedule is unchanged. Other line types and multi-display
 configurations retain a 40 ms timed fallback (now in emulated time).
 This is keyboard emulation, not direct screen or host-memory editing:
 normal field protection, keyboard inhibit and cursor movement still apply.
