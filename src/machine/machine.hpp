@@ -196,7 +196,6 @@ public:
     void render(Framebuffer& fb);
     ScreenText screen_text() const;
     void key_event(const HostKeyEvent& ev);
-    bool paste_key(uint32_t hid, bool shift);
     bool start_paste(ClipboardPaste queue);
     void cancel_paste();
     PasteStatus paste_status() const { return paste_flow_.status(); }
@@ -218,6 +217,7 @@ private:
     bool breakpoint_hit(uint32_t pc, int& id);
     uint64_t paste_time_ms() const;
     void tick_paste();
+    bool paste_key(uint32_t hid, bool shift);
     void stop_paste_for_reset();
 
     const ModelInfo& model_;

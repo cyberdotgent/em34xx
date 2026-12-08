@@ -83,7 +83,16 @@ public:
     static constexpr uint64_t kInitialQuietMs = 40;
 
     bool start(ClipboardPaste queue, uint64_t now, const PasteFeedback& feedback) {
-        if (waiting_) return false;   // a cancelled stroke is still draining
+        if (waiting_) {
+            // Replace the remaining queue, but never discard the outstanding
+            // stroke's acknowledgment or move the request to another session.
+            if (!feedback.supported || !feedback.online || feedback.session != session_) return false;
+            queue_ = std::move(queue);
+            status_ = PasteStatus::Running;
+            restart_ = true;
+            return true;
+        }
+        restart_ = false;
         queue_ = std::move(queue);
         status_ = queue_.empty() ? PasteStatus::Complete : PasteStatus::Running;
         adaptive_ = feedback.supported;
@@ -104,11 +113,13 @@ public:
     void cancel() {
         queue_.cancel();
         status_ = PasteStatus::Idle;
+        restart_ = false;
     }
     void abort() {
         if (status_ == PasteStatus::Running) status_ = PasteStatus::Failed;
         queue_.cancel();
         waiting_ = false;
+        restart_ = false;
     }
 
     template<class Position, class Inject>
@@ -136,7 +147,9 @@ public:
                         status_ = PasteStatus::Complete;
                         return;
                     }
-                    due_ = now;
+                    due_ = now + (restart_ ? kInitialQuietMs : 0);
+                    if (restart_) first_ = true;
+                    restart_ = false;
                     deadline_ = now + kTimeoutMs;
                 }
             }
@@ -186,7 +199,7 @@ public:
 private:
     ClipboardPaste queue_;
     PasteStatus status_ = PasteStatus::Idle;
-    bool adaptive_ = false, waiting_ = false, first_ = true;
+    bool adaptive_ = false, waiting_ = false, first_ = true, restart_ = false;
     uint64_t session_ = 0, baseline_ = 0, due_ = 0, deadline_ = 0;
     uint8_t expected_position_ = 0;
     bool expected_shift_ = false;

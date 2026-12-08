@@ -380,8 +380,9 @@ normal field protection, keyboard inhibit and cursor movement still apply.
 If input is inhibited, the session changes, a stroke is rejected or cannot
 be confirmed within five emulated seconds, adaptive paste stops rather
 than retrying an uncertain character or resuming on another host screen.
-A new key press or loss of focus cancels the remaining queue; a new paste
-may start after any already-issued stroke has drained. Already typed text
+A new key press or loss of focus cancels the remaining queue. A new paste
+requested while an already-issued stroke drains waits for confirmation
+before starting; it is discarded if that confirmation fails or the session changes. Already typed text
 is not erased. Forced key releases cancel pending tap actions; ordinary
 Ctrl taps retain their normal behavior.
 

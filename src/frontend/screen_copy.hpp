@@ -83,7 +83,7 @@ inline std::optional<std::string> screen_copy_text(const ScreenText& s, const Sc
         for (int x = r.left; x < r.right; ++x) {
             const auto b = s.cells[size_t(y) * size_t(s.cols) + size_t(x)];
             auto ch = cp->to_unicode(b);
-            if (b < 0x40 || b == 0xff || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f)) ch = U' ';
+            if (!is_screen_text_byte(b) || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f)) ch = U' ';
             ebcdic::append_utf8(out, ch);
         }
     }

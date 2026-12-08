@@ -300,7 +300,7 @@ ScreenText DisplayController::screen_text() const {
         // text code page. Never expose hidden fields or control codes.
         if (l.hidden || l.font2) continue;
         const uint8_t code = bus_.peek8(cell);
-        if (code >= 0x40 && code < 0xff) out.cells[i] = code;
+        if (is_screen_text_byte(code)) out.cells[i] = code;
     }
     return out;
 }

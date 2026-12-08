@@ -8,7 +8,7 @@
 #include "frontend/win32/win32_dialogs.hpp"
 #include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
-#include "input/clipboard_paste.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "frontend/screen_copy.hpp"
 #include <cstring>
 #include "input/host_keymap.hpp"

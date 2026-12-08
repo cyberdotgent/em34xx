@@ -9,7 +9,7 @@
 #include "frontend/qt/qt_output_tray.hpp"
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
-#include "input/clipboard_paste.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "frontend/screen_copy.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"

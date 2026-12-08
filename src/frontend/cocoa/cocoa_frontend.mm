@@ -11,7 +11,7 @@
 #include "config/settings.hpp"
 #include "config/user_dirs.hpp"
 #include "em34xx_version.h"
-#include "input/clipboard_paste.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "frontend/screen_copy.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"

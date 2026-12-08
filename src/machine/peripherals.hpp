@@ -56,6 +56,8 @@ struct Framebuffer {
 // Visible 5250 character cells, in row-major EBCDIC order. The display
 // device must replace hidden/non-text cells with blanks before exposing them.
 // The status rows are omitted, but raster_rows includes them for hit testing.
+constexpr bool is_screen_text_byte(uint8_t code) { return code >= 0x40 && code < 0xff; }
+
 struct ScreenText {
     int cols = 0, rows = 0, raster_rows = 0;
     std::vector<uint8_t> cells;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hw/keyboard_interface.hpp"
-#include "input/clipboard_paste.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "input/keyboard_ids.hpp"
 #include "input/set3_keyboard.hpp"
 
@@ -788,16 +788,27 @@ TEST_CASE("adaptive clipboard paste drains a cancelled stroke before restart") {
     flow.cancel();
     CHECK(flow.status() == PasteStatus::Idle);
     CHECK(flow.working());
-    CHECK_FALSE(flow.start(q, 41, f));
+    REQUIRE(flow.start(q, 41, f));
+    CHECK(flow.status() == PasteStatus::Running);
+    flow.advance(41, f, true, pos, inject);
+    CHECK(count == 1);
     ++f.events; f.accepted = true; f.position = 0x1c;
+    f.modifiers_clear = false;
     flow.advance(42, f, true, pos, inject);
-    CHECK_FALSE(flow.working());
     CHECK(count == 1);
-    REQUIRE(flow.start(std::move(q), 43, f));
-    f.inhibited = true;
+    f.modifiers_clear = true;
+    flow.advance(43, f, true, pos, inject);
+    flow.advance(82, f, true, pos, inject);
+    CHECK(count == 1);
     flow.advance(83, f, true, pos, inject);
-    CHECK(flow.status() == PasteStatus::Failed);
-    CHECK(count == 1);
+    CHECK(count == 2);
+    ++f.events;
+    flow.advance(84, f, true, pos, inject);
+    CHECK(count == 3);
+    ++f.events; f.position = 0x32;
+    flow.advance(85, f, true, pos, inject);
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK_FALSE(flow.working());
 }
 
 TEST_CASE("clipboard paste timed fallback uses emulated time without catch-up bursts") {
@@ -818,4 +829,29 @@ TEST_CASE("clipboard paste timed fallback uses emulated time without catch-up bu
     flow.advance(1080, f, true, pos, inject);
     CHECK(count == 3);
     CHECK(flow.status() == PasteStatus::Complete);
+}
+
+TEST_CASE("queued paste is discarded when the outstanding stroke is rejected or session changes") {
+    for (bool changed : {false, true}) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("ab")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.session = 1;
+        unsigned count = 0;
+        const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+        const auto inject = [&](PasteStroke) { ++count; return true; };
+        REQUIRE(flow.start(q, 0, f));
+        flow.advance(40, f, true, pos, inject);
+        flow.cancel();
+        REQUIRE(flow.start(q, 41, f));
+        if (changed) ++f.session;
+        else { ++f.events; f.accepted = false; }
+        flow.advance(42, f, true, pos, inject);
+        CHECK(flow.status() == PasteStatus::Failed);
+        CHECK_FALSE(flow.working());
+        CHECK(count == 1);
+    }
 }
