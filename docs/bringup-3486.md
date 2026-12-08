@@ -666,6 +666,15 @@ events (below). The Qt, Win32 and Cocoa front ends forward the host's
 mouse absolutely, the SDL front end relatively. The option is there for
 bring-up work and may change.
 
+Only the 3486 and 3487 take the mouse (`ModelInfo::pointing_devices`).
+`--mouse` with any other model is an invalid configuration: the terminal
+does not start, and a running one is not switched to that model
+(decision, project owner). The 3477 and 3472 show no pointing-device port
+(docs/models.md has no such port for them; the 3477 refuses the Read Info
+`0B C0` that reports one, observed); the 3483's firmware has a channel set
+up as one (docs/bringup-3483.md), but the 3270 terminals stay without a
+mouse for now.
+
 A standard three-button PS/2 mouse model (`src/input/ps2_mouse.*`) on the
 second port makes the firmware's pointer work (observed, 3487 mono, on
 line with `--twinax-host wsc`). All three buttons reach the firmware: it

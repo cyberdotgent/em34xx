@@ -89,6 +89,10 @@ protected:
         // Setup offers HP LaserJet printers; set to LaserJet III the port
         // carries PCL (observed: docs/printing.md).
         info_.laserjet_printer = true;
+        // The pointing-device port takes a PS/2 mouse (observed by the
+        // owner; docs/bringup-3486.md). The light pen it also takes is not
+        // modelled.
+        info_.pointing_devices = {"mouse"};
         info_.options = {
             {"vdo-shim", "TEMPORARY: stand in for the unmodelled video signature of the power-on display test "
                          "(off: POST stops at VDO)", true},

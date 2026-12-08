@@ -246,8 +246,9 @@ Unit options:
                             also append the raw bytes the terminal sends the
                             printer to FILE
       --mouse               experimental: plug a PS/2 mouse into the
-                            pointing-device port (3486/3487). The SDL front
-                            end forwards the host's mouse; see
+                            pointing-device port of a 3486/3487; any other
+                            model does not start with it. The front end
+                            forwards the host's mouse; see
                             docs/bringup-3486.md
       --no-vdo-shim         do not stand in for the unmodelled video
                             signature of the power-on display test (POST then

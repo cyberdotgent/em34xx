@@ -582,6 +582,10 @@ is. A double click goes on as two presses: the terminal times its own. The
 host's pointer is neither hidden nor confined. The option is kept across a
 switch to another model; other models have no port and ignore it.
 
+With `--mouse`, a terminal of any other model does not start (its profile
+reports the error), and switching a running terminal to one is refused:
+only the 3486 and 3487 have the port (docs/bringup-3486.md).
+
 Win32 specifics: positions are client-area pixels mapped through the
 picture's rectangle (`img_rect_`), so window size and DPI scaling follow;
 `TrackMouseEvent` reports leaving the window, and the window captures the

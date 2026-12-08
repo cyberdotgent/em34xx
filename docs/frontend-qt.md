@@ -330,6 +330,10 @@ on as two presses: the terminal times its own double click. The host's
 pointer is neither hidden nor confined. The option is kept across a switch
 to another model; other models have no port and ignore it.
 
+With `--mouse`, a terminal of any other model does not start (its profile
+reports the error), and switching a running terminal to one is refused:
+only the 3486 and 3487 have the port (docs/bringup-3486.md).
+
 Not yet tried: touch screens and tablets (Qt turns a touch into mouse
 events, so they should take the same path), HiDPI scale factors other
 than 1.

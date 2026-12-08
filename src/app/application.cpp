@@ -225,6 +225,21 @@ std::string tube_name(const Model& model, const TerminalOptions& options) {
 std::unique_ptr<Machine> Application::make_machine(const Model& model, const TerminalOptions& options,
                                                    std::string& error) {
     const ModelInfo& info = model.info();
+    error = pointing_device_error(info, options.pointing_device);
+    if (!error.empty()) {
+        // An invalid configuration: name the models the device does fit.
+        std::vector<std::string> fits;
+        for (const Model* m : all_models())
+            for (const std::string& d : m->info().pointing_devices)
+                if (d == options.pointing_device) fits.push_back(m->info().name);
+        if (!fits.empty()) {
+            error += " (only a ";
+            for (size_t i = 0; i < fits.size(); ++i)
+                error += (i == 0 ? "" : i + 1 == fits.size() ? " or " : ", ") + fits[i];
+            error += " takes one)";
+        }
+        return nullptr;
+    }
     std::vector<LoadedRom> roms;
     std::vector<std::string> warnings;
     if (!load_roms(cfg_.rom_dir, info.roms_of(model.variant_for(options)), info.known_bad_roms, cfg_.allow_bad_rom, roms, warnings, error))
