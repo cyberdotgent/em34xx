@@ -140,6 +140,26 @@ The controller (`wsc::PrinterStationPort`) works as a real one does:
   command gives `80`; Clear resets both and the next job prints. How
   OS/400 handles the negative response has not been seen yet.
 
+- The printer's Cancel (poll byte 2 bit `08`) ends the spooled file the
+  same way: the controller clears the printer, drops the rest of the file,
+  and answers its last record (or the next one) with sense `08110200`, or
+  `08110201` when the printer was in an error state (not ready, end of
+  forms, graphic check) [doc FR 13, table 13-26; RFC 4777 section 11]. That
+  a Cancel stops the job and needs a Clear is a hypothesis: the printer the
+  terminal emulates has no Cancel of its own in em34xx, so the bit has only
+  been set by tests. A Cancel with no spooled file under way is not
+  reported.
+- A printer that needs its operator is reported at once, not as the answer
+  to a record: graphic check (`01`), end of forms (`02`) or not ready (`04`)
+  as Intervention Required with `C9 00 03 02 26`, `50` or `51`, and the end
+  of it as Printer now ready, `C9 00 00 00 02` (RFC 4777 section 11; the
+  5494's SIGNAL `000302xx` and `00000002` [doc FR 13, table 13-22]). The
+  codes are the 3812's the RFC lists; one state is reported at a time,
+  graphic check first [hypothesis]. A new printer session hears of a
+  printer still waiting. `HostPrinter` is always ready, so on the emulated
+  terminals only what the firmware raises of its own accord (such as a
+  graphic check) can come up today [hypothesis].
+
 On the host the writer waits for operator replies ("Load form type",
 "Verify alignment") before the first file; start it with
 `STRPRTWTR DEV(...) FORMTYPE(*ALL *NOMSG)`.
@@ -152,6 +172,34 @@ first the writer's alignment sample) printed complete; before, the same
 listing lost data and stopped the printer with invalid SCS. The same day a
 3477 emulating a 5219 printed `DSPSYSVAL QDATE` over TN5250, with
 automatic cut sheet feed.
+
+## Against the 5494 Functions Reference
+
+Chapter 18 of the 5494 Functions Reference (SC30-3533-04, "Printer Data
+Streams") has the controller pass SCS to the printer without parsing it,
+and answer a failure with a negative response on the normal flow [doc FR
+18]. The bridge does both: it re-cuts the stream into chunks and holds it
+at a spooled file's end, but changes no byte, and a printer error answers
+a print record with the error indicator.
+
+- **Sense codes for invalid SCS disagree between the two documents.** RFC
+  4777 section 11 gives `08110228` (invalid print command) and `08110229`
+  (invalid print parameter), and the bridge sends those. The Functions
+  Reference lists them as `10050228` "SCS command not valid" and
+  `10050229` "SCS parameter not valid" [doc FR 13, table 13-26], where
+  `0811 02xx` is the printer's Cancel key; the RFC refers to the manual
+  for these codes. Both are documented; which one OS/400 expects over
+  TN5250 has not been seen. The manual is an OCR of a scan, so the
+  category a row belongs to is read off the table's layout.
+- **Device and cable errors** (`081C 02xx`, printer malfunction, power
+  transition, buffer overrun [doc FR 13, table 13-25]) have no place in a
+  TN5250 printer session: when the printer leaves the cable the bridge
+  ends the session, and opens it again when the printer returns.
+- **IPDS** is out of scope. The 5494 watches an IPDS stream for READ
+  MULTIPLE STATUS (`0047 0100`) and RESET MULTIPLE STATUS (`0047 0000`)
+  and turns the printer's status byte `60` into `10050260` [doc FR 18];
+  em34xx's printer session is IBM-3812-1 with no host print transform, and
+  the terminals' printer types (5256, 4214-2, 5219/3812) are SCS printers.
 
 ## Status per terminal
 
@@ -241,7 +289,9 @@ Open:
 - The 3477 set to 4214 reports invalid parameter on the host's 117-byte
   setup record; the controller clears it, but the host is told the file
   failed. Which command it rejects is not known yet; set to 5219 it prints.
-- TN3270E printer sessions; the printer's status other than ready (busy,
-  paper out, off line); host fonts for the live printer: the output tray's
+- TN3270E printer sessions; the emulated printer's status other than ready
+  (busy, paper out, off line: the controller reports them, but
+  `HostPrinter` never raises them); how OS/400 takes the Cancel and
+  intervention reports; host fonts for the live printer: the output tray's
   preview and printing use the host's fonts in all three GUIs, but pages
   rendered while printing (`--printer-pages`) use the built-in fallback.
