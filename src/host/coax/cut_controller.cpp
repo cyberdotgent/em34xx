@@ -355,7 +355,7 @@ void CutController::keystroke(uint8_t code) {
     if (!decode_key(code, k)) return;
     using Kind = CoaxKey::Kind;
     static const char* const kKind[] = {"none", "character", "key", "aid", "attn", "sysreq"};
-    LOG_DEBUG("coax", "key %02X -> %s", code, kKind[int(k.kind)]);
+    LOG_TRACE("coax", "key %02X -> %s", code, kKind[int(k.kind)]);  // traced: keys include passwords
     if (!session_ || session_->state() != tn3270::ConnState::Ready) return;
     switch (k.kind) {
     case Kind::Character: session_->type(k.ebcdic); break;
