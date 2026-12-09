@@ -245,6 +245,7 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
     }
     machine->bus().set_policy(cfg_.unmapped);
     machine->set_parallel_device(printer_.get());
+    if (sound_) sound_->set_enabled(cfg_.alarm);
     machine->set_audio_sink(sound_.get());
     return machine;
 }
@@ -618,6 +619,11 @@ void Application::set_speed_percent(unsigned pct) {
 void Application::set_crt(const CrtParams& crt) {
     cfg_.crt = crt.enabled;
     cfg_.crt_beam = crt.beam_sigma;
+}
+
+void Application::set_alarm(bool on) {
+    cfg_.alarm = on;
+    if (sound_) sound_->set_enabled(on);
 }
 
 } // namespace em34xx

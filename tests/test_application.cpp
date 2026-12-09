@@ -265,4 +265,15 @@ TEST_CASE("desktop alert: one per start of the alarm tone, none for clicks; burs
         bounded.tone(false, 0.0);
     }
     CHECK(burst.alerts == 1);
+
+    // Switched off (--no-alarm, Settings): silent until switched on again.
+    CountingFrontend off;
+    DesktopAlertSink quiet(off, DesktopAlertSink::Clock::duration::zero());
+    quiet.set_enabled(false);
+    quiet.tone(true, 0.0);
+    quiet.tone(false, 0.0);
+    CHECK(off.alerts == 0);
+    quiet.set_enabled(true);
+    quiet.tone(true, 0.0);
+    CHECK(off.alerts == 1);
 }

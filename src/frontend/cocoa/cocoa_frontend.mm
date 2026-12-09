@@ -364,6 +364,8 @@ private:
 - (void)setKeymapSpec:(const std::string&)spec;
 // The burn-in setting or the tube changed: draw the picture again.
 - (void)tubeChanged;
+// Settings > Alarm changed.
+- (void)setAlarm:(bool)on;
 - (void)displayChanged;
 - (void)titleChanged;
 - (void)quitRequested;
@@ -727,6 +729,10 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     _tubeVersion = _launch->tube.version();
     _dirty = true;
     [self scheduleRender];
+}
+
+- (void)setAlarm:(bool)on {
+    if (_appOwner) _app->set_alarm(on);
 }
 
 - (void)shutdownTerminal {
@@ -2119,6 +2125,7 @@ void CocoaFrontend::changed() {
         args.push_back(log_file);
     }
     if (!start.crt) args.push_back("--no-crt");
+    if (!L.settings.alarm) args.push_back("--no-alarm");
     if (start.model == model->info().name && !start.phosphor.empty() && variant->phosphor(start.phosphor)) {
         args.push_back("--phosphor");
         args.push_back(start.phosphor);
@@ -2356,6 +2363,8 @@ void CocoaFrontend::changed() {
             const AppSettings& now = d->_launch->settings;
             if (now.burn_in != before.burn_in)
                 for (EMMainController* t in d->_terminals) [t tubeChanged];
+            if (now.alarm != before.alarm)
+                for (EMMainController* t in d->_terminals) [t setAlarm:now.alarm];
             std::string error;
             if (!save_settings(d->_launch->dirs->settings_file(), now, error))
                 error_alert(nil, "Cannot save the settings", error);

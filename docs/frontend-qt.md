@@ -235,8 +235,11 @@ The terminal's alarm plays the desktop's alert sound
 (`QApplication::beep()` on the GUI thread: the X11 bell, or on Wayland the
 compositor's system bell where Qt supports it), once each time the alarm
 comes on, at power-on too, as the terminal's own POST beep
-(architecture.md, "Sound"). Observed: the alert reaches the front end
-(`sound` log at debug); on the desktop it is still to be heard.
+(architecture.md, "Sound"). Settings > "Sound the terminal's alarm" turns
+it off and on at once (`[sound] alarm` in `settings.toml`, `--no-alarm`
+to the Application at start). Observed: the alert reaches the front end
+(`sound` log at debug), and none does with the setting off; on the desktop
+it is still to be heard.
 
 ## Ending
 

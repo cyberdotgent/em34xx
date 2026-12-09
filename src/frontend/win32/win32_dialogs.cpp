@@ -279,6 +279,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) combo_add(dlg, IDC_SET_BURN, label);
         combo_set_sel(dlg, IDC_SET_BURN, int(d->s.burn_in));
+        CheckDlgButton(dlg, IDC_SET_ALARM, d->s.alarm ? BST_CHECKED : BST_UNCHECKED);
         set_text(dlg, IDC_SET_FOLDER, "User folder: " + d->dirs->root());
         return TRUE;
     }
@@ -311,6 +312,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (tv >= 0 && tv < 5) d->s.tls_min_version = kTlsVersions[tv];
             const int burn = combo_sel(dlg, IDC_SET_BURN);
             if (burn >= 0 && burn <= int(BurnSpeed::Hyper)) d->s.burn_in = BurnSpeed(burn);
+            d->s.alarm = IsDlgButtonChecked(dlg, IDC_SET_ALARM) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
         }

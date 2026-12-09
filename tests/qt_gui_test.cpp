@@ -560,7 +560,14 @@ int main(int argc, char** argv) {
                  QWidget* d = window_titled("Settings");
                  if (!d) return false;
                  shot(d, "settings");
-                 return click(d, "Cancel");
+                 // The alarm is on by default; turn it off.
+                 QCheckBox* alarm = nullptr;
+                 for (QCheckBox* c : d->findChildren<QCheckBox*>())
+                     if (c->text().contains(QStringLiteral("alarm"))) alarm = c;
+                 if (!alarm) fail("Settings has no alarm check box");
+                 else if (!alarm->isChecked()) fail("the alarm is not on by default");
+                 else alarm->setChecked(false);
+                 return click(d, "OK");
              }},
             {"keymap", [] { return trigger("Edit", "Keymap..."); }},
             {"keymap dialog",
@@ -681,6 +688,8 @@ int main(int argc, char** argv) {
             if (!fs::exists(user / "keymap.toml")) fail("no keymap.toml written");
             if (read_file(user / "settings.toml").find("[window]") == std::string::npos)
                 fail("settings.toml has no window placement");
+            if (read_file(user / "settings.toml").find("alarm = false") == std::string::npos)
+                fail("settings.toml does not keep the alarm switched off");
         };
     } else if (scenario == "foreign") {
         // A profile from outside the profiles folder is asked about first;
