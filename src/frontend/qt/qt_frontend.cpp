@@ -356,7 +356,7 @@ private:
     void key(QKeyEvent* e) {
         const bool down = e->type() == QEvent::KeyPress;
         const uint32_t hid = hid_from_xkb_keycode(e->nativeScanCode());
-        TN_LOG("input", Debug, "qt %s scan code %u -> HID %02X (%s) key %08X mod %08X%s", down ? "down" : "up  ",
+        TN_LOG("input", Trace, "qt %s scan code %u -> HID %02X (%s) key %08X mod %08X%s", down ? "down" : "up  ",
                unsigned(e->nativeScanCode()), unsigned(hid), hid_key_name(hid), unsigned(e->key()),
                unsigned(e->modifiers()), e->isAutoRepeat() ? " REPEAT" : "");
         if (e->isAutoRepeat() || hid == 0) return;   // the terminal does its own typematic

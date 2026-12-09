@@ -84,7 +84,7 @@ double ms_since(std::chrono::steady_clock::time_point t0) {
 // `--log input=debug`: every SDL keyboard event as SDL delivered it, before
 // the keymap (whose decisions Set3Keyboard / HostKeymapEngine log next).
 void log_sdl_key(const SDL_KeyboardEvent& k) {
-    TN_LOG("input", Debug, "sdl %s scancode %u (%s) key %08X (%s) mod %04X%s raw %u window %u t=%.6f s",
+    TN_LOG("input", Trace, "sdl %s scancode %u (%s) key %08X (%s) mod %04X%s raw %u window %u t=%.6f s",
            k.down ? "down" : "up  ", unsigned(k.scancode), SDL_GetScancodeName(k.scancode), unsigned(k.key),
            SDL_GetKeyName(k.key), unsigned(k.mod), k.repeat ? " REPEAT" : "", unsigned(k.raw),
            unsigned(k.windowID), double(k.timestamp) / 1e9);
