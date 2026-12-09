@@ -251,6 +251,15 @@ CRT rendering if it is on and without the selection's highlight.
 See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
 pacing and limitations.
 
+## Sound
+
+The terminal's alarm plays the desktop's alert sound
+(`QApplication::beep()` on the GUI thread: the X11 bell, or on Wayland the
+compositor's system bell where Qt supports it), once each time the alarm
+comes on, at power-on too, as the terminal's own POST beep
+(architecture.md, "Sound"). Observed: the alert reaches the front end
+(`sound` log at debug); on the desktop it is still to be heard.
+
 ## Ending
 
 Closing the window asks about an unsaved or changed profile; then the
@@ -367,6 +376,5 @@ than 1.
 
 ## Known gaps
 
-As em34xxw's: no sound (the alarm is silent), no printer sessions, one
-global keymap. The colour 3486/3487's monitor alignment is marked done by
+As em34xxw's: no printer sessions, one global keymap. The colour 3486/3487's monitor alignment is marked done by
 the model (docs/bringup-3486.md).

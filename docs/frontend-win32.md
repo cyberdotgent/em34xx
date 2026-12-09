@@ -701,9 +701,14 @@ releases the buttons). The window class has no `CS_DBLCLKS`.
 
 Not yet tried: any of it on Windows (written on Linux, not compiled there).
 
+## Sound
+
+The terminal's alarm plays the sound scheme's Default Beep
+(`MessageBeep(MB_OK)`), once each time the alarm comes on, at power-on
+too, as the terminal's own POST beep (architecture.md, "Sound").
+
 ## Known gaps
 
-- Sound: no `AudioSink` yet (the alarm is silent).
 - A colour 3486/3487 has its monitor alignment marked done by the model
   (a temporary stand-in, docs/bringup-3486.md); a new unit runs its self
   test twice at the first start. The setup EEPROM is kept per model

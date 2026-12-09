@@ -51,6 +51,11 @@ public:
     // Safe from any thread, before or during run().
     virtual void set_title(const std::string& title) = 0;
     virtual void set_status(const std::string& status) = 0;
+    // The terminal sounds its alarm: play the desktop's own alert sound
+    // once. Called from the emulation thread with the machine lock held, so
+    // it must not block (hand the sound to the UI thread). The default is
+    // silence, for front ends without a desktop sound.
+    virtual void alert() {}
 };
 
 } // namespace em34xx

@@ -217,7 +217,13 @@ What it uses:
   [tn5250.md](tn5250.md).
 - **Sound.** `Machine::set_audio_sink(AudioSink*)` (`machine/peripherals.hpp`):
   `tone(on, hz)`, `speaker(on)`, `click()` arrive on the emulation thread
-  under the machine lock; queue them for the audio thread.
+  under the machine lock; queue them for the audio thread. The Application
+  installs a sink on every machine it builds that turns each start of the
+  alarm tone into one `Frontend::alert()`: the GUI front ends play the
+  desktop's own alert sound (`QApplication::beep()`, `MessageBeep(MB_OK)`,
+  `NSBeep()`), whatever the tone's length or pitch. Clicks and the speaker
+  gate (POST's beep codes) are not played. SDL has no system sound, so
+  em34xx is silent.
 - **Control.** The Application API above.
 
 A new front end (as `em34xxw` and `em34xx.app` were added): an
