@@ -53,15 +53,19 @@ struct Framebuffer {
     uint32_t* row(int y) { return pixels.data() + size_t(y) * size_t(width); }
 };
 
-// Visible 5250 character cells, in row-major EBCDIC order. The display
+// Visible character cells in row-major order, in the display's own code.
+// The display
 // device must replace hidden/non-text cells with blanks before exposing them.
 // The status rows are omitted, but raster_rows includes them for hit testing.
 constexpr bool is_screen_text_byte(uint8_t code) { return code >= 0x40 && code < 0xff; }
+
+enum class ScreenTextEncoding { Ebcdic, Cut3270 };
 
 struct ScreenText {
     int cols = 0, rows = 0, raster_rows = 0;
     std::vector<uint8_t> cells;
     unsigned ccsid = 37; // primary display font encoding, not the host session CCSID
+    ScreenTextEncoding encoding = ScreenTextEncoding::Ebcdic;
     bool valid() const {
         return cols > 0 && rows > 0 && raster_rows >= rows &&
                cells.size() == size_t(cols) * size_t(rows);

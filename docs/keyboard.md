@@ -407,17 +407,21 @@ macOS) for a native menu with Copy, Paste, Copy Screen and Select All.
 Opening the menu preserves the selection and stops any in-progress paste;
 the menu invokes the same clipboard handlers as Edit.
 
-The initial implementation supports the 5250 display controller's 24x80
-and 27x132 modes, interpreting the primary font according to the display
-layout (CCSID 500 for the tested 3477-FC, CCSID 37 otherwise). The display
-encoding need not be the TN5250 session code page.
+Screen copy supports the 5250 display controller's 24x80 and 27x132
+modes, interpreting the primary font according to the display layout
+(CCSID 500 for the tested 3477-FC, CCSID 37 otherwise). The 3270 CUT
+models (3472/3483) use the existing display-code table for 24x80, 32x80,
+43x80 and 27x132 modes. The display encoding need not be the host's
+session code page.
 It reads the current visible character cells under the emulator's machine
 lock. Each row retains all its spaces and the clipboard contains Unicode
 text, with line breaks between rows. Nondisplay cells, control codes and
 alternate-font glyphs are replaced with spaces; the status line is
 excluded. A blanked or dimmed display cannot be copied. Other character
-sets, graphics, 3270/coax displays and the developer SDL frontend are not
-supported by screen copy. This is read-only; it does not edit terminal RAM
+sets, graphics and the developer SDL frontend are not supported by
+screen copy. On 3270, field attribute cells and inherited or explicit
+non-base character sets are also blanked, and nondisplay fields are
+masked even when they wrap around the screen. This is read-only; it does not edit terminal RAM
 or implement Cut.
 
 ### `tn5250` assignments

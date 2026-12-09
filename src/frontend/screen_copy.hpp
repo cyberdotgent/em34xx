@@ -4,6 +4,7 @@
 
 #include "ebcdic/codepage.hpp"
 #include "machine/peripherals.hpp"
+#include "tn3270/display_code.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,16 +76,17 @@ private:
 // row keeps its spaces (including trailing spaces); there is no final LF.
 inline std::optional<std::string> screen_copy_text(const ScreenText& s, const ScreenSelection* selection = nullptr) {
     if (!s.valid() || (selection && selection->active() && !selection->matches(s))) return std::nullopt;
-    const auto* cp = ebcdic::CodePage::find(std::to_string(s.ccsid));
-    if (!cp) return std::nullopt;
+    const bool cut = s.encoding == ScreenTextEncoding::Cut3270;
+    const auto* cp = cut ? nullptr : ebcdic::CodePage::find(std::to_string(s.ccsid));
+    if (!cut && !cp) return std::nullopt;
     const auto r = selection && selection->active() ? selection->rect() : ScreenRect{0, 0, s.cols, s.rows};
     std::string out;
     for (int y = r.top; y < r.bottom; ++y) {
         if (y != r.top) out += '\n';
         for (int x = r.left; x < r.right; ++x) {
             const auto b = s.cells[size_t(y) * size_t(s.cols) + size_t(x)];
-            auto ch = cp->to_unicode(b);
-            if (!is_screen_text_byte(b) || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f)) ch = U' ';
+            auto ch = cut ? tn3270::display_code_char(b) : cp->to_unicode(b);
+            if ((!cut && !is_screen_text_byte(b)) || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f)) ch = U' ';
             ebcdic::append_utf8(out, ch);
         }
     }
