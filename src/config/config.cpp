@@ -245,6 +245,11 @@ Unit options:
       --printer-capture FILE
                             also append the raw bytes the terminal sends the
                             printer to FILE
+      --mouse               experimental: plug a PS/2 mouse into the
+                            pointing-device port of a 3486/3487; any other
+                            model does not start with it. The front end
+                            forwards the host's mouse; see
+                            docs/bringup-3486.md
       --no-vdo-shim         do not stand in for the unmodelled video
                             signature of the power-on display test (POST then
                             stops at VDO); see docs/bringup-3477.md
@@ -406,6 +411,7 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
             }
             cfg.terminal.switches[v.substr(0, eq)] = state == "on";
         }
+        else if (a == "--mouse") cfg.terminal.pointing_device = "mouse";
         else if (a == "--headless") cfg.headless = true;
         else if (a == "--scale") {
             if (!need(v)) return false;
