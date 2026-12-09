@@ -5,6 +5,7 @@
 #include "em34xx_version.h"
 
 #include "app/host_link.hpp"
+#include "app/desktop_alert.hpp"
 #include "app/host_printer.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
@@ -72,27 +73,6 @@ bool AppTooling::requested(const AppConfig& cfg) {
     return !cfg.rc_file.empty() || cfg.batch || cfg.start_stopped || cfg.gdb || cfg.gdb_wait || cfg.headless ||
            !cfg.history_file.empty();
 }
-
-namespace {
-// A terminal's sound on the desktop: each time the alarm tone starts (the
-// devices report it only when it changes), the desktop's own alert sound,
-// once, whatever the tone's length or pitch. Keyboard clicks and the
-// speaker gate (POST's beep codes) are not played.
-class DesktopAlertSink : public AudioSink {
-public:
-    explicit DesktopAlertSink(Frontend& frontend) : frontend_(frontend) {}
-    void tone(bool on, double) override {
-        if (!on) return;
-        LOG_DEBUG("sound", "alarm: the desktop's alert sound");
-        frontend_.alert();
-    }
-    void speaker(bool) override {}
-    void click() override {}
-
-private:
-    Frontend& frontend_;
-};
-} // namespace
 
 Application::Application(std::unique_ptr<Frontend> frontend, std::unique_ptr<AppTooling> tooling)
     : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {
