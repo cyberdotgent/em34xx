@@ -5,6 +5,9 @@
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "models/model.hpp"
+#include "pcl/font.hpp"
+#include "tray/host_fonts.hpp"
+#include "tray/paper.hpp"
 #include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
@@ -373,6 +376,53 @@ size_t tls_fetch_session(const Profile& p) {
 
 } // namespace
 
+bool printer_settings_dialog(QWidget* owner, ProfilePrinter& p, size_t session, bool laserjet) {
+    DialogPtr dlg(make_dialog(owner, format("Printer Settings: Session %zu", session + 1)));
+    QDialog* self = dlg.get();
+    auto* layout = new QVBoxLayout(self);
+    auto* form = new QFormLayout;
+    auto* paper = new QComboBox(self);
+    for (PaperStyle st : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar})
+        paper->addItem(QString::fromUtf8(paper_style_label(st)));
+    PaperStyle chosen = PaperStyle::Plain;
+    parse_paper_style(p.paper, chosen);
+    paper->setCurrentIndex(int(chosen));
+    form->addRow(QStringLiteral("&Listing paper:"), paper);
+    std::vector<uint16_t> faces{pcl::kCourier};
+    if (laserjet) faces = {pcl::kCourier, pcl::kLinePrinter, pcl::kCgTimes, pcl::kUnivers};
+    auto field = [&p](uint16_t t) -> std::string& {
+        return t == pcl::kLinePrinter ? p.line_printer
+               : t == pcl::kCgTimes   ? p.cg_times
+               : t == pcl::kUnivers   ? p.univers
+                                      : p.courier;
+    };
+    const QStringList families = QFontDatabase::families();
+    std::vector<std::pair<uint16_t, QComboBox*>> boxes;
+    for (uint16_t t : faces) {
+        auto* box = new QComboBox(self);
+        // Default first (with the family it stands for), then the host's families.
+        box->addItem(QString::fromUtf8(format("Default (%s)", default_host_family(t)).c_str()));
+        box->addItems(families);
+        const QString now = qs(field(t));
+        if (!now.isEmpty()) {
+            if (box->findText(now) < 0) box->addItem(now);   // not installed here
+            box->setCurrentIndex(box->findText(now));
+        }
+        boxes.emplace_back(t, box);
+        form->addRow(qs(format("%s font:", laserjet_font_name(t))), box);
+    }
+    layout->addLayout(form);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, self);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, self, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, self, &QDialog::reject);
+    if (dlg->exec() != QDialog::Accepted) return false;
+    const int sel = paper->currentIndex();
+    p.paper = paper_style_name(sel == 1 ? PaperStyle::GreenBar : sel == 2 ? PaperStyle::BlueBar : PaperStyle::Plain);
+    for (const auto& [t, box] : boxes) field(t) = box->currentIndex() <= 0 ? std::string() : us(box->currentText());
+    return true;
+}
+
 bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
     DialogPtr dlg(make_dialog(owner, "TLS Settings"));
     auto* layout = new QVBoxLayout(dlg.get());
@@ -669,8 +719,10 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* tls_summary_label = plain_label(self);
     tls_summary_label->setWordWrap(true);
     auto* tls_button = new QPushButton(QStringLiteral("TLS &Settings..."), self);
+    auto* printer_button = new QPushButton(QStringLiteral("P&rinter Settings..."), self);
     tls_row->addWidget(tls_summary_label, 1);
     tls_row->addWidget(tls_button);
+    tls_row->addWidget(printer_button);
     layout->addLayout(tls_row);
 
     size_t session = 0;     // the session the fields show (its tab)
@@ -736,13 +788,17 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         tls_summary_label->setText(
             qs(which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(p, s) + "."));
     };
+    // Printer Settings is for a session that can be the printer (twinax units).
+    auto update_printer = [&] { printer_button->setEnabled(p.session_kind(session) != SessionKind::Display); };
     follow_model = [&] {
         read(true);
         fill_sessions();
         update_tls();
+        update_printer();
     };
     fill_sessions();
     update_tls();
+    update_printer();
     QObject::connect(tabs, &QTabBar::currentChanged, self, [&](int sel) {
         if (showing || sel < 0 || size_t(sel) == session) return;
         // Keep the tab while its port is not a number.
@@ -755,6 +811,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         session = size_t(sel);
         show_session();
         update_tls();
+        update_printer();
     });
     QObject::connect(use_tls, &QCheckBox::toggled, self, [&](bool on) {
         if (showing) return;
@@ -768,6 +825,13 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         guarded(self, [&] {
             read(true);
             if (tls_settings_dialog(self, p, s)) update_tls();
+        });
+    });
+    QObject::connect(printer_button, &QPushButton::clicked, self, [&] {
+        guarded(self, [&] {
+            read(true);
+            const Model* m = find_model(p.model);
+            printer_settings_dialog(self, p.session(session).printer, session, m && m->info().laserjet_printer);
         });
     });
 

@@ -557,6 +557,7 @@ private:
     void edit_settings();
     void handle_trust_requests();
     void disconnect();
+    void show_tray();   // View > Output Tray, with the current profile's printer settings
     void toggle_connection();
     void reboot();
 
@@ -765,7 +766,7 @@ void MainWindow::build_menus() {
     zoom_in_ = add_action(zoom, QStringLiteral("Zoom &In"), [step] { step(true); });
     zoom_out_ = add_action(zoom, QStringLiteral("Zoom &Out"), [step] { step(false); });
     view->addSeparator();
-    a = add_action(view, QStringLiteral("Output &Tray..."), [this] { show_output_tray(this, app_); }, cs(Qt::Key_T));
+    a = add_action(view, QStringLiteral("Output &Tray..."), [this] { show_tray(); }, cs(Qt::Key_T));
     view->addSeparator();
     QMenu* burn = view->addMenu(QStringLiteral("&Burn-in"));
     auto* burn_group = new QActionGroup(this);
@@ -860,7 +861,7 @@ void MainWindow::build_status_bar() {
     tray_button_->setFocusPolicy(Qt::NoFocus);
     tray_button_->setToolTip(QStringLiteral("Open the output tray"));
     tray_button_->setVisible(false);
-    QObject::connect(tray_button_, &QPushButton::clicked, this, [this] { show_output_tray(this, app_); });
+    QObject::connect(tray_button_, &QPushButton::clicked, this, [this] { show_tray(); });
     statusBar()->addPermanentWidget(tray_button_);
     auto* icons = new QWidget(this);
     auto* row = new QHBoxLayout(icons);
@@ -1245,6 +1246,12 @@ void MainWindow::edit_connection() {
     same_terminal.variant = p.variant;
     same_terminal.phosphor = p.phosphor;
     same_terminal.crt = p.crt;
+    // Printer settings only change how the output tray shows printouts.
+    bool printer_changed = false;
+    for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
+        printer_changed = printer_changed || same_terminal.sessions[i].printer != p.sessions[i].printer;
+        same_terminal.sessions[i].printer = p.sessions[i].printer;
+    }
     const bool connection_changed = same_terminal != p;
     const bool was_connected = connected();
     const ModelSwitch switched = switch_model(p);
@@ -1259,9 +1266,14 @@ void MainWindow::edit_connection() {
         cur_.p = p;
         cur_.modified = true;
     }
+    if (printer_changed) refresh_output_tray();
     // A rebuilt terminal lost its sessions; changed sessions reconnect.
     if (was_connected && (rebuilt || connection_changed)) connect_profile(cur_.p, false);
     update_ui_state();
+}
+
+void MainWindow::show_tray() {
+    show_output_tray(this, app_, [this](const std::string& source) { return cur_.p.printer_for(source); });
 }
 
 void MainWindow::disconnect() {

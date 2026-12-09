@@ -2,6 +2,8 @@
 #include "frontend/qt/qt_output_tray.hpp"
 
 #include "app/application.hpp"
+#include "app/printer_look.hpp"
+#include "tray/paper.hpp"
 #include "frontend/qt/qt_printer_fonts.hpp"
 #include "frontend/qt/qt_util.hpp"
 #include "tray/output_tray.hpp"
@@ -42,6 +44,13 @@
 namespace em34xx::qt {
 
 namespace {
+
+QImage rgb_qimage(const RgbImage& rgb) {
+    QImage img(rgb.width, rgb.height, QImage::Format_RGB888);
+    for (int y = 0; y < rgb.height; ++y)
+        std::copy_n(rgb.rgb.data() + size_t(y) * size_t(rgb.width) * 3, size_t(rgb.width) * 3, img.scanLine(y));
+    return img;
+}
 
 QImage page_image(const pcl::Page& page) {
     // Format_Grayscale8 rows are 32-bit aligned: copy row by row.
@@ -190,11 +199,35 @@ private:
             selection_changed();
     }
 
+public:
+    void set_printer_lookup(std::function<ProfilePrinter(const std::string&)> f) {
+        printer_for_ = std::move(f);
+        refresh_look();
+    }
+
+    // The printer settings of printout `id`; the defaults without a lookup.
+    PrinterLook look_for(const std::string& id) const {
+        TrayJob job;
+        if (!printer_for_ || !tray_ || id.empty() || !tray_->find(id, job)) return PrinterLook();
+        return printer_look(printer_for_(job.source));
+    }
+
+    void refresh_look() {
+        if (preview_.id().empty()) return;
+        look_ = look_for(preview_.id());
+        fonts_.set_choice(look_.fonts);
+        preview_.show(tray_, preview_.id());   // rendered again with the fonts
+    }
+
+private:
+
     void selection_changed() {
         const std::vector<std::string> ids = selected_ids();
         update_buttons();
         const std::string id = ids.size() == 1 ? ids[0] : std::string();
         if (id == preview_.id()) return;
+        look_ = look_for(id);
+        fonts_.set_choice(look_.fonts);
         preview_.show(tray_, id);
         if (!id.empty() && tray_) {
             TrayJob job;
@@ -249,9 +282,13 @@ private:
         // the window gets one, and must not then need a horizontal one too.
         const int bar = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
         const int w = std::max(100, int((scroll_->viewport()->width() - bar - 4) * dpr));
-        const GreyImage g = scale_page((*pages)[size_t(page_)], w, 1 << 20);
-        QImage img(g.pixels.data(), g.width, g.height, g.width, QImage::Format_Grayscale8);
-        QPixmap pm = QPixmap::fromImage(img.copy());
+        const pcl::Page& page = (*pages)[size_t(page_)];
+        const GreyImage g = scale_page(page, w, 1 << 20);
+        // Listing paper under a fanfold page (tray/paper.hpp); a cut sheet grey.
+        QPixmap pm = page.fanfold
+                         ? QPixmap::fromImage(rgb_qimage(page_on_paper(g, page, look_.paper, page_ + 1, &fonts_)))
+                         : QPixmap::fromImage(
+                               QImage(g.pixels.data(), g.width, g.height, g.width, QImage::Format_Grayscale8).copy());
         pm.setDevicePixelRatio(dpr);
         image_->setPixmap(pm);
     }
@@ -318,11 +355,15 @@ private:
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
             std::string error;
+            const PrinterLook look = look_for(*it);
+            fonts_.set_choice(look.fonts);
             if (!TrayPreview::render(*tray_, *it, &fonts_, pages, error)) {
                 error_box(this, error);
                 break;
             }
+            int number = 0;
             for (const pcl::Page& page : pages) {
+                ++number;
                 // Pages are upright (TrayPreview::render): each asks for its
                 // own orientation, so a PDF gets landscape pages the right
                 // way up. A change takes effect on the next page.
@@ -337,7 +378,10 @@ private:
                     printer.newPage();
                 }
                 first = false;
-                const QImage img = page_image(page);
+                // A fanfold page on its listing paper, in colour.
+                const QImage img = page.fanfold
+                                       ? rgb_qimage(page_on_paper(page, look.paper, number, &fonts_, 1 << 20, 1 << 20))
+                                       : page_image(page);
                 const QRect area = painter.viewport();
                 QSize size = img.size();
                 size.scale(area.size(), Qt::KeepAspectRatio);
@@ -350,6 +394,8 @@ private:
     Application& app_;
     std::shared_ptr<OutputTray> tray_;
     uint64_t seen_ = 0;
+    std::function<ProfilePrinter(const std::string&)> printer_for_;
+    PrinterLook look_;       // of the printout the preview shows
     QtPrinterFonts fonts_;   // the host's faces (tray/host_fonts.hpp); before preview_, which uses them
     TrayPreview preview_;
     uint64_t preview_seen_ = 0;
@@ -365,9 +411,24 @@ private:
 
 } // namespace
 
-void show_output_tray(QWidget* owner, Application& app) {
+namespace {
+QPointer<OutputTrayWindow>& tray_window() {
     static QPointer<OutputTrayWindow> window;   // one per process: em34xx-qt has one main window
-    if (!window) window = new OutputTrayWindow(owner, app);
+    return window;
+}
+} // namespace
+
+void refresh_output_tray() {
+    if (QPointer<OutputTrayWindow>& window = tray_window()) window->refresh_look();
+}
+
+void show_output_tray(QWidget* owner, Application& app,
+                      std::function<ProfilePrinter(const std::string& source)> printer_for) {
+    QPointer<OutputTrayWindow>& window = tray_window();
+    if (!window) {
+        window = new OutputTrayWindow(owner, app);
+        window->set_printer_lookup(std::move(printer_for));
+    }
     window->show();
     window->raise();
     window->activateWindow();
