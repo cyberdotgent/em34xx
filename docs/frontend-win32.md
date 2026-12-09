@@ -156,6 +156,8 @@ profile = ""
 min_version = "1.2"      # default minimum for profiles that set none
 [display]
 burn_in = "slow"         # View > Burn-in: off, slow, fast or hyper
+[sound]
+alarm = true             # Settings > Sound: the terminal's alarm plays the Default Beep
 [window]
 zoom = 1.0               # View > Zoom: 1.0, 1.5 or 2.0
 x = 0                    # last placement (restored at start)
@@ -272,7 +274,7 @@ startup profile only open files in `profiles\` and do not ask.
 | File | Exit | | asks to save an unsaved or changed profile |
 | Edit | Connection Settings... (Ctrl+Shift+E) | | the running profile in the editor (OK, Cancel). A change marks the profile modified (`*`; saved with Save, asked about on exit or when another profile is opened) and applies at once: the CRT type and scan lines as in "Applying a profile's terminal settings", connection changes (hosts, ports, devices, TLS) by reconnecting with the terminal running. Without a profile it is New Connection |
 | Edit | Keymap... | yes | the keymap editor |
-| Edit | Settings... | yes | startup profile, default TLS minimum, screen burn-in, ROM images, file association |
+| Edit | Settings... | yes | startup profile, default TLS minimum, screen burn-in, the alarm sound, ROM images, file association |
 | View | Zoom > 1x / 1.5x / 2x, Zoom In, Zoom Out | | radio items, and the next level up or down; the picture area becomes the presented frame times the zoom times the DPI scale (shrunk to the work area if it does not fit); manual resizing stays possible and choosing a zoom snaps back. Saved in settings.toml |
 | View | Output Tray... (Ctrl+Shift+T) | | the Output Tray window (below) |
 | View | Burn-in > Off / Slow / Fast / Hyper, Replace CRT... | | screen burn-in (docs/burn-in.md): radio items for the speed, saved in settings.toml; Replace CRT asks, then starts a new tube |
@@ -565,9 +567,17 @@ run; its decision path is covered by `tests/test_tn5250_tls.cpp` and the
 SChannel classification by `tn5250-probe.exe` under wine), real Windows 7/10/11, `WM_DPICHANGED` between monitors, a
 non-ASCII user folder.
 
+## Sound
+
+The terminal's alarm plays the sound scheme's Default Beep
+(`MessageBeep(MB_OK)`), once each time the alarm comes on, at power-on
+too, as the terminal's own POST beep (architecture.md, "Sound").
+Settings > Sound > "Sound the terminal's alarm" turns it off and on at
+once; it is kept in `settings.toml` (`[sound] alarm`) and passed to the
+Application as `--no-alarm` at start.
+
 ## Known gaps
 
-- Sound: no `AudioSink` yet (the alarm is silent).
 - A colour 3486/3487 has its monitor alignment marked done by the model
   (a temporary stand-in, docs/bringup-3486.md); a new unit runs its self
   test twice at the first start. The setup EEPROM is kept per model

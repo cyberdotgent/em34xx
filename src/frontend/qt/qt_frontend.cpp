@@ -1475,6 +1475,7 @@ void MainWindow::edit_settings() {
     s.zoom = settings().zoom;
     settings() = s;
     screen_->set_tube(settings().burn_in == BurnSpeed::Off ? nullptr : &tube_);
+    app_.set_alarm(settings().alarm);
     std::string error;
     if (!save_settings(dirs().settings_file(), settings(), error)) error_box(this, error);
 }
@@ -1610,6 +1611,12 @@ public:
         std::lock_guard<std::mutex> lock(text_mutex_);
         status_ = status;
         text_changed_ = true;
+    }
+    // The desktop's alert sound (the X11 bell, or the Wayland compositor's
+    // system bell), played on the GUI thread.
+    void alert() override {
+        if (QCoreApplication* app = QCoreApplication::instance())
+            QMetaObject::invokeMethod(app, [] { QApplication::beep(); }, Qt::QueuedConnection);
     }
 
 private:
@@ -1903,6 +1910,7 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
                    "--log-file",
                    launch.dirs->root() + "/em34xx-qt.log"};
     if (!start.crt) launch.args.push_back("--no-crt");
+    if (!launch.settings.alarm) launch.args.push_back("--no-alarm");
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

@@ -83,6 +83,7 @@
 #define IDC_SET_STARTUP         2027
 #define IDC_SET_STARTUP_PROFILE 2028
 #define IDC_SET_BURN            2029
+#define IDC_SET_ALARM           2030
 
 #define IDC_PROF_LIST           2040
 #define IDC_PROF_CONNECT        2041

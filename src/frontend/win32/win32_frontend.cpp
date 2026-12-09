@@ -250,6 +250,9 @@ public:
         HWND h = hwnd_.load();
         if (h) PostMessageW(h, WM_APP_TITLE, 0, 0);
     }
+    // The Default Beep of the sound scheme. MessageBeep queues the sound
+    // and returns, from any thread.
+    void alert() override { MessageBeep(MB_OK); }
 
 private:
     static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -1406,6 +1409,7 @@ void Win32Frontend::edit_settings() {
     settings() = s;
     dirty_ = true;   // the burn-in setting may have changed
     schedule_render();
+    if (app_) app_->set_alarm(settings().alarm);
     std::string error;
     if (!save_settings(dirs().settings_file(), settings(), error)) error_box(h, error);
 }
@@ -1960,6 +1964,7 @@ bool win32_prepare(Win32Launch& launch) {
                    "--log-file",
                    runtime_path(launch.dirs->root() + "\\em34xxw.log")};
     if (!start.crt) launch.args.push_back("--no-crt");
+    if (!launch.settings.alarm) launch.args.push_back("--no-alarm");
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

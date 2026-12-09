@@ -54,8 +54,7 @@ void absent_option(Machine& m, const char* name, uint32_t base, uint32_t size) {
     m.bus().map_mmio(name, base, size, &d);
 }
 
-SystemGateArray& system_gate_array(Machine& m, uint64_t clock_hz, uint8_t straps, unsigned link_channels,
-                                   bool alarm) {
+SystemGateArray& system_gate_array(Machine& m, uint64_t clock_hz, uint8_t straps, unsigned link_channels) {
     const TerminalOptions& opt = m.options();
     uint8_t id1 = 0xBF, id2 = 0xBF;
     std::string error;
@@ -71,7 +70,7 @@ SystemGateArray& system_gate_array(Machine& m, uint64_t clock_hz, uint8_t straps
 
     SystemGateArray& sys = m.add_device<SystemGateArray>(clock_hz, straps, link_channels, std::move(kbd));
     m.bus().map_mmio("system", SystemGateArray::kBase, SystemGateArray::kSize, &sys);
-    if (alarm) sys.set_audio(&m.audio());
+    sys.set_audio(&m.audio());
     sys.set_parallel(&m.parallel());
     m.bus().set_interrupt_controller(&sys.interrupts());
     m.set_keyboard(kbd_ptr);

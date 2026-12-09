@@ -156,6 +156,12 @@ and `20030-20031` (observed). The new registers (observed accesses,
 
 `20006` (written `FF` on the 3477) is not written by the surviving code.
 
+The alarm latch `20010` is used as on the 3477 (observed: the 3487 image
+writes bit 7 with setting `1B` early in POST and clears it later, the same
+values as the 3477), so its alarm drives the machine's sound as the 3477's
+does: a front end plays the desktop's alert sound each time it comes on
+(architecture.md, "Sound").
+
 ## Display controller (`20100`)
 
 - Same register block as the 3477 (timing block `00-17`, mode block

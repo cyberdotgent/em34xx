@@ -319,16 +319,19 @@ TEST_CASE("settings: defaults, round trip, tolerance") {
     CHECK(s.zoom == 1.0);
     CHECK_FALSE(s.window.valid);
     CHECK(s.burn_in == BurnSpeed::Slow);   // on unless turned off
+    CHECK(s.alarm);
 
     s.startup_open = true;
     s.startup_profile = "PUB400";
     s.tls_min_version = TlsVersion::Tls1_0;
     s.zoom = 1.5;
     s.burn_in = BurnSpeed::Off;
+    s.alarm = false;
     s.window = {true, -20, 30, 1024, 800, true};
     AppSettings back;
     REQUIRE(parse_settings(settings_to_toml(s), "rt", back, err));
     CHECK(back.burn_in == BurnSpeed::Off);
+    CHECK_FALSE(back.alarm);
     CHECK(back.startup_open);
     CHECK(back.startup_profile == "PUB400");
     CHECK(back.tls_min_version == TlsVersion::Tls1_0);

@@ -84,6 +84,7 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
             for (auto&& kv : *o)
                 if (auto v = kv.second.value<bool>()) cfg.terminal.switches[std::string(kv.first.str())] = *v;
     }
+    if (auto* t = root["sound"].as_table()) get(*t, "alarm", cfg.alarm);
     if (auto* t = root["display"].as_table()) {
         get(*t, "crt", cfg.crt);
         if (auto v = (*t)["crt_beam"].value<double>()) cfg.crt_beam = *v;
@@ -216,6 +217,8 @@ Unit options:
                             variant; color = its colour variant
       --green, --amber, --paperwhite, --color   shorthands for --display
       --no-crt              sharp pixels instead of CRT scan-line rendering
+      --no-alarm            the terminal's alarm makes no sound (by default a
+                            GUI plays the desktop's alert sound for it)
       --keyboard TYPE       122 (terminal, default) or enhanced
       --keyboard-layout L   keyboard country/layout, selects the terminal's
                             language (default us; see docs/keyboard.md)
@@ -370,6 +373,7 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
             cfg.legacy_display = display_subtype_name(legacy);
         } else if (a == "--phosphor") { if (!need(cfg.terminal.phosphor)) return false; }
         else if (a == "--no-crt") cfg.crt = false;
+        else if (a == "--no-alarm") cfg.alarm = false;
         else if (a == "--green") cfg.legacy_display = "green";
         else if (a == "--amber") cfg.legacy_display = "amber";
         else if (a == "--paperwhite" || a == "--white") cfg.legacy_display = "paperwhite";
@@ -508,6 +512,7 @@ std::string config_to_toml(const AppConfig& cfg) {
                                 {"subtype", cfg.legacy_display},
                                 {"crt", cfg.crt},
                                 {"crt_beam", cfg.crt_beam}}},
+        {"sound", toml::table{{"alarm", cfg.alarm}}},
         {"keyboard", toml::table{
             {"type", cfg.terminal.keyboard_type},
             {"layout", cfg.terminal.keyboard_layout},

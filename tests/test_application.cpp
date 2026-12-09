@@ -3,6 +3,7 @@
 // connecting, and changing the display subtype while running (picture only,
 // or a rebuilt and power-cycled machine).
 #include "app/application.hpp"
+#include "app/desktop_alert.hpp"
 #include "app/host_link.hpp"
 #include "config/connect_args.hpp"
 #include "machine/emulator.hpp"
@@ -240,4 +241,39 @@ TEST_CASE("application: the host connection follows the terminal's reset and pow
     CHECK(app.host_link().controller_kind() == "tn5250");
     // A bridge already on the line is left alone.
     CHECK(app.host_link().reconnect(message, error));
+}
+
+TEST_CASE("desktop alert: one per start of the alarm tone, none for clicks; bursts are dropped") {
+    struct CountingFrontend : StubFrontend {
+        int alerts = 0;
+        void alert() override { ++alerts; }
+    };
+    CountingFrontend fe;
+    DesktopAlertSink sink(fe, DesktopAlertSink::Clock::duration::zero());
+    sink.tone(true, 0.0);
+    sink.tone(false, 0.0);
+    sink.speaker(true);
+    sink.speaker(false);
+    sink.click();
+    sink.tone(true, 440.0);
+    CHECK(fe.alerts == 2);
+
+    CountingFrontend burst;
+    DesktopAlertSink bounded(burst, std::chrono::hours(1));
+    for (int i = 0; i < 5; ++i) {
+        bounded.tone(true, 0.0);
+        bounded.tone(false, 0.0);
+    }
+    CHECK(burst.alerts == 1);
+
+    // Switched off (--no-alarm, Settings): silent until switched on again.
+    CountingFrontend off;
+    DesktopAlertSink quiet(off, DesktopAlertSink::Clock::duration::zero());
+    quiet.set_enabled(false);
+    quiet.tone(true, 0.0);
+    quiet.tone(false, 0.0);
+    CHECK(off.alerts == 0);
+    quiet.set_enabled(true);
+    quiet.tone(true, 0.0);
+    CHECK(off.alerts == 1);
 }

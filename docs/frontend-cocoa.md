@@ -398,7 +398,11 @@ once any sheet or dialog on it has gone.
   CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
-- Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
+- Sound: the terminal's alarm plays the alert sound chosen in System
+  Settings > Sound (`NSBeep()`, on the main thread; architecture.md,
+  "Sound"). Settings > Alarm turns it off and on in every open terminal
+  (`[sound] alarm` in `settings.toml`). Written without a Mac: compiled
+  by CI, not yet heard.
 - Copy and paste of the screen text: not in em34xxw either.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
