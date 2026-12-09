@@ -147,7 +147,7 @@ private:
     uint64_t print_sent_ns_ = 0;   // when the last chunk was queued
     bool print_sent_ = false;
     uint64_t print_gen_ = 0;       // bumped when unsent data is dropped
-    bool print_error_ = false;     // the printer reports invalid SCS
+    bool print_error_ = false;     // the printer reports invalid SCS or Cancel
     bool print_clear_ = false;     // a Clear command is to go
     uint64_t flushed_generation_ = ~uint64_t(0);
     bool announced_ = false;         // device_ready() was sent to the session

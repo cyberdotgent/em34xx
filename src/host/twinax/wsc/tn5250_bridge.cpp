@@ -266,7 +266,8 @@ void PrinterStationPort::reset_stream() {
     in_flight_ = 0;
     job_printing_ = false;
     watch_.reset();
-    held_ = reject_next_ = discarding_ = false;
+    held_ = reject_next_ = discarding_ = file_open_ = false;
+    intervention_ = 0;   // a new session hears of a printer still waiting
 }
 
 void PrinterStationPort::pump(uint64_t now_ns) {
@@ -278,6 +279,9 @@ void PrinterStationPort::pump(uint64_t now_ns) {
         ++records_;
         last_record_ns_ = now_ns;
         const bool file_end = rec.ends_spooled_file();
+        // A chain of one record (setup, alignment) is not a spooled file.
+        if (file_end) file_open_ = false;
+        else if (!(rec.first_of_chain && rec.last_of_chain)) file_open_ = true;
         if (reject_next_) {   // the printer rejected this spooled file
             reject_next_ = false;
             client_->reject(error_);
@@ -334,6 +338,25 @@ void PrinterStationPort::data_delivered() {
     }
 }
 
+namespace {
+
+constexpr uint8_t kInterventionBits =
+    printer_status::NotReady | printer_status::EndOfForms | printer_status::GraphicCheck;
+
+// The printer status a 5494 reports for the printer's poll byte 2, the
+// low byte of C9 00 03 02 xx: graphics check 26, end of forms 50, not ready
+// 51, as RFC 4777 section 11 lists them for a 3812 [doc]; 0 when the printer
+// needs nothing. One state at a time, the one that most needs the operator
+// first [hypothesis].
+uint8_t intervention_code(uint8_t byte2) {
+    if (byte2 & printer_status::GraphicCheck) return 0x26;
+    if (byte2 & printer_status::EndOfForms) return 0x50;
+    if (byte2 & printer_status::NotReady) return 0x51;
+    return 0;
+}
+
+} // namespace
+
 void PrinterStationPort::printer_status(uint8_t byte2) {
     namespace ps = printer_status;
     const uint8_t notable = ps::InvalidCode | ps::InvalidParameter | ps::CancelRequest | ps::NotReady |
@@ -341,6 +364,11 @@ void PrinterStationPort::printer_status(uint8_t byte2) {
     if (status_ < 0 || ((uint8_t(status_) ^ byte2) & notable))
         if (byte2 & notable) LOG_WARN("wsc", "station %u: printer status %02X", station_.address, byte2);
     status_ = byte2;
+    const uint8_t code = intervention_code(byte2);
+    if (code != intervention_ && client_ && connected()) {
+        client_->intervention(code);
+        intervention_ = code;
+    }
     if (!watch_.status(byte2)) return;
     job_printing_ = false;
     if (held_ && client_) client_->complete();
@@ -351,14 +379,25 @@ void PrinterStationPort::printer_status(uint8_t byte2) {
 }
 
 // The controller has dropped the data it had not sent and clears the
-// printer. The rest of the spooled file is dropped too, the host is told
-// (the error answers the file's last record, or the next record if that
-// has not come yet), and the job ends once the cleared printer reports
-// print complete.
+// printer: it rejected the data, or its operator pressed Cancel. The rest of
+// the spooled file is dropped too, the host is told (the error answers the
+// file's last record, or the next record if that has not come yet), and the
+// job ends once the cleared printer reports print complete. A Cancel with
+// no spooled file under way has nothing to answer [hypothesis].
 void PrinterStationPort::print_error(uint8_t byte2) {
     using PE = tn5250::PrinterSession::PrintError;
+    namespace ps = printer_status;
+    const bool invalid = (byte2 & (ps::InvalidCode | ps::InvalidParameter)) != 0;
+    if (!invalid && !file_open_ && !held_ && !job_printing_ && job_ends_.empty()) {
+        given_ += in_flight_;
+        in_flight_ = 0;
+        LOG_INFO("wsc", "station %u: Cancel on the printer with no spooled file to cancel", station_.address);
+        return;
+    }
     ++errors_;
-    error_ = (byte2 & printer_status::InvalidCode) ? PE::InvalidCommand : PE::InvalidParameter;
+    if (byte2 & ps::InvalidCode) error_ = PE::InvalidCommand;
+    else if (byte2 & ps::InvalidParameter) error_ = PE::InvalidParameter;
+    else error_ = ((byte2 & kInterventionBits) || intervention_) ? PE::CancelInError : PE::Cancel;
     given_ += in_flight_;
     in_flight_ = 0;
     if (!job_printing_) {   // the file's end is not at the printer yet

@@ -336,10 +336,21 @@ public:
     // The printer has taken the record taken last: Print Complete goes to
     // the host, which then sends the next.
     virtual void complete() = 0;
-    // The printer rejected the data: the record taken last is answered with
-    // an error (a printer negative response, RFC 4777 section 11) instead.
-    enum class PrintError { InvalidCommand, InvalidParameter };
+    // The printer rejected the data, or its operator cancelled the job: the
+    // record taken last is answered with an error (a printer negative
+    // response, RFC 4777 section 11) instead.
+    enum class PrintError {
+        InvalidCommand,     // invalid SCS control code
+        InvalidParameter,   // invalid SCS parameter
+        Cancel,             // the printer's Cancel, the printer not in an error state
+        CancelInError,      // the printer's Cancel while it was in an error state
+    };
     virtual void reject(PrintError why) = 0;
+    // The printer needs its operator, or no longer does: reported to the host
+    // at once, not as the answer to a record (the SNA SIGNAL the 5494 sends
+    // [doc FR 13, table 13-22]). code is the low byte of the printer status
+    // C9 00 03 02 xx (e.g. 51 not ready); 0 reports the printer ready again.
+    virtual void intervention(uint8_t code) = 0;
 };
 
 } // namespace tn5250

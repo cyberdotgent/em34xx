@@ -123,15 +123,41 @@ void PrinterClient::complete() {
 }
 
 // Print Complete with the error indicator (flags byte 7 bit 0, 80) and the
-// printer negative response as diagnostic information: invalid print
-// command 08 11 02 28, invalid print parameter 08 11 02 29 (RFC 4777
-// section 11).
+// printer negative response as diagnostic information (RFC 4777 section 11):
+// invalid print command 08 11 02 28, invalid print parameter 08 11 02 29,
+// Cancel 08 11 02 00. The 5494 Functions Reference has Cancel as 0811 0200,
+// and 0811 0201 when the printer was in an error state [doc FR 13, table
+// 13-26]; it lists the two SCS errors as 1005 0228 and 1005 0229 instead.
+// The RFC's codes are the ones a TN5250 server documents; which of the two
+// OS/400 takes for SCS errors has not been seen (docs/printing.md).
 void PrinterClient::reject(PrintError why) {
     if (!outstanding_) return;
     outstanding_ = false;
-    const uint8_t code = why == PrintError::InvalidCommand ? 0x28 : 0x29;
+    uint8_t code = 0x28;
+    switch (why) {
+    case PrintError::InvalidCommand: code = 0x28; break;
+    case PrintError::InvalidParameter: code = 0x29; break;
+    case PrintError::Cancel: code = 0x00; break;
+    case PrintError::CancelInError: code = 0x01; break;
+    }
     LOG_INFO("tn5250", "printer session: print record rejected (sense 081102%02X)", code);
     conn_.send_record({0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint, 0x08, 0x11, 0x02, code});
+}
+
+// An unsolicited printer record: Intervention Required (flags byte 7 bit 1,
+// 40) with C9 00 03 02 xx, or Printer now ready (bit 2, 20) with C9 00 00 00
+// 02 (RFC 4777 section 11; the 5494's SIGNAL 000302xx and 00000002 [doc FR
+// 13, table 13-22]). Sent on its own, not answering a print record: SIGNAL
+// travels outside the normal flow [doc FR 13] [hypothesis: the server takes
+// it the same way].
+void PrinterClient::intervention(uint8_t code) {
+    if (code) {
+        LOG_INFO("tn5250", "printer session: intervention required (C9000302%02X)", code);
+        conn_.send_record({0x00, 0x0F, 0x12, 0xA0, 0x01, 0x02, 0x09, 0x40, 0x00, kOpPrint, 0xC9, 0x00, 0x03, 0x02, code});
+    } else {
+        LOG_INFO("tn5250", "printer session: printer ready again");
+        conn_.send_record({0x00, 0x0F, 0x12, 0xA0, 0x01, 0x02, 0x09, 0x20, 0x00, kOpPrint, 0xC9, 0x00, 0x00, 0x00, 0x02});
+    }
 }
 
 // Print Complete, good response: 000A 12A0 0102 04 00 00 01 (RFC 4777

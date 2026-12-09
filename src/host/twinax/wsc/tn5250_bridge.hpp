@@ -215,6 +215,8 @@ private:
     bool reject_next_ = false;          // a printer error waits for a record to answer
     tn5250::PrinterSession::PrintError error_ = tn5250::PrinterSession::PrintError::InvalidCommand;
     bool discarding_ = false;           // dropping the rest of a rejected spooled file
+    bool file_open_ = false;            // a spooled file has begun and its last record has not come
+    uint8_t intervention_ = 0;          // the intervention code last reported to the host (0: ready)
     uint64_t records_ = 0, jobs_ = 0, errors_ = 0;
 };
 
