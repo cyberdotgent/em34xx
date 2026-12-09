@@ -238,6 +238,8 @@ private:
         void strobe(uint8_t data) override { if (target) target->strobe(data); }
         void init() override { if (target) target->init(); }
         ParallelStatus status() const override { return target ? target->status() : ParallelStatus{}; }
+        bool set_condition(PrinterCondition c) override { return target && target->set_condition(c); }
+        PrinterCondition condition() const override { return target ? target->condition() : PrinterCondition::Ready; }
     } parallel_;
     PlaceholderDisplay fallback_display_{640, 400};
     LoggingKeyboard fallback_keyboard_;

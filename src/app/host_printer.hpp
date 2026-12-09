@@ -3,12 +3,14 @@
 // takes IBM Proprinter commands (src/pcl, docs/pcl.md). Every byte the
 // terminal strobes goes to the output tray's recorder (docs/output-tray.md),
 // to the printer when pages are wanted now (a PageSink: finished pages), and
-// optionally to a raw capture file. Always on line, ready and with paper.
+// optionally to a raw capture file. On line, ready and with paper unless the
+// monitor's `printer` command puts it in another condition.
 #pragma once
 
 #include "machine/peripherals.hpp"
 #include "pcl/printer.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -73,6 +75,8 @@ public:
     void strobe(uint8_t data) override;
     void init() override;
     ParallelStatus status() const override;
+    bool set_condition(PrinterCondition c) override;
+    PrinterCondition condition() const override { return PrinterCondition(condition_.load()); }
 
 private:
     pcl::Printer printer_;
@@ -80,6 +84,7 @@ private:
     JobRecorder* recorder_;
     std::FILE* capture_ = nullptr;
     unsigned long long bytes_ = 0;
+    std::atomic<int> condition_{int(PrinterCondition::Ready)};
 };
 
 } // namespace em34xx

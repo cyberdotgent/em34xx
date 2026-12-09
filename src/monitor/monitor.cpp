@@ -381,6 +381,7 @@ void Monitor::register_commands() {
     add("speed", {}, "[percent|max]", "show or set emulation speed", [this](A a) { return cmd_speed(a); });
     add("screenshot", {}, "file.bmp|file.ppm [raw]", "save the display (aspect-corrected unless raw)", [this](A a) { return cmd_screenshot(a); });
     add("twinax", {}, "status|send f/a ...|recv|print addr file", "inspect or drive the Twinax line; print queues SCS for a printer station (wsc)", [this](A a) { return cmd_twinax(a); });
+    add("printer", {}, "[ready|paper-out|offline|error]", "show or set the condition of the printer on the parallel port", [this](A a) { return cmd_printer(a); });
     add("connect", {}, "host[:port] [tls] [station n] [device name] [type t] [opt val]",
         "attach the TN5250 bridge: plug the controller in once the session is up", [this](A a) { return cmd_connect(a); });
     add("disconnect", {}, "[station]", "close the TN5250 session(s): the controller leaves the line until the next connect or reset",
@@ -972,6 +973,42 @@ bool Monitor::cmd_eeprom(const std::vector<std::string>& a) {
             err = "usage: eeprom [dump|save [file]|set addr byte]";
             return false;
         }
+        return true;
+    });
+    if (!ok) return fail(err);
+    out(text);
+    return true;
+}
+
+bool Monitor::cmd_printer(const std::vector<std::string>& a) {
+    if (a.size() > 2) return fail("usage: printer [ready|paper-out|offline|error]");
+    std::string err, text;
+    const bool ok = emu_.with_machine([&](Machine& m) {
+        ParallelDevice* d = m.parallel_device();
+        if (!d) {
+            err = "no printer on the parallel port";
+            return false;
+        }
+        if (a.size() == 2) {
+            const std::string want = to_lower(a[1]);
+            bool found = false;
+            for (PrinterCondition c : {PrinterCondition::Ready, PrinterCondition::PaperOut, PrinterCondition::Offline,
+                                       PrinterCondition::Error}) {
+                if (want != printer_condition_name(c)) continue;
+                found = true;
+                if (!d->set_condition(c)) {
+                    err = "this printer cannot be put in another condition";
+                    return false;
+                }
+            }
+            if (!found) {
+                err = "usage: printer [ready|paper-out|offline|error]";
+                return false;
+            }
+        }
+        const ParallelStatus s = d->status();
+        text = format("printer %s: BUSY %d, PE %d, SELECT %d, nERROR %s\n", printer_condition_name(d->condition()),
+                      int(s.busy), int(s.paper_end), int(s.selected), s.error ? "asserted" : "high");
         return true;
     });
     if (!ok) return fail(err);

@@ -46,6 +46,35 @@ TEST_CASE("host printer: on line and ready; a form feed prints a page") {
     CHECK(inked(sink.pages[0]));
 }
 
+TEST_CASE("host printer: out of paper, off line or in error, it says so on the status lines") {
+    em34xx::HostPrinter printer(nullptr);
+    using C = em34xx::PrinterCondition;
+    CHECK(printer.condition() == C::Ready);
+    REQUIRE(printer.set_condition(C::PaperOut));
+    em34xx::ParallelStatus s = printer.status();
+    CHECK(s.paper_end);
+    CHECK(s.busy);
+    CHECK(s.error);
+    CHECK_FALSE(s.selected);
+    REQUIRE(printer.set_condition(C::Offline));
+    s = printer.status();
+    CHECK_FALSE(s.paper_end);
+    CHECK(s.busy);
+    CHECK(s.error);
+    CHECK_FALSE(s.selected);
+    REQUIRE(printer.set_condition(C::Error));
+    s = printer.status();
+    CHECK(s.busy);
+    CHECK(s.error);
+    CHECK(s.selected);
+    REQUIRE(printer.set_condition(C::Ready));
+    s = printer.status();
+    CHECK_FALSE(s.busy);
+    CHECK_FALSE(s.error);
+    CHECK(s.selected);
+    CHECK_FALSE(s.paper_end);
+}
+
 TEST_CASE("host printer: a page still in the printer comes out when it goes") {
     Pages sink;
     {

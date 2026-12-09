@@ -133,6 +133,20 @@ struct ParallelStatus {
     bool error = true;        // nERROR asserted
 };
 
+// What the printer's operator panel would show, for testing what the
+// terminal does with a printer that needs attention.
+enum class PrinterCondition { Ready, PaperOut, Offline, Error };
+
+inline const char* printer_condition_name(PrinterCondition c) {
+    switch (c) {
+    case PrinterCondition::Ready: return "ready";
+    case PrinterCondition::PaperOut: return "paper-out";
+    case PrinterCondition::Offline: return "offline";
+    case PrinterCondition::Error: return "error";
+    }
+    return "?";
+}
+
 // What is plugged into a terminal's parallel printer port. Calls come from
 // the emulation thread with the machine lock held: a device must not block
 // (queue the work, and report BUSY while it cannot take more).
@@ -144,6 +158,13 @@ public:
     // An nINIT pulse: the printer resets.
     virtual void init() = 0;
     virtual ParallelStatus status() const = 0;
+    // Put the printer in a condition (monitor `printer`); false when this
+    // device cannot be.
+    virtual bool set_condition(PrinterCondition c) {
+        (void)c;
+        return false;
+    }
+    virtual PrinterCondition condition() const { return PrinterCondition::Ready; }
 };
 
 // Non-volatile storage of a unit (e.g. a setup EEPROM) that the monitor can
