@@ -408,8 +408,6 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     [_startupProfile.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
     _tlsMin = popup(tls_version_items(""), self, @selector(changed:));
     _burn = popup({"Off", "Slow", "Fast", "Hyper"}, self, @selector(changed:));
-    NSTextField* burnNote = small_label(@"How fast the picture wears the tube. View > Burn-in > Replace CRT fits a new one.");
-    NSTextField* tlsNote = small_label(@"For profiles that set none; applies at the next connection.");
     NSButton* roms = push_button(@"ROM Images…", self, @selector(roms:));
     NSTextField* folder = small_label(ns(_dirs->root()));
     folder.selectable = YES;
@@ -420,18 +418,12 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     NSGridView* g = form(@[
         @[ label(@"Startup:"), hstack(@[ _startup, _startupProfile ]) ],
         @[ label(@"Minimum TLS version:"), _tlsMin ],
-        @[ empty(), tlsNote ],
         @[ label(@"Screen burn-in:"), _burn ],
-        @[ empty(), burnNote ],
         @[ label(@"ROM images:"), roms ],
         @[ label(@"User folder:"), vstack(@[ folder, show ], 4) ],
     ]);
-    [g rowAtIndex:2].topPadding = -4;
-    [g rowAtIndex:4].topPadding = -4;
-    [g rowAtIndex:5].topPadding = 8;
-    NSTextField* note = small_label(@"Settings, ROM images, the keymap and the connection profiles are kept in "
-                                    @"the user folder.");
-    set_content(_window, vstack(@[ g, note ], 14));
+    [g rowAtIndex:3].topPadding = 8;
+    set_content(_window, g);
 }
 
 - (void)load {

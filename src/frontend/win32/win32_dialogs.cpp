@@ -277,7 +277,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) combo_add(dlg, IDC_SET_BURN, label);
         combo_set_sel(dlg, IDC_SET_BURN, int(d->s.burn_in));
-        set_text(dlg, IDC_SET_FOLDER, "Settings, ROMs, keymap and profiles are kept in " + d->dirs->root());
+        set_text(dlg, IDC_SET_FOLDER, "User folder: " + d->dirs->root());
         return TRUE;
     }
     case WM_COMMAND: {

@@ -271,7 +271,7 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
 
     auto* files = new QGroupBox(QStringLiteral("Files"), dlg.get());
     auto* fl = new QVBoxLayout(files);
-    auto* where = plain_label(qs("Settings, ROMs, keymap and profiles are kept in " + dirs.root()), files);
+    auto* where = plain_label(qs("User folder: " + dirs.root()), files);
     where->setWordWrap(true);
     where->setTextInteractionFlags(Qt::TextSelectableByMouse);
     fl->addWidget(where);
