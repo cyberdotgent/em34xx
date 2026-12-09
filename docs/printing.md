@@ -170,7 +170,8 @@ The controller (`wsc::PrinterStationPort`) works as a real one does:
 What the printer's condition does (the monitor's `printer` command, a 3477
 set to 5219, local controller and OS/400 V5R2 over TN5250, observed
 2026-12-09; a 3487 set to LaserJet III reports the same on the local
-controller, observed the same day, docs/bringup-3486.md):
+controller, with Printer Emulation 5256 or 3812-SCS, observed the same
+day, docs/bringup-3486.md):
 
 | Printer | Terminal's poll byte 2 | Host |
 | --- | --- | --- |
@@ -326,7 +327,8 @@ Open:
   (busy, paper out, off line: the controller reports them, but
   `HostPrinter` never raises them unless the monitor's `printer` command
   says so); what the 3486 reports for each printer condition (the 3477 and
-  the 3487 tried); whether any terminal raises Cancel, not ready or graphic
+  the 3487 tried; the complete 3486 image was not at hand); what the
+  3487's 3812-SCS emulation changes (nothing, for plain listings); whether any terminal raises Cancel, not ready or graphic
   check; host fonts for the live printer: the output tray's
   preview and printing use the host's fonts in all three GUIs, but pages
   rendered while printing (`--printer-pages`) use the built-in fallback.
