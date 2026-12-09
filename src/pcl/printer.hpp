@@ -63,8 +63,8 @@ public:
     // Processing is synchronous, so the port never has to hold off data.
     bool busy() const { return false; }
 
-    // The paper a Proprinter feeds: continuous forms 14 inches wide and 11
-    // long, 13.6 inches of print line (4247 guide, Proprinter III XL
+    // The paper a Proprinter feeds: continuous forms 14 7/8 inches wide with
+    // the tractor strips and 11 long, 13.6 inches of print line (4247 guide, Proprinter III XL
     // emulation; docs/pcl.md, "Proprinter commands"). Not a PCL page size.
     static constexpr int kFanfoldPaper = 1000;
     // The paper loaded: an ESC & l # A code or kFanfoldPaper.

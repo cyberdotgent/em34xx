@@ -609,8 +609,10 @@ line: 13.6"", IBM 4247 specification sheet), a right margin of "136
 (default)" columns at 10 cpi, prints its test on "full-width [14 in.
 (355.6 mm)] forms", and Set Initial Conditions chooses 11 or 12 inch forms
 (4247 guide, pp. 117-118, 210) (documented). So when the stream starts
-speaking Proprinter on a blank page, the printer loads fanfold 14 inches
-wide and 11 long (`Printer::kFanfoldPaper`), portrait, with no top or
+speaking Proprinter on a blank page, the printer loads fanfold 14 7/8
+inches wide (the common stock with its tractor strips; the virtual1403
+project's sample page is that size, observed) and 11 long
+(`Printer::kFanfoldPaper`), portrait, with no top or
 bottom band: 66 lines at 6 an inch, the 13.6 inch line centred
 (hypothesis: where the line sits on the form). A page with marks keeps its
 paper; `ESC E` and the UEL load Letter again. The page comes out wider than

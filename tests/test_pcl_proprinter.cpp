@@ -58,10 +58,10 @@ int black_pixels(const pcl::Page& page, int x0, int y0, int x1, int y1) {
 }
 
 // A Proprinter stream is printed on fanfold (pcl::Printer::kFanfoldPaper,
-// 14 x 11 inches): the logical page starts 60 dots from the sheet's left
+// 14 7/8 x 11 inches): the logical page starts 191 dots from the sheet's left
 // edge and at its top, so the first base line is 3/4 of a 1/6 inch line
 // down (37.5 dots).
-constexpr int L = 60;
+constexpr int L = 191;
 
 int black_pixels(const pcl::Page& page) { return black_pixels(page, 0, 0, page.width, page.height); }
 
@@ -101,8 +101,9 @@ TEST_CASE("proprinter: the 3477 initialisation and a job print the job alone") {
     h.printer.flush();
     REQUIRE(h.pages.size() == 1);
     const pcl::Page& page = h.pages[0];
-    CHECK(page.width == 4200);  // 14 x 11 inch fanfold
+    CHECK(page.width == 4463);  // 14 7/8 x 11 inch fanfold
     CHECK(page.height == 3300);
+    CHECK(page.fanfold);
     // Double wide (ESC W 1) condensed (SI): 300 / (120 / 7) * 2 = 35 dots a
     // character. Base lines at 38 and 18/72 inch (75 dots) below.
     const int first = black_pixels(page, L, 0, L + 11 * 35, 45);

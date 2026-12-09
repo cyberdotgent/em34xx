@@ -34,9 +34,10 @@ constexpr Paper kPapers[] = {
     {81, "COM-10", 1237, 2850, 75, 60},
     {90, "DL", 1299, 2598, 71, 59},
     {91, "C5", 1913, 2704, 71, 59},
-    // Fanfold for Proprinter mode: 14 x 11 inches, the 13.6 inch print
-    // line centred on it (hypothesis: where the line sits on the form).
-    {Printer::kFanfoldPaper, "Fanfold", 4200, 3300, 60, 60},
+    // Fanfold for Proprinter mode: 14 7/8 x 11 inches with the tractor
+    // strips, the 13.6 inch print line centred on it (hypothesis: where the
+    // line sits on the form).
+    {Printer::kFanfoldPaper, "Fanfold", 4463, 3300, 191, 191},
 };
 
 const Paper& paper(int code) {
@@ -661,6 +662,7 @@ void Printer::eject() {
     page.height = p.length;
     page.copies = env_.copies;
     page.orientation = env_.orientation;
+    page.fanfold = continuous_form();
     if (sheet_.empty())
         page.pixels.assign(static_cast<size_t>(p.width) * p.length, 255);
     else

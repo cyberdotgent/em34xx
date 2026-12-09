@@ -22,6 +22,9 @@ struct Page {
     // landscape. An orientation change ejects the page first, so one page
     // has one orientation.
     int orientation = 0;
+    // Continuous forms (Printer::kFanfoldPaper): what a front end may draw
+    // as listing paper (src/tray/paper.hpp).
+    bool fanfold = false;
     std::vector<uint8_t> pixels;
 
     uint8_t at(int x, int y) const { return pixels[static_cast<size_t>(y) * width + x]; }
