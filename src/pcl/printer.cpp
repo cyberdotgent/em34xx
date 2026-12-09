@@ -638,6 +638,7 @@ void Printer::eject() {
     page.width = p.width;
     page.height = p.length;
     page.copies = env_.copies;
+    page.orientation = env_.orientation;
     if (sheet_.empty())
         page.pixels.assign(static_cast<size_t>(p.width) * p.length, 255);
     else

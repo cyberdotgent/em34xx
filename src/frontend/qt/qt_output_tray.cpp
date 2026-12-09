@@ -18,6 +18,7 @@
 #include <QImage>
 #include <QKeySequence>
 #include <QLabel>
+#include <QPageLayout>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
@@ -312,11 +313,6 @@ private:
                                               : QStringLiteral("Print %1 Printouts").arg(ids.size()));
         if (dialog.exec() != QDialog::Accepted) return;
         QPainter painter;
-        if (!painter.begin(&printer)) {
-            error_box(this, "The printer could not be started.");
-            return;
-        }
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
         bool first = true;
         // Oldest first: the order they were printed in.
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
@@ -327,7 +323,19 @@ private:
                 break;
             }
             for (const pcl::Page& page : pages) {
-                if (!first) printer.newPage();
+                // Pages are upright (TrayPreview::render): each asks for its
+                // own orientation, so a PDF gets landscape pages the right
+                // way up. A change takes effect on the next page.
+                printer.setPageOrientation(is_landscape(page) ? QPageLayout::Landscape : QPageLayout::Portrait);
+                if (first) {
+                    if (!painter.begin(&printer)) {
+                        error_box(this, "The printer could not be started.");
+                        return;
+                    }
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+                } else {
+                    printer.newPage();
+                }
                 first = false;
                 const QImage img = page_image(page);
                 const QRect area = painter.viewport();
@@ -336,7 +344,7 @@ private:
                 painter.drawImage(QRect(area.topLeft(), size), img);
             }
         }
-        painter.end();
+        if (!first) painter.end();
     }
 
     Application& app_;

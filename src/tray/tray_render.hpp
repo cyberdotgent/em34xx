@@ -47,6 +47,14 @@ GreyImage scale_page(const pcl::Page& page, int max_width, int max_height);
 // by their usual shape.
 std::string job_title(const uint8_t* bytes, size_t size);
 
+// `page` turned so that its contents read upright, as a screen or a print
+// dialog shows them: a landscape page comes out wider than tall. The sheet
+// a printer ejects is portrait whatever its contents (pcl/page.hpp).
+pcl::Page upright(pcl::Page page);
+
+// Whether a page, once upright, is printed in landscape.
+inline bool is_landscape(const pcl::Page& p) { return p.width > p.height; }
+
 // Paper size of a page in inches (for a print dialog).
 inline double page_width_inches(const pcl::Page& p) { return p.dpi ? double(p.width) / p.dpi : 0; }
 inline double page_height_inches(const pcl::Page& p) { return p.dpi ? double(p.height) / p.dpi : 0; }

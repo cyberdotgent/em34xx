@@ -45,6 +45,32 @@ size_t first_mark(const uint8_t* bytes, size_t size, const uint8_t* setup, size_
     return size;
 }
 
+pcl::Page upright(pcl::Page page) {
+    const int w = page.width, h = page.height;
+    if (page.orientation == 0 || w <= 0 || h <= 0 || page.pixels.size() < size_t(w) * size_t(h)) return page;
+    // Where the printer put logical (x, y) on the sheet (pcl::Printer::
+    // logical_to_sheet), read back: 1 runs up the sheet, so the sheet turns
+    // a quarter clockwise; 3 a quarter anticlockwise; 2 a half turn.
+    const bool quarter = page.orientation == 1 || page.orientation == 3;
+    const int ow = quarter ? h : w, oh = quarter ? w : h;
+    std::vector<uint8_t> out(size_t(ow) * size_t(oh));
+    for (int y = 0; y < oh; ++y)
+        for (int x = 0; x < ow; ++x) {
+            int sx, sy;
+            switch (page.orientation) {
+            case 1: sx = y; sy = h - 1 - x; break;
+            case 2: sx = w - 1 - x; sy = h - 1 - y; break;
+            default: sx = w - 1 - y; sy = x; break;
+            }
+            out[size_t(y) * size_t(ow) + size_t(x)] = page.pixels[size_t(sy) * size_t(w) + size_t(sx)];
+        }
+    page.width = ow;
+    page.height = oh;
+    page.pixels.swap(out);
+    page.orientation = 0;
+    return page;
+}
+
 GreyImage scale_page(const pcl::Page& page, int max_width, int max_height) {
     GreyImage out;
     if (page.width <= 0 || page.height <= 0 || max_width <= 0 || max_height <= 0) return out;

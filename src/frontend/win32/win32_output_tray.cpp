@@ -730,9 +730,14 @@ void TrayWindow::print() {
     if (StartDocW(dc, &di) <= 0) {
         error = "The printer could not be started.";
     } else {
-        const int area_w = GetDeviceCaps(dc, HORZRES), area_h = GetDeviceCaps(dc, VERTRES);
-        SetStretchBltMode(dc, HALFTONE);
-        SetBrushOrgEx(dc, 0, 0, nullptr);
+        // Pages are upright (TrayPreview::render): each page asks for its own
+        // orientation (ResetDC between pages), so Microsoft Print to PDF
+        // gives landscape pages the right way up.
+        DEVMODEW* dm = devmode_ ? static_cast<DEVMODEW*>(GlobalLock(devmode_)) : nullptr;
+        if (dm && !(dm->dmFields & DM_ORIENTATION)) {
+            GlobalUnlock(devmode_);
+            dm = nullptr;
+        }
         bool ok = true;
         // Oldest first: the order they were printed in (the list is newest first).
         for (auto it = ids.rbegin(); ok && it != ids.rend(); ++it) {
@@ -743,11 +748,19 @@ void TrayWindow::print() {
             }
             for (const pcl::Page& page : pages) {
                 if (page.width <= 0 || page.height <= 0) continue;
+                const short want = is_landscape(page) ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
+                if (dm && dm->dmOrientation != want) {
+                    dm->dmOrientation = want;
+                    ResetDCW(dc, dm);
+                }
                 if (StartPage(dc) <= 0) {
                     error = "The printer did not accept a page.";
                     ok = false;
                     break;
                 }
+                const int area_w = GetDeviceCaps(dc, HORZRES), area_h = GetDeviceCaps(dc, VERTRES);
+                SetStretchBltMode(dc, HALFTONE);
+                SetBrushOrgEx(dc, 0, 0, nullptr);
                 const double scale = std::min(double(area_w) / page.width, double(area_h) / page.height);
                 const int w = std::max(1, int(page.width * scale)), h = std::max(1, int(page.height * scale));
                 const std::vector<uint8_t> rows = dib_rows(page.pixels.data(), page.width, page.height);
@@ -763,6 +776,7 @@ void TrayWindow::print() {
         }
         // What was printed before a failure is kept (as the Qt window does).
         EndDoc(dc);
+        if (dm) GlobalUnlock(devmode_);
     }
     DeleteDC(dc);
     SetCursor(old_cursor);

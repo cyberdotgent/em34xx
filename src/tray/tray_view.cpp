@@ -103,6 +103,7 @@ bool TrayPreview::render(const OutputTray& tray, const std::string& id, pcl::Fon
     uint64_t setup = 0;
     if (!tray.read_output(id, bytes, setup, error)) return false;
     pages = render_job(bytes, size_t(setup), fonts);
+    for (pcl::Page& p : pages) p = upright(std::move(p));
     return true;
 }
 

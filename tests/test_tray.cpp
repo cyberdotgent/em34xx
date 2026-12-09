@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -187,6 +188,40 @@ TEST_CASE("tray: a page scaled for a preview keeps its aspect and its ink") {
     CHECK(img.pixels[size_t(100) * img.width + 100] == 255);
     const GreyImage same = scale_page(p, 10000, 10000);  // never scaled up
     CHECK(same.width == 2550);
+}
+
+// Where the first ink of a page is: the top-left corner of its bounding box.
+static void first_ink(const pcl::Page& p, int& x0, int& y0) {
+    x0 = p.width;
+    y0 = p.height;
+    for (int y = 0; y < p.height; ++y)
+        for (int x = 0; x < p.width; ++x)
+            if (p.at(x, y) == 0) {
+                x0 = std::min(x0, x);
+                y0 = std::min(y0, y);
+            }
+}
+
+TEST_CASE("tray: a page is turned upright for the screen and the print dialog") {
+    // Text at the top left of the logical page, in each orientation: once
+    // upright, landscape pages are wider than tall and the text is at the
+    // top left again.
+    for (int o = 0; o < 4; ++o) {
+        const std::string job = "\x1b&l" + std::to_string(o) + "OHELLO\f";
+        auto pages = render_job(bytes(job), 0, nullptr);
+        REQUIRE(pages.size() == 1);
+        CHECK(pages[0].orientation == o);
+        CHECK(pages[0].width < pages[0].height);       // the sheet as it leaves the printer
+        const pcl::Page up = upright(pages[0]);
+        CHECK(up.orientation == 0);
+        CHECK(is_landscape(up) == (o == 1 || o == 3));
+        CHECK(black(up) == black(pages[0]));
+        int x0, y0;
+        first_ink(up, x0, y0);
+        INFO("orientation " << o);
+        CHECK(x0 < up.width / 4);
+        CHECK(y0 < up.height / 4);
+    }
 }
 
 TEST_CASE("tray: titles come from the job's text, not its printer commands") {

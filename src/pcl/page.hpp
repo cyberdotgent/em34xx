@@ -17,6 +17,11 @@ struct Page {
     int height = 0;  // pixels
     int dpi = 300;
     int copies = 1;  // ESC & l # X in effect when the page was ejected
+    // ESC & l # O of the contents when the page was ejected: 0 portrait,
+    // 1 landscape (text runs up the sheet), 2 reverse portrait, 3 reverse
+    // landscape. An orientation change ejects the page first, so one page
+    // has one orientation.
+    int orientation = 0;
     std::vector<uint8_t> pixels;
 
     uint8_t at(int x, int y) const { return pixels[static_cast<size_t>(y) * width + x]; }

@@ -87,6 +87,15 @@ SDL/headless builds share it.
   pages (`pcl::Page`); `scale_page()` makes a picture of a page for the
   screen. For printing, a front end draws the 300 dpi pages to the host
   printer's pages (`page_width_inches()`).
+- Orientation: the printer ejects portrait sheets whatever their contents,
+  as a LaserJet does, and records the `ESC & l # O` of each page
+  (`pcl::Page::orientation`). `TrayPreview::render` turns every page
+  upright (`upright()`), so a landscape listing (OS/400 asks for
+  reverse landscape, 3) reads the right way up on screen, and a print
+  dialog is asked for landscape paper (`is_landscape()`), so Save as PDF
+  gives landscape pages. Qt and Win32 set it page by page; Cocoa sets the
+  print operation's orientation from the first page, and a page of the
+  other orientation is fitted, smaller.
 - The host's fonts: the front end passes its `pcl::FontProvider` to
   `TrayPreview` and to printing; without one the printer's built-in
   fallback is used (below).

@@ -745,6 +745,7 @@ std::string tray_owner(const std::string& dir) {
         if (!_tray || ids.empty()) return;
         std::vector<PrintPage> sheets;
         std::string title;
+        bool landscape = false;  // the first page's: the panel starts in it
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
             std::string error;
@@ -752,7 +753,10 @@ std::string tray_owner(const std::string& dir) {
                 error_alert(_win, "Cannot print the printout", error);
                 return;
             }
-            for (const pcl::Page& page : pages) sheets.push_back(pack_page(page));
+            for (const pcl::Page& page : pages) {
+                if (sheets.empty()) landscape = is_landscape(page);
+                sheets.push_back(pack_page(page));
+            }
             TrayJob job;
             if (ids.size() == 1 && _tray->find(*it, job)) title = job.title;
         }
@@ -769,6 +773,10 @@ std::string tray_owner(const std::string& dir) {
         info.bottomMargin = 0;
         info.horizontallyCentered = NO;
         info.verticallyCentered = NO;
+        // Pages are upright (TrayPreview::render); a landscape printout asks
+        // for landscape paper, so Save as PDF gives landscape pages. One
+        // operation has one orientation: a page of the other fits, smaller.
+        info.orientation = landscape ? NSPaperOrientationLandscape : NSPaperOrientationPortrait;
         NSPrintOperation* op = [NSPrintOperation printOperationWithView:view printInfo:info];
         op.jobTitle = title.empty() ? (ids.size() == 1 ? @"em34xx printout" : @"em34xx printouts") : ns(title);
         op.showsPrintPanel = YES;
