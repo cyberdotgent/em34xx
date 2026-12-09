@@ -36,7 +36,11 @@ exits is printed then.
 
 None of them leaves the port empty: the terminal sees no printer. The GUI
 front ends keep jobs in an output tray per profile and print them through
-the host's print dialog ([output-tray.md](output-tray.md)).
+the host's print dialog ([output-tray.md](output-tray.md)). Proprinter
+output is on continuous forms, 14 7/8 inches wide, shown on plain, green
+bar or blue bar listing paper; each printer session's paper and host fonts
+are its Printer Settings in the profile (output-tray.md, "Paper" and
+"Fonts").
 
 To print without an IBM i host, use the local controller
 ([twinax-bridge.md](twinax-bridge.md), "The controller without a host
@@ -153,7 +157,7 @@ automatic cut sheet feed.
 
 | Terminal | Port | Prints |
 | --- | --- | --- |
-| 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed); from IBM i over TN5250 as a 5219 |
+| 3477-FG | `20030-20031` ([bringup-3477.md](bringup-3477.md), "Printer port") | yes: Display-Printer mode sends IBM Proprinter commands and ASCII text (observed); from IBM i over TN5250 as a 5219, on wide fanfold paper |
 | 3477-FC | same | not tried |
 | 3487 | same ([bringup-3486.md](bringup-3486.md), "Printer port") | yes, with printer type LaserJet III: PCL 5 (observed), also from IBM i over TN5250; the other printer types are not supported (one printer, README.md "Roadmap") |
 | 3486 | same | yes, with printer type LaserJet III: PCL 5 from IBM i over TN5250 (observed, firmware `54G0011`); columns line up with Characters per inch at System |
@@ -169,8 +173,10 @@ Open:
   is clipped at the right; set to 12 it sends `ESC &k10H ESC (s12H` and
   most of the line fits (observed, 2026-12-01). Set to System it follows
   the host's pitch (13.3 an inch for the landscape `DSPLIB` listing, 10 for
-  the test job below) and the whole line fits (observed, 2026-12-01). The 3477 prints double width
-  condensed (8.57 an inch), wrapped; its setup is not looked at yet.
+  the test job below) and the whole line fits (observed, 2026-12-01). The 3477
+  (Proprinter) prints on 14 7/8-inch fanfold paper, as the wide-carriage
+  printers it drives did, and a 132-column listing fits on the line
+  (observed, 2026-12-09).
 - Columns of that listing do not line up on the 3487, and this is the
   firmware's own behaviour, not an emulation fault (2026-12-01). The host
   places columns with absolute moves (`34 C0 nn`). The 3487 (LaserJet III,

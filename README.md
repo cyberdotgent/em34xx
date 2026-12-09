@@ -44,6 +44,11 @@ contains no code or data from the ROMs.
   one, the server assigns it.
 - The toolbar has Disconnect/Reconnect, Reboot, Attn, SysRq, Reset and Setup.
 - The status bar shows each session's state and TLS lock.
+- **View > Output Tray** keeps what a printer session printed, per
+  profile: a preview, and printing through the system's print dialog
+  (which can also save a PDF). **Printer Settings** in the connection
+  settings sets a printer session's paper (plain, green bar or blue bar
+  listing paper under Proprinter output) and fonts.
 
 Settings, ROMs, profiles and the keymap live in `%APPDATA%\em34xx`. More in
 [docs/frontend-win32.md](docs/frontend-win32.md).
@@ -123,7 +128,7 @@ controller [docs/bringup-3483.md](docs/bringup-3483.md) and
 
 ## Roadmap
 
-- **v0.5, 5250 printing** (in progress). The terminal's printer port
+- **v0.5, 5250 printing.** The terminal's printer port
   drives a built-in printer: one type, a LaserJet III that also takes IBM
   Proprinter commands, with the host's fonts. 5250 printer sessions over
   TN5250 print on the 3477, 3486 and 3487. The terminals' other printer
