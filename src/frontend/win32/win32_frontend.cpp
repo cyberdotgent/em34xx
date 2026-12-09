@@ -1146,6 +1146,12 @@ void Win32Frontend::edit_connection() {
     same_terminal.variant = p.variant;
     same_terminal.phosphor = p.phosphor;
     same_terminal.crt = p.crt;
+    // Printer settings only change how the output tray shows printouts.
+    bool printer_changed = false;
+    for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
+        printer_changed = printer_changed || same_terminal.sessions[i].printer != p.sessions[i].printer;
+        same_terminal.sessions[i].printer = p.sessions[i].printer;
+    }
     const bool connection_changed = same_terminal != p;
     const bool was_connected = connected();
     const ModelSwitch switched = switch_model(p);
@@ -1161,6 +1167,7 @@ void Win32Frontend::edit_connection() {
         cur_.p = p;
         cur_.modified = true;
     }
+    if (printer_changed) refresh_output_tray();
     // A rebuilt terminal lost its sessions; changed sessions reconnect.
     if (was_connected && (rebuilt || connection_changed)) connect_profile(cur_.p, false);
     update_ui_state();
@@ -1494,7 +1501,8 @@ void Win32Frontend::command(int id) {
     case ID_VIEW_BURN_REPLACE: replace_tube(); break;
     case ID_VIEW_OUTPUT_TRAY:
         release_keys();
-        show_output_tray(launch_.instance, h, *app_);
+        show_output_tray(launch_.instance, h, *app_,
+                         [this](const std::string& source) { return cur_.p.printer_for(source); });
         return;   // the tray window keeps the focus
     case ID_TERM_ATTN: terminal_key("attn"); break;
     case ID_TERM_SYSRQ: terminal_key("sysrq"); break;

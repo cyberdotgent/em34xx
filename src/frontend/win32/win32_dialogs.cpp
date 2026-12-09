@@ -4,6 +4,9 @@
 #include "frontend/win32/resource.h"
 #include "em34xx_version.h"
 #include "models/model.hpp"
+#include "pcl/font.hpp"
+#include "tray/host_fonts.hpp"
+#include "tray/paper.hpp"
 #include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
@@ -14,6 +17,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -541,6 +545,138 @@ INT_PTR CALLBACK tls_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Printer settings
+
+namespace {
+
+struct PrinterDlg {
+    ProfilePrinter p;
+    size_t session;
+    bool laserjet;
+};
+
+constexpr uint16_t kPrinterFaces[] = {pcl::kCourier, pcl::kLinePrinter, pcl::kCgTimes, pcl::kUnivers};
+
+std::string& printer_font(ProfilePrinter& p, uint16_t t) {
+    return t == pcl::kLinePrinter ? p.line_printer : t == pcl::kCgTimes ? p.cg_times : t == pcl::kUnivers ? p.univers : p.courier;
+}
+
+int CALLBACK collect_family(const LOGFONTW* lf, const TEXTMETRICW*, DWORD, LPARAM lp) {
+    if (lf->lfFaceName[0] != L'@')   // not the vertical twin of a CJK font
+        reinterpret_cast<std::set<std::wstring>*>(lp)->insert(lf->lfFaceName);
+    return 1;
+}
+
+// The font families Windows has, sorted.
+std::set<std::wstring> host_families() {
+    std::set<std::wstring> out;
+    HDC dc = GetDC(nullptr);
+    LOGFONTW lf;
+    ZeroMemory(&lf, sizeof lf);
+    lf.lfCharSet = DEFAULT_CHARSET;
+    EnumFontFamiliesExW(dc, &lf, collect_family, reinterpret_cast<LPARAM>(&out), 0);
+    ReleaseDC(nullptr, dc);
+    return out;
+}
+
+INT_PTR CALLBACK printer_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_INITDIALOG: {
+        PrinterDlg* d = init_dialog_data<PrinterDlg>(dlg, lp);
+        SetWindowTextW(dlg, widen(format("Printer Settings: Session %zu", d->session + 1)).c_str());
+        for (PaperStyle st : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar})
+            combo_add(dlg, IDC_PRN_PAPER, paper_style_label(st));
+        PaperStyle chosen = PaperStyle::Plain;
+        parse_paper_style(d->p.paper, chosen);
+        combo_set_sel(dlg, IDC_PRN_PAPER, int(chosen));
+        const std::set<std::wstring> families = host_families();
+        for (int i = 0; i < 4; ++i) {
+            const int label = IDC_PRN_FONT_LABEL1 + 2 * i, box = IDC_PRN_FONT1 + 2 * i;
+            if (i > 0 && !d->laserjet) {
+                ShowWindow(GetDlgItem(dlg, label), SW_HIDE);
+                ShowWindow(GetDlgItem(dlg, box), SW_HIDE);
+                continue;
+            }
+            const uint16_t t = kPrinterFaces[i];
+            set_text(dlg, label, format("%s font:", laserjet_font_name(t)));
+            // Default first (with the family it stands for), then Windows' families.
+            combo_add(dlg, box, format("Default (%s)", default_host_family(t, FontPlatform::Windows)));
+            for (const std::wstring& f : families)
+                SendDlgItemMessageW(dlg, box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(f.c_str()));
+            combo_set_sel(dlg, box, 0);
+            const std::string& now = printer_font(d->p, t);
+            if (!now.empty()) {
+                const std::wstring w = widen(now);
+                LRESULT at = SendDlgItemMessageW(dlg, box, CB_FINDSTRINGEXACT, WPARAM(0), reinterpret_cast<LPARAM>(w.c_str()));
+                if (at == CB_ERR)   // not installed here
+                    at = SendDlgItemMessageW(dlg, box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(w.c_str()));
+                combo_set_sel(dlg, box, int(at));
+            }
+        }
+        if (!d->laserjet) {
+            // Close the gap the hidden rows leave.
+            RECT r{0, 0, 0, 18 * 3};
+            MapDialogRect(dlg, &r);
+            for (int id : {IDOK, IDCANCEL}) {
+                HWND b = GetDlgItem(dlg, id);
+                RECT br;
+                GetWindowRect(b, &br);
+                MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&br), 2);
+                SetWindowPos(b, nullptr, br.left, br.top - r.bottom, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            }
+            RECT wr;
+            GetWindowRect(dlg, &wr);
+            SetWindowPos(dlg, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top - r.bottom,
+                         SWP_NOMOVE | SWP_NOZORDER);
+        }
+        return TRUE;
+    }
+    case WM_COMMAND: {
+        PrinterDlg* d = dialog_data<PrinterDlg>(dlg);
+        switch (LOWORD(wp)) {
+        case IDOK: {
+            const int paper = combo_sel(dlg, IDC_PRN_PAPER);
+            d->p.paper = paper_style_name(paper == 1   ? PaperStyle::GreenBar
+                                          : paper == 2 ? PaperStyle::BlueBar
+                                                       : PaperStyle::Plain);
+            for (int i = 0; i < (d->laserjet ? 4 : 1); ++i) {
+                const int box = IDC_PRN_FONT1 + 2 * i;
+                const int sel = combo_sel(dlg, box);
+                std::string family;
+                if (sel > 0) {
+                    const LRESULT n = SendDlgItemMessageW(dlg, box, CB_GETLBTEXTLEN, WPARAM(sel), 0);
+                    std::wstring w(size_t(n > 0 ? n : 0) + 1, L'\0');
+                    SendDlgItemMessageW(dlg, box, CB_GETLBTEXT, WPARAM(sel), reinterpret_cast<LPARAM>(&w[0]));
+                    w.resize(size_t(n > 0 ? n : 0));
+                    family = narrow(w);
+                }
+                printer_font(d->p, kPrinterFaces[i]) = family;
+            }
+            EndDialog(dlg, IDOK);
+            return TRUE;
+        }
+        case IDCANCEL:
+            EndDialog(dlg, IDCANCEL);
+            return TRUE;
+        }
+        break;
+    }
+    }
+    return FALSE;
+}
+
+} // namespace
+
+bool printer_settings_dialog(HWND owner, ProfilePrinter& p, size_t session, bool laserjet) {
+    PrinterDlg d{p, session, laserjet};
+    if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_PRINTER), owner, guarded_dialog<printer_proc>,
+                        reinterpret_cast<LPARAM>(&d)) != IDOK)
+        return false;
+    p = d.p;
+    return true;
+}
+
 bool tls_settings_dialog(HWND owner, Profile& p, const AppSettings& s) {
     TlsDlg d{p, &s, nullptr};
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_TLS), owner, guarded_dialog<tls_proc>,
@@ -763,6 +899,8 @@ void profile_update_tls(HWND dlg, ProfileDlg& d) {
         if (d.p.sessions[i].used() && d.p.sessions[i].tls)
             which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
     EnableWindow(GetDlgItem(dlg, IDC_PE_TLS_SETTINGS), !which.empty());
+    // Printer Settings is for a session that can be the printer (twinax units).
+    EnableWindow(GetDlgItem(dlg, IDC_PE_PRINTER_SETTINGS), d.p.session_kind(d.session) != SessionKind::Display);
     set_text(dlg, IDC_PE_TLS_SUMMARY,
              which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(d.p, *d.s) + ".");
 }
@@ -805,6 +943,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             const int sel = TabCtrl_GetCurSel(nh->hwndFrom);
             d->session = sel < 0 ? 0 : size_t(sel);
             profile_show_session(dlg, *d);
+            profile_update_tls(dlg, *d);
             return TRUE;
         }
         break;
@@ -865,6 +1004,13 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             profile_read(dlg, *d, true);
             if (tls_settings_dialog(dlg, d->p, *d->s)) profile_update_tls(dlg, *d);
             return TRUE;
+        case IDC_PE_PRINTER_SETTINGS: {
+            profile_read(dlg, *d, true);
+            const Model* m = find_model(d->p.model);
+            printer_settings_dialog(dlg, d->p.session(d->session).printer, d->session,
+                                    m && m->info().laserjet_printer);
+            return TRUE;
+        }
         case IDOK: {
             if (!profile_read(dlg, *d, false)) return TRUE;
             const std::string why = d->p.validate();

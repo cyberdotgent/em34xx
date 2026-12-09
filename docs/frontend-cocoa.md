@@ -16,7 +16,7 @@ ARC, AppKit, everything built in code: no nib or storyboard):
 | --- | --- |
 | `cocoa_frontend.*` | the app delegate (menus, launch, Finder's open requests, the Dock, quitting), one window controller per terminal (picture, keyboard, toolbar, status bar, profiles and connections, the TLS trust queue) |
 | `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written without a Mac, compiled by CI, not yet run) |
-| `cocoa_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, the trust prompt, the invalid-certificate prompt, Keymap, About |
+| `cocoa_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, Printer Settings, the trust prompt, the invalid-certificate prompt, Keymap, About |
 | `cocoa_util.*` | UTF-8/NSString, sheets run to completion, alerts, Auto Layout helpers, the key code -> HID table, folders, the exception guard |
 | `Info.plist.in` | bundle identity `gent.cyber.em34xx`, the `.em34xx` document type, the local-network usage text, minimum macOS |
 | `res/em34xx.iconset/`, `res/profile.png` | icons drawn by `tools/gen_macos_assets.py` from the em34xxw glyphs (original artwork). The application icon is a ready iconset: 16, 32 and 64 px are em34xxw's own pixel drawings without a plate, 128 px and up its 64 px drawing on the macOS plate. The document icon is a 1024 px master that `sips` scales. `make_icns.cmake` packs both into `.icns` files with `iconutil` |
@@ -299,7 +299,9 @@ and timers keep running meanwhile.
   Trash, Show in Finder. **Move to Trash** is not asked about: the profile
   can be put back from the Trash (em34xxw deletes, after asking).
 - **Profile editor**, **TLS Settings** (Fetch runs off the main thread;
-  the sheet may close first), **name prompt**: as em34xxw's, laid out with
+  the sheet may close first), **Printer Settings** (the selected session's
+  paper and font choices, docs/output-tray.md "Fonts"; enabled for a
+  session that can be the printer), **name prompt**: as em34xxw's, laid out with
   Auto Layout. The sessions are a segmented control (Session 1 ...
   Session N, one per session of the terminal) over one set of fields,
   where em34xxw has tabs.

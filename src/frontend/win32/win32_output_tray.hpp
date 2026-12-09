@@ -8,14 +8,23 @@
 
 #include "frontend/win32/win32_util.hpp"
 
+#include <functional>
+#include <string>
+
 namespace em34xx {
 
 class Application;
+struct ProfilePrinter;
 
 namespace win32 {
 
 // Open the window (or raise it when it is open). `owner`: the main window.
-void show_output_tray(HINSTANCE instance, HWND owner, Application& app);
+// `printer_for` gives a printout's printer settings by its source session
+// (Profile::printer_for of the current profile).
+void show_output_tray(HINSTANCE instance, HWND owner, Application& app,
+                      std::function<ProfilePrinter(const std::string& source)> printer_for);
+// The printer settings changed: an open tray shows its printout again.
+void refresh_output_tray();
 
 // For the message loop: the window's keyboard navigation (IsDialogMessage).
 // True when the message was handled.

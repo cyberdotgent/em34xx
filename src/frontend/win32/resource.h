@@ -66,6 +66,7 @@
 #define IDD_CERT_INVALID        310
 #define IDD_PROFILE_SESSION     311
 #define IDD_OUTPUT_TRAY         312
+#define IDD_PRINTER             313
 
 /* Controls */
 #define IDC_STATIC_TEXT         2000
@@ -104,6 +105,18 @@
 #define IDC_PE_SUBTYPE          2091
 #define IDC_PE_CRT              2092
 #define IDC_PE_SESSIONS         2093
+#define IDC_PE_PRINTER_SETTINGS 2094
+
+/* Printer Settings: the paper, then a label and a list per font */
+#define IDC_PRN_PAPER           2300
+#define IDC_PRN_FONT_LABEL1     2301
+#define IDC_PRN_FONT1           2302
+#define IDC_PRN_FONT_LABEL2     2303
+#define IDC_PRN_FONT2           2304
+#define IDC_PRN_FONT_LABEL3     2305
+#define IDC_PRN_FONT3           2306
+#define IDC_PRN_FONT_LABEL4     2307
+#define IDC_PRN_FONT4           2308
 
 #define IDC_TLS_SYSTEM          2100
 #define IDC_TLS_ANY             2101

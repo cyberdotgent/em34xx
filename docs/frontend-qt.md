@@ -16,7 +16,7 @@ Sources: `src/main_qt.cpp`, `src/frontend/qt/`:
 | File | What |
 | --- | --- |
 | `qt_frontend.*` | launch (command line, display check, user folder, settings, first-start ROM check), the main window, picture, keyboard, profiles and connections, the TLS trust queue, signals and the end of the desktop session |
-| `qt_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, the trust prompt, the invalid-certificate prompt, Keymap and Key Mapping, About, the file association |
+| `qt_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, Printer Settings, the trust prompt, the invalid-certificate prompt, Keymap and Key Mapping, About, the file association |
 | `qt_util.*` | UTF-8/QString, message boxes, the exception guard for menu commands, the user folder, the glyphs, opening files and folders |
 | `qt_keys.*` | native scan code to USB HID usage |
 | `res/` | the icon (`hicolor/`), em34xxw's toolbar and status glyphs as PNGs (`glyphs/`), the document icon, `em34xx.desktop`, the `.em34xx` file type (`em34xx-mime.xml`) and the third-party notices (`notices.txt`) |
@@ -170,7 +170,8 @@ colour within each, each naming its protocol, "IBM 3483-V (3270,
 colour)"; a model without its ROM images is grey and says so; one tab per
 session of the selected terminal over one set of fields, and the tabs
 follow the terminal type), TLS Settings (Fetch on a
-worker thread; the dialog may close first), the name prompt, Untrusted
+worker thread; the dialog may close first), Printer Settings (the selected
+session's paper and fonts, docs/output-tray.md "Fonts"), the name prompt, Untrusted
 Certificate (Stop is the default), Certificate Not Valid (Cancel is the
 default; Connect Anyway only after "I understand the risk..."), Keymap and
 Key Mapping (click the capture box, then press the key; Tab is captured

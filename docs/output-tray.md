@@ -129,6 +129,18 @@ printout looks the same on every machine of that platform.
   letters are sans-serif, though; Nimbus Mono PS (URW, with Ghostscript) is
   the Courier look-alike, on fewer systems.
 
+A session's **Printer Settings** (the profile editor's button next to TLS
+Settings, `[session.printer]` in the profile) can name another family for
+each face (`HostFontChoice`; empty keeps the default above). The dialog
+offers only what the unit can print: Courier, the Proprinter's face, for
+every printer session; Line Printer, CG Times and Univers too where the
+port can drive a LaserJet (`ModelInfo::laserjet_printer`: 3486, 3487 and
+3489; the 3477 is Proprinter only). The output tray looks the settings up
+by a printout's source session (`Profile::printer_for`), so printouts of
+two sessions each keep their own; a printout of an unnamed port gets the
+defaults. Changing them does not reconnect; an open tray shows the printout
+again.
+
 A monospaced face wider than the pitch asked for (Line Printer: 16.67
 characters an inch at 8.5 points) is narrowed to it, never widened.
 

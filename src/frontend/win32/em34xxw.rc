@@ -178,8 +178,9 @@ BEGIN
     // One tab per session of the terminal (ModelInfo::sessions); the page
     // on it (IDD_PROFILE_SESSION) shows the selected one.
     CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 58, 276, 54
-    GROUPBOX        "TLS (for the sessions that use it)", -1, 7, 116, 276, 54
+    GROUPBOX        "TLS and printing (of the selected session)", -1, 7, 116, 276, 54
     LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 130, 260, 18
+    PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 117, 150, 76, 14
     PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 150, 76, 14
     DEFPUSHBUTTON   "Connect", IDOK, 169, 178, 54, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 229, 178, 54, 14
@@ -219,6 +220,26 @@ BEGIN
     COMBOBOX        IDC_TLS_MINVER, 72, 176, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     DEFPUSHBUTTON   "OK", IDOK, 179, 199, 54, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 239, 199, 54, 14
+END
+
+// The font rows past the first are hidden for a unit without a LaserJet.
+IDD_PRINTER DIALOGEX 0, 0, 240, 118
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Printer Settings"
+FONT 8, "MS Shell Dlg", 400, 0, 1
+BEGIN
+    LTEXT           "&Listing paper:", -1, 7, 9, 70, 8
+    COMBOBOX        IDC_PRN_PAPER, 82, 7, 150, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_PRN_FONT_LABEL1, 7, 27, 70, 8
+    COMBOBOX        IDC_PRN_FONT1, 82, 25, 150, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_PRN_FONT_LABEL2, 7, 45, 70, 8
+    COMBOBOX        IDC_PRN_FONT2, 82, 43, 150, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_PRN_FONT_LABEL3, 7, 63, 70, 8
+    COMBOBOX        IDC_PRN_FONT3, 82, 61, 150, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_PRN_FONT_LABEL4, 7, 81, 70, 8
+    COMBOBOX        IDC_PRN_FONT4, 82, 79, 150, 160, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON   "OK", IDOK, 119, 99, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 179, 99, 54, 14
 END
 
 IDD_TRUST DIALOGEX 0, 0, 320, 190

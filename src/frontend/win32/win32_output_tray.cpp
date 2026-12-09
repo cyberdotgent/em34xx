@@ -2,9 +2,11 @@
 #include "frontend/win32/win32_output_tray.hpp"
 
 #include "app/application.hpp"
+#include "app/printer_look.hpp"
 #include "frontend/win32/resource.h"
 #include "frontend/win32/win32_printer_fonts.hpp"
 #include "tray/output_tray.hpp"
+#include "tray/paper.hpp"
 #include "tray/tray_render.hpp"
 #include "tray/tray_view.hpp"
 #include "util/strings.hpp"
@@ -15,6 +17,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
@@ -67,6 +70,48 @@ std::vector<uint8_t> dib_rows(const uint8_t* pixels, int width, int height) {
     return out;
 }
 
+// A 24-bit DIB header for an RgbImage (listing paper, tray/paper.hpp).
+BITMAPINFOHEADER rgb_info(int width, int height) {
+    BITMAPINFOHEADER h;
+    ZeroMemory(&h, sizeof h);
+    h.biSize = sizeof h;
+    h.biWidth = width;
+    h.biHeight = height;
+    h.biPlanes = 1;
+    h.biBitCount = 24;
+    h.biCompression = BI_RGB;
+    return h;
+}
+
+// RGB rows top down -> 24-bit DIB rows: BGR, bottom up, 32-bit aligned.
+std::vector<uint8_t> rgb_dib_rows(const RgbImage& img) {
+    const size_t stride = (size_t(img.width) * 3 + 3) & ~size_t(3);
+    std::vector<uint8_t> out(stride * size_t(img.height), 255);
+    for (int y = 0; y < img.height; ++y) {
+        const uint8_t* src = img.rgb.data() + size_t(y) * size_t(img.width) * 3;
+        uint8_t* dst = out.data() + size_t(img.height - 1 - y) * stride;
+        for (int x = 0; x < img.width; ++x) {
+            dst[x * 3] = src[x * 3 + 2];
+            dst[x * 3 + 1] = src[x * 3 + 1];
+            dst[x * 3 + 2] = src[x * 3];
+        }
+    }
+    return out;
+}
+
+// Draw DIB rows (grey 8-bit or colour 24-bit) stretched to w x h at (0, 0).
+void stretch_rows(HDC dc, int w, int h, int width, int height, const std::vector<uint8_t>& rows, bool colour) {
+    if (colour) {
+        BITMAPINFOHEADER bi = rgb_info(width, height);
+        StretchDIBits(dc, 0, 0, w, h, 0, 0, width, height, rows.data(), reinterpret_cast<BITMAPINFO*>(&bi),
+                      DIB_RGB_COLORS, SRCCOPY);
+    } else {
+        GreyBitmapInfo bi = grey_info(width, height);
+        StretchDIBits(dc, 0, 0, w, h, 0, 0, width, height, rows.data(), reinterpret_cast<BITMAPINFO*>(&bi),
+                      DIB_RGB_COLORS, SRCCOPY);
+    }
+}
+
 // --- the window ---------------------------------------------------------------------
 
 class TrayWindow {
@@ -87,6 +132,10 @@ public:
     LRESULT page_message(HWND pane, UINT msg, WPARAM wp, LPARAM lp);
 
     void init(HWND dlg);
+    // The printer settings of printouts (Profile::printer_for); refresh_look
+    // shows the previewed printout again after they changed.
+    void set_printer_lookup(std::function<ProfilePrinter(const std::string&)> f);
+    void refresh_look();
 
 private:
     void layout(int cx, int cy);
@@ -109,6 +158,7 @@ private:
     void fill();
     void size_columns();
     void selection_changed();
+    PrinterLook look_for(const std::string& id) const;
     void update_buttons();
     void turn(int by);
     void show_page();
@@ -135,6 +185,8 @@ private:
     std::vector<TrayRow> rows_;   // the list's rows, in list order (newest first)
     bool filling_ = false;
     bool selection_posted_ = false;
+    std::function<ProfilePrinter(const std::string&)> printer_for_;
+    PrinterLook look_;          // of the printout the preview shows
     Win32PrinterFonts fonts_;   // the host's faces; before preview_, which uses them
     TrayPreview preview_;
     uint64_t preview_seen_ = 0;
@@ -145,6 +197,7 @@ private:
     int pic_for_width_ = 0;
     int pic_w_ = 0, pic_h_ = 0;
     std::vector<uint8_t> pic_rows_;   // DIB rows
+    bool pic_colour_ = false;          // 24-bit (listing paper) rows, else 8-bit grey
     int scroll_y_ = 0;
     HGLOBAL devmode_ = nullptr;   // the print dialog's last choice
     HGLOBAL devnames_ = nullptr;
@@ -403,6 +456,27 @@ void TrayWindow::fill() {
     selection_changed();
 }
 
+void TrayWindow::set_printer_lookup(std::function<ProfilePrinter(const std::string&)> f) {
+    printer_for_ = std::move(f);
+    refresh_look();
+}
+
+// The printer settings of printout `id`; the defaults without a lookup.
+PrinterLook TrayWindow::look_for(const std::string& id) const {
+    TrayJob job;
+    if (!printer_for_ || !tray_ || id.empty() || !tray_->find(id, job)) return PrinterLook();
+    return printer_look(printer_for_(job.source));
+}
+
+void TrayWindow::refresh_look() {
+    if (preview_.id().empty()) return;
+    look_ = look_for(preview_.id());
+    fonts_.set_choice(look_.fonts);
+    pic_pages_.reset();
+    preview_.show(tray_, preview_.id());   // rendered again with the fonts
+    show_page();
+}
+
 void TrayWindow::selection_changed() {
     selection_posted_ = false;
     update_buttons();
@@ -412,6 +486,8 @@ void TrayWindow::selection_changed() {
         show_page();   // "N jobs selected"
         return;
     }
+    look_ = look_for(id);
+    fonts_.set_choice(look_.fonts);
     preview_.show(tray_, id);
     if (!id.empty() && tray_) {
         TrayJob job;
@@ -516,13 +592,17 @@ void TrayWindow::update_picture() {
         pic_w_ = pic_h_ = 0;
         pic_rows_.clear();
     } else if (pages != pic_pages_ || page_ != pic_page_ || width != pic_for_width_) {
-        const GreyImage g = scale_page((*pages)[size_t(page_)], width, 1 << 20);
+        const pcl::Page& page = (*pages)[size_t(page_)];
+        const GreyImage g = scale_page(page, width, 1 << 20);
         pic_pages_ = pages;
         pic_page_ = page_;
         pic_for_width_ = width;
         pic_w_ = g.width;
         pic_h_ = g.height;
-        pic_rows_ = dib_rows(g.pixels.data(), g.width, g.height);
+        // Listing paper under a fanfold page (tray/paper.hpp); a cut sheet grey.
+        pic_colour_ = page.fanfold;
+        pic_rows_ = page.fanfold ? rgb_dib_rows(page_on_paper(g, page, look_.paper, page_ + 1, &fonts_))
+                                 : dib_rows(g.pixels.data(), g.width, g.height);
     }
     // The vertical scroll bar, always there (disabled when the page fits)
     // so the pane's width does not change with it.
@@ -561,9 +641,11 @@ void TrayWindow::paint_page(HWND pane) {
     if (pic_w_ > 0 && pic_h_ > 0) {
         const int pad = dlu_x(4);
         const int x = std::max(pad, int(c.right - pic_w_) / 2), y = pad - scroll_y_;
-        GreyBitmapInfo bi = grey_info(pic_w_, pic_h_);
+        GreyBitmapInfo grey = grey_info(pic_w_, pic_h_);
+        BITMAPINFOHEADER colour = rgb_info(pic_w_, pic_h_);
         SetDIBitsToDevice(dc, x, y, DWORD(pic_w_), DWORD(pic_h_), 0, 0, 0, UINT(pic_h_), pic_rows_.data(),
-                          reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS);
+                          pic_colour_ ? reinterpret_cast<BITMAPINFO*>(&colour) : reinterpret_cast<BITMAPINFO*>(&grey),
+                          DIB_RGB_COLORS);
         const int saved = SaveDC(dc);
         ExcludeClipRect(dc, x, y, x + pic_w_, y + pic_h_);
         FillRect(dc, &c, back);
@@ -742,11 +824,15 @@ void TrayWindow::print() {
         // Oldest first: the order they were printed in (the list is newest first).
         for (auto it = ids.rbegin(); ok && it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
+            const PrinterLook look = look_for(*it);
+            fonts_.set_choice(look.fonts);
             if (!TrayPreview::render(*tray_, *it, &fonts_, pages, error)) {
                 ok = false;
                 break;
             }
+            int number = 0;
             for (const pcl::Page& page : pages) {
+                ++number;
                 if (page.width <= 0 || page.height <= 0) continue;
                 const short want = is_landscape(page) ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
                 if (dm && dm->dmOrientation != want) {
@@ -763,10 +849,11 @@ void TrayWindow::print() {
                 SetBrushOrgEx(dc, 0, 0, nullptr);
                 const double scale = std::min(double(area_w) / page.width, double(area_h) / page.height);
                 const int w = std::max(1, int(page.width * scale)), h = std::max(1, int(page.height * scale));
-                const std::vector<uint8_t> rows = dib_rows(page.pixels.data(), page.width, page.height);
-                GreyBitmapInfo bi = grey_info(page.width, page.height);
-                StretchDIBits(dc, 0, 0, w, h, 0, 0, page.width, page.height, rows.data(),
-                              reinterpret_cast<BITMAPINFO*>(&bi), DIB_RGB_COLORS, SRCCOPY);
+                // A fanfold page on its listing paper, in colour.
+                const std::vector<uint8_t> rows =
+                    page.fanfold ? rgb_dib_rows(page_on_paper(page, look.paper, number, &fonts_, 1 << 20, 1 << 20))
+                                 : dib_rows(page.pixels.data(), page.width, page.height);
+                stretch_rows(dc, w, h, page.width, page.height, rows, page.fanfold);
                 if (EndPage(dc) <= 0) {
                     error = "The printer did not accept a page.";
                     ok = false;
@@ -833,7 +920,14 @@ INT_PTR TrayWindow::handle(UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-void show_output_tray(HINSTANCE instance, HWND owner, Application& app) {
+void refresh_output_tray() {
+    if (g_window && IsWindow(g_window->dlg())) {
+        g_window->refresh_look();
+    }
+}
+
+void show_output_tray(HINSTANCE instance, HWND owner, Application& app,
+                      std::function<ProfilePrinter(const std::string& source)> printer_for) {
     if (g_window && IsWindow(g_window->dlg())) {
         HWND w = g_window->dlg();
         if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
@@ -846,6 +940,7 @@ void show_output_tray(HINSTANCE instance, HWND owner, Application& app) {
         return;
     }
     auto* w = new TrayWindow(app);
+    w->set_printer_lookup(std::move(printer_for));
     g_window = w;
     HWND dlg = CreateDialogParamW(instance, MAKEINTRESOURCEW(IDD_OUTPUT_TRAY), owner, guarded_dialog<tray_proc>,
                                   reinterpret_cast<LPARAM>(w));

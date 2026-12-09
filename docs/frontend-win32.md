@@ -12,7 +12,7 @@ Sources: `src/main_win32.cpp`, `src/frontend/win32/`:
 | File | What |
 | --- | --- |
 | `win32_frontend.*` | launch (user folder, settings, first-start ROM check, command line), the main window, picture, keyboard, profiles and connections, the TLS trust queue |
-| `win32_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, the trust prompt, the invalid-certificate prompt, Keymap, About, file association |
+| `win32_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, Printer Settings, the trust prompt, the invalid-certificate prompt, Keymap, About, file association |
 | `win32_util.*` | UTF-8/UTF-16, DPI helpers (newer APIs loaded at run time), scan code -> HID table, message boxes, the open-file dialog, the exception guard for window and dialog procedures |
 | `res/notices.txt` | third-party licence notices, embedded as RCDATA and shown in Help > About (no separate notices file ships) |
 | `version.h.in` | generated `em34xxw_version.h`: version (from `project(VERSION)`) and project page (`EM34XX_HOMEPAGE_URL`, empty = "to be announced") for VERSIONINFO and About |
@@ -359,8 +359,11 @@ TLS**, which also swaps the session's conventional port, 23 and 992; every
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
 that it can be cleared), the
-CRT type and scan lines, and **TLS Settings...** for the sessions that use
-TLS:
+CRT type and scan lines, **Printer Settings...** for the selected session
+when it can be the printer (the listing paper and the host fonts,
+docs/output-tray.md "Fonts"; the LaserJet faces' rows are hidden on a unit
+without a LaserJet and the dialog shrinks), and **TLS Settings...** for the
+sessions that use TLS:
 
 - *Verify normally*: the Windows certificate store and the host name.
 - *Accept all certificates* (insecure).

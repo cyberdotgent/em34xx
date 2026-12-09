@@ -56,6 +56,11 @@ bool profile_editor_dialog(HWND owner, Profile& p, ProfileEditMode mode, const A
 // and the optional minimum version.
 bool tls_settings_dialog(HWND owner, Profile& p, const AppSettings& s);
 
+// Printer Settings (from the profile editor) of session `session` (0-based):
+// the paper under Proprinter output, and host fonts for the printer's faces
+// (Courier; with `laserjet`, also Line Printer, CG Times and Univers).
+bool printer_settings_dialog(HWND owner, ProfilePrinter& p, size_t session, bool laserjet);
+
 // File > Connect to Profile: the profiles in the user folder with New,
 // Edit, Rename, Copy and Delete. Returns the profile to connect, or "" when
 // closed without connecting.
