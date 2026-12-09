@@ -822,9 +822,10 @@ TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host
     const size_t printed = p.printed().size();
     CHECK(printed < 1000);
     // The file's last record is answered with the printer's negative
-    // response, invalid print parameter; the rest of the file is dropped.
+    // response, invalid print parameter 1005 0229; the rest of the file is
+    // dropped.
     printer_server->push(print_record({0x00}, 0x08));
-    const Bytes rejected = {0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, 0x01, 0x08, 0x11, 0x02, 0x29};
+    const Bytes rejected = {0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, 0x01, 0x10, 0x05, 0x02, 0x29};
     REQUIRE(b.run_until([&] {
         const Bytes& sent = printer_server->sent();
         return std::search(sent.begin(), sent.end(), rejected.begin(), rejected.end()) != sent.end();
