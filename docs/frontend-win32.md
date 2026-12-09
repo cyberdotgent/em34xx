@@ -359,11 +359,11 @@ TLS**, which also swaps the session's conventional port, 23 and 992; every
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
 that it can be cleared), the
-CRT type and scan lines, **Printer Settings...** for the selected session
-when it can be the printer (the listing paper and the host fonts,
-docs/output-tray.md "Fonts"; the LaserJet faces' rows are hidden on a unit
-without a LaserJet and the dialog shrinks), and **TLS Settings...** for the
-sessions that use TLS:
+CRT type and scan lines, **Printer Settings...** in its own Printing group
+for the selected session when it can be the printer (the listing paper and
+the host fonts, docs/output-tray.md "Fonts"; the LaserJet faces' rows are
+hidden on a unit without a LaserJet and the dialog shrinks), and **TLS
+Settings...** in the TLS group for the sessions that use TLS:
 
 - *Verify normally*: the Windows certificate store and the host name.
 - *Accept all certificates* (insecure).

@@ -164,7 +164,7 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 159, 45, 54, 14
 END
 
-IDD_PROFILE DIALOGEX 0, 0, 290, 198
+IDD_PROFILE DIALOGEX 0, 0, 290, 238
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Connection Profile"
 FONT 8, "MS Shell Dlg", 400, 0, 1
@@ -178,12 +178,14 @@ BEGIN
     // One tab per session of the terminal (ModelInfo::sessions); the page
     // on it (IDD_PROFILE_SESSION) shows the selected one.
     CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 58, 276, 54
-    GROUPBOX        "TLS and printing (of the selected session)", -1, 7, 116, 276, 54
+    GROUPBOX        "TLS (for the sessions that use it)", -1, 7, 116, 276, 54
     LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 130, 260, 18
-    PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 117, 150, 76, 14
     PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 150, 76, 14
-    DEFPUSHBUTTON   "Connect", IDOK, 169, 178, 54, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 229, 178, 54, 14
+    GROUPBOX        "Printing (the selected session)", -1, 7, 174, 276, 38
+    LTEXT           "Listing paper and fonts of the output tray.", -1, 15, 191, 180, 8
+    PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 199, 188, 76, 14
+    DEFPUSHBUTTON   "Connect", IDOK, 169, 218, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 229, 218, 54, 14
 END
 
 // The fields of one session, a page on the profile editor's session tabs
