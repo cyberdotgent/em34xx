@@ -178,10 +178,10 @@ BEGIN
     // One tab per session of the terminal (ModelInfo::sessions); the page
     // on it (IDD_PROFILE_SESSION) shows the selected one.
     CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 58, 276, 54
-    GROUPBOX        "TLS (for the sessions that use it)", -1, 7, 116, 276, 54
+    GROUPBOX        "TLS", -1, 7, 116, 276, 54
     LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 130, 260, 18
     PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 150, 76, 14
-    GROUPBOX        "Printing (the selected session)", -1, 7, 174, 276, 38
+    GROUPBOX        "Printing", -1, 7, 174, 276, 38
     LTEXT           "Listing paper and fonts of the output tray.", -1, 15, 191, 180, 8
     PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 199, 188, 76, 14
     DEFPUSHBUTTON   "Connect", IDOK, 169, 218, 54, 14
