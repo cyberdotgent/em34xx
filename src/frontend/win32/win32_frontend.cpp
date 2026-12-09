@@ -250,6 +250,9 @@ public:
         HWND h = hwnd_.load();
         if (h) PostMessageW(h, WM_APP_TITLE, 0, 0);
     }
+    // The Default Beep of the sound scheme. MessageBeep queues the sound
+    // and returns, from any thread.
+    void alert() override { MessageBeep(MB_OK); }
 
 private:
     static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);

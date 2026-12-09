@@ -254,6 +254,12 @@ public:
         }
         changed();
     }
+    // The alert sound chosen in System Settings > Sound, on the main thread.
+    void alert() override {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSBeep();
+        });
+    }
     std::string title() {
         std::lock_guard<std::mutex> g(mu);
         return title_;

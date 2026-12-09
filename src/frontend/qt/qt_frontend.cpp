@@ -1611,6 +1611,12 @@ public:
         status_ = status;
         text_changed_ = true;
     }
+    // The desktop's alert sound (the X11 bell, or the Wayland compositor's
+    // system bell), played on the GUI thread.
+    void alert() override {
+        if (QCoreApplication* app = QCoreApplication::instance())
+            QMetaObject::invokeMethod(app, [] { QApplication::beep(); }, Qt::QueuedConnection);
+    }
 
 private:
     QtLaunch& launch_;

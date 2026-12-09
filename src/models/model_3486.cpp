@@ -167,8 +167,7 @@ public:
 
         parts::battery_backed_ram(m, 0x00000, kRamSize);
         parts::absent_option(m, "option-rom-absent", kOptionRomBase, kOptionRomSize);
-        // The alarm tone is not connected on this board's model yet.
-        SystemGateArray& sys = parts::system_gate_array(m, info_.clock_hz, straps, kLinkChannels3486, false);
+        SystemGateArray& sys = parts::system_gate_array(m, info_.clock_hz, straps, kLinkChannels3486);
         parts::link_engine(m, sys, info_.clock_hz, kLinkChannels3486, kLinkLayout3486);
         const parts::TwoWireBus i2c = parts::two_wire_bus(m);
         // A colour unit (display type 6) only goes on line with its monitor

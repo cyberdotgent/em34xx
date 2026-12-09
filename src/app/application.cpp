@@ -73,8 +73,31 @@ bool AppTooling::requested(const AppConfig& cfg) {
            !cfg.history_file.empty();
 }
 
+namespace {
+// A terminal's sound on the desktop: each time the alarm tone starts (the
+// devices report it only when it changes), the desktop's own alert sound,
+// once, whatever the tone's length or pitch. Keyboard clicks and the
+// speaker gate (POST's beep codes) are not played.
+class DesktopAlertSink : public AudioSink {
+public:
+    explicit DesktopAlertSink(Frontend& frontend) : frontend_(frontend) {}
+    void tone(bool on, double) override {
+        if (!on) return;
+        LOG_DEBUG("sound", "alarm: the desktop's alert sound");
+        frontend_.alert();
+    }
+    void speaker(bool) override {}
+    void click() override {}
+
+private:
+    Frontend& frontend_;
+};
+} // namespace
+
 Application::Application(std::unique_ptr<Frontend> frontend, std::unique_ptr<AppTooling> tooling)
-    : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {}
+    : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {
+    if (frontend_) sound_ = std::make_unique<DesktopAlertSink>(*frontend_);
+}
 
 Application::~Application() { finish(); }
 
@@ -242,6 +265,7 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
     }
     machine->bus().set_policy(cfg_.unmapped);
     machine->set_parallel_device(printer_.get());
+    machine->set_audio_sink(sound_.get());
     return machine;
 }
 

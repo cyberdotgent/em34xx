@@ -27,6 +27,7 @@
 namespace em34xx {
 
 class Application;
+class AudioSink;
 class Emulator;
 class HostLink;
 class HostPrinter;
@@ -178,6 +179,9 @@ private:
     bool output_tray_wanted_ = false;
     std::unique_ptr<ParallelDevice> printer_;
     HostPrinter* host_printer_ = nullptr;   // printer_, when it is em34xx's printer
+    // The sound of every machine built: the alarm becomes the front end's
+    // alert(). Outlives the machines.
+    std::unique_ptr<AudioSink> sound_;
     std::unique_ptr<Emulator> emu_;
     std::unique_ptr<HostLink> host_link_;
     // The variant new TN5250 bridges announce (its terminal type); the
