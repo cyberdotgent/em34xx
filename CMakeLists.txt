@@ -393,6 +393,7 @@ em34xx_library(em34xx_tray
   src/tray/host_fonts.cpp
   src/tray/job_recorder.cpp
   src/tray/output_tray.cpp
+  src/tray/paper.cpp
   src/tray/tray_render.cpp
   src/tray/tray_view.cpp
 )

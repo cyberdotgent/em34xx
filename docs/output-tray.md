@@ -161,3 +161,42 @@ aliased to Liberation Mono: all four LaserJet fonts in medium, bold and
 italic, Line Printer narrowed to 16.67 an inch, and an OS/400 `DSPLIB`
 listing with aligned columns. em34xx.app's provider is compiled by CI and
 not yet run on a Mac.
+
+## Paper
+
+A page printed in Proprinter mode is on continuous forms
+(`pcl::Page::fanfold`, docs/pcl.md "Paper"). `src/tray/paper.hpp` draws
+that form under the page's toner for the preview and for printing through
+the host, in one of three styles (`PaperStyle`, per session in the
+profile): **plain** tractor-feed paper (the strips' holes only), **green
+bar** and **blue bar**. A cut sheet (a PCL page) is always white.
+
+The look follows the virtual1403 project's paper. Only its output was
+used: its sample PDF (`1403.bitnet.systems/static/virtual1403-sample.pdf`,
+16 pages of 1071 x 792 points) rendered at 300 dpi and measured, and the
+small sample images of its blue and green profiles; none of its code was
+read. Measured (observed, 2026-12-09), in dots at 300 dpi on the
+14 7/8 x 11 inch sheet:
+
+- Holes: 22 down each strip, every 150 dots (1/2 inch) from y = 74.5,
+  centred at x = 83 and 4379; 48 dots across (5/32 inch), the first and
+  last 56; fill `230,230,230`, a 4-dot edge `200,200,200`. The second hole
+  on the left carries a registration mark: a ring and a cross 90 dots
+  long in the rule colour.
+- Frame: from y = 296 to 3294 (60 lines at 6 an inch; the 6 lines above
+  it are left for the title), outer rules at x = 124 and 4336, inner rules
+  at 166 and 4295 that bound the number strips. Rules 2 to 3 dots wide.
+- Bands: three lines (150 dots) shaded, three white, starting shaded at
+  the frame's top, across the inner area, ruled at every band edge.
+  Green: band `219,240,219`, rule `99,182,99`. Blue: band `214,239,255`;
+  the blue rule colour is a hypothesis (`66,178,255`) scaled from the small
+  sample the way the green one scales.
+- Line numbers: 1-60 in the left strip (6 lines an inch), 1-80 in the right
+  one (8 an inch), in a Helvetica-like face about 7 points high, rule
+  colour. Here: the host's stand-in for Univers.
+- Two pale triangles, apex down on the frame's top, at x = 197 and 4263.
+- The page number, outlined, about 23 points, in the right margin near the
+  bottom.
+- Not drawn: the sample's sideways form code at the top right.
+
+The toner multiplies the paper: black stays black on a band.

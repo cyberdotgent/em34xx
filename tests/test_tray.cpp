@@ -5,12 +5,14 @@
 #include "tray/host_fonts.hpp"
 #include "tray/job_recorder.hpp"
 #include "tray/output_tray.hpp"
+#include "tray/paper.hpp"
 #include "tray/tray_render.hpp"
 #include "tray/tray_view.hpp"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -222,6 +224,65 @@ TEST_CASE("tray: a page is turned upright for the screen and the print dialog") 
         CHECK(x0 < up.width / 4);
         CHECK(y0 < up.height / 4);
     }
+}
+
+// The colour of (x, y) in sheet dots of a full-size paper image.
+static std::array<int, 3> at(const RgbImage& img, int x, int y) {
+    const uint8_t* p = &img.rgb[(size_t(y) * img.width + x) * 3];
+    return {p[0], p[1], p[2]};
+}
+
+TEST_CASE("tray paper: styles by name") {
+    for (PaperStyle s : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar}) {
+        PaperStyle back = PaperStyle::Plain;
+        CHECK(parse_paper_style(paper_style_name(s), back));
+        CHECK(back == s);
+    }
+    PaperStyle x;
+    CHECK_FALSE(parse_paper_style("pink", x));
+}
+
+TEST_CASE("tray paper: a fanfold page gets its form under the toner; a cut sheet stays white") {
+    auto pages = render_job(bytes("\x1b" "6" "HELLO\f"), 0, nullptr);   // Proprinter: fanfold
+    REQUIRE(pages.size() == 1);
+    const pcl::Page& page = pages[0];
+    REQUIRE(page.fanfold);
+    const RgbImage green = page_on_paper(page, PaperStyle::GreenBar, 1, nullptr, 1 << 20, 1 << 20);
+    REQUIRE(green.width == page.width);
+    CHECK(at(green, 2000, 370) == std::array<int, 3>{219, 240, 219});   // first band: lines 1-3
+    CHECK(at(green, 2000, 520) == std::array<int, 3>{255, 255, 255});   // lines 4-6: white
+    CHECK(at(green, 2000, 297) == std::array<int, 3>{99, 182, 99});     // the frame's top rule
+    CHECK(at(green, 83, 524) == std::array<int, 3>{230, 230, 230});     // a tractor hole
+    CHECK(at(green, 4379, 524) == std::array<int, 3>{230, 230, 230});
+    const RgbImage blue = page_on_paper(page, PaperStyle::BlueBar, 1, nullptr, 1 << 20, 1 << 20);
+    CHECK(at(blue, 2000, 370) == std::array<int, 3>{214, 239, 255});
+    const RgbImage plain = page_on_paper(page, PaperStyle::Plain, 1, nullptr, 1 << 20, 1 << 20);
+    CHECK(at(plain, 2000, 370) == std::array<int, 3>{255, 255, 255});   // no bands
+    CHECK(at(plain, 83, 524) == std::array<int, 3>{230, 230, 230});     // the holes are there
+    // The toner stays black on the bands.
+    int black_on_paper = 0;
+    for (int y = 0; y < page.height; ++y)
+        for (int x = 0; x < page.width; ++x)
+            if (page.at(x, y) == 0) {
+                CHECK(at(green, x, y) == std::array<int, 3>{0, 0, 0});
+                ++black_on_paper;
+            }
+    CHECK(black_on_paper > 0);
+
+    auto letter = render_job(bytes("HELLO\f"), 0, nullptr);   // PCL text: a Letter sheet
+    REQUIRE(letter.size() == 1);
+    CHECK_FALSE(letter[0].fanfold);
+    const RgbImage cut = page_on_paper(letter[0], PaperStyle::GreenBar, 1, nullptr, 1 << 20, 1 << 20);
+    CHECK(at(cut, 1200, 370) == std::array<int, 3>{255, 255, 255});
+}
+
+TEST_CASE("tray paper: scaled down, the form is still drawn") {
+    auto pages = render_job(bytes("\x1b" "6" "HELLO\f"), 0, nullptr);
+    REQUIRE(pages.size() == 1);
+    const RgbImage small = page_on_paper(pages[0], PaperStyle::GreenBar, 3, nullptr, 446, 1000);
+    CHECK(small.width == 446);
+    CHECK(small.height == 330);
+    CHECK(at(small, 200, 37) == std::array<int, 3>{219, 240, 219});
 }
 
 TEST_CASE("tray: titles come from the job's text, not its printer commands") {
