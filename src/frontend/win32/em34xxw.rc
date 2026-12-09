@@ -182,7 +182,6 @@ BEGIN
     LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 130, 260, 18
     PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 150, 76, 14
     GROUPBOX        "Printing", -1, 7, 174, 276, 38
-    LTEXT           "Listing paper and fonts of the output tray.", -1, 15, 191, 180, 8
     PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 199, 188, 76, 14
     DEFPUSHBUTTON   "Connect", IDOK, 169, 218, 54, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 229, 218, 54, 14
