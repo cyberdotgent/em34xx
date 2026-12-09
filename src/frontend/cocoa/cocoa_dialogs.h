@@ -70,6 +70,11 @@ bool profile_editor_dialog(NSWindow* parent, Profile& p, ProfileEditMode mode, c
 // main thread, and the optional minimum version.
 bool tls_settings_dialog(NSWindow* parent, Profile& p, const AppSettings& s);
 
+// Printer Settings (from the profile editor) of session `session` (0-based):
+// the paper under Proprinter output, and host fonts for the printer's faces
+// (Courier; with `laserjet`, also Line Printer, CG Times and Univers).
+bool printer_settings_dialog(NSWindow* parent, ProfilePrinter& p, size_t session, bool laserjet);
+
 // File > Connect to Profile: the profiles in the user folder with New,
 // Edit, Rename, Duplicate and Move to Trash. Returns the profile to
 // connect, or "" when closed without connecting.

@@ -86,6 +86,9 @@ protected:
         // or the printer, and a third that is the printer next to two
         // displays (docs/bringup-3486.md).
         info_.sessions = {SessionKind::Display, SessionKind::DisplayOrPrinter, SessionKind::Printer};
+        // Setup offers HP LaserJet printers; set to LaserJet III the port
+        // carries PCL (observed: docs/printing.md).
+        info_.laserjet_printer = true;
         info_.options = {
             {"vdo-shim", "TEMPORARY: stand in for the unmodelled video signature of the power-on display test "
                          "(off: POST stops at VDO)", true},

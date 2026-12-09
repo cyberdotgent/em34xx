@@ -360,8 +360,8 @@ TEST_CASE("profile: TOML round trip and validation") {
     p.tls_mode = ProfileTlsMode::Fingerprint;
     p.tls_cert_sha256 = format_sha256_fingerprint(digest(1));
     p.tls_min_version = "1.1";
-    p.session(0) = {"pub400.com", 992, "QPADEV0001", "", true};
-    p.session(1) = {"other.example", 9992, "", format_sha256_fingerprint(digest(9)), false};
+    p.session(0) = {"pub400.com", 992, "QPADEV0001", "", true, {}};
+    p.session(1) = {"other.example", 9992, "", format_sha256_fingerprint(digest(9)), false, {}};
     CHECK(p.validate().empty());
     const std::string text = profile_to_toml(p);
     CHECK(text.find("password") == std::string::npos);   // never stored (the comment says "Passwords")
@@ -495,7 +495,7 @@ TEST_CASE("profile: the connect configuration and trusting a certificate") {
     AppConfig base;
     base.model = "3477";
     Profile p;
-    p.session(0) = {"pub400.com", 23, "", ""};
+    p.session(0) = {"pub400.com", 23, "", "", false, {}};
     AppConfig c;
     std::string err;
     REQUIRE(profile_connect_config(p, base, TlsVersion::Tls1_2, c, err));
@@ -509,7 +509,7 @@ TEST_CASE("profile: the connect configuration and trusting a certificate") {
     p.tls_mode = ProfileTlsMode::AcceptAll;
     p.session(0).port = 992;
     p.session(0).tls = true;
-    p.session(1) = {"pub400.com", 992, "SECOND", "", true};
+    p.session(1) = {"pub400.com", 992, "SECOND", "", true, {}};
     REQUIRE(profile_connect_config(p, base, TlsVersion::Tls1_0, c, err));
     CHECK(c.tn5250.tls);
     CHECK(c.tn5250.tls_verify == TlsVerify::None);
@@ -547,8 +547,8 @@ TEST_CASE("profile: the connect configuration and trusting a certificate") {
     Profile mixed;
     mixed.tls_mode = ProfileTlsMode::Fingerprint;
     mixed.tls_cert_sha256 = format_sha256_fingerprint(digest(4));
-    mixed.session(0) = {"pub400.com", 23, "", "", false};
-    mixed.session(1) = {"pub400.com", 992, "", "", true};
+    mixed.session(0) = {"pub400.com", 23, "", "", false, {}};
+    mixed.session(1) = {"pub400.com", 992, "", "", true, {}};
     REQUIRE(profile_connect_config(mixed, base, TlsVersion::Tls1_2, c, err));
     CHECK_FALSE(c.tn5250.tls);
     CHECK(c.tn5250.tls_cert_sha256.empty());

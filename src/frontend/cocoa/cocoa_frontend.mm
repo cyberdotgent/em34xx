@@ -1342,6 +1342,12 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         same_terminal.variant = p.variant;
         same_terminal.phosphor = p.phosphor;
         same_terminal.crt = p.crt;
+        // Printer settings only change how the output tray shows printouts.
+        bool printer_changed = false;
+        for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
+            printer_changed = printer_changed || same_terminal.sessions[i].printer != p.sessions[i].printer;
+            same_terminal.sessions[i].printer = p.sessions[i].printer;
+        }
         const bool connection_changed = same_terminal != p;
         const bool was_connected = [self connected];
         const int switched = [self switchModel:p];
@@ -1357,6 +1363,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             _cur.p = p;
             _cur.modified = true;
         }
+        if (printer_changed && _trayWindow) [_trayWindow refreshLook];
         // A rebuilt terminal lost its sessions; changed sessions reconnect.
         if (was_connected && (rebuilt || connection_changed)) [self connectProfile:_cur.p powerCycle:false];
         [self updateUi];
@@ -1473,7 +1480,15 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     guarded([&] {
         if (!_app) return;
         [self releaseKeys];
-        if (!_trayWindow) _trayWindow = [[EMOutputTrayController alloc] initWithApp:_app];
+        if (!_trayWindow) {
+            _trayWindow = [[EMOutputTrayController alloc] initWithApp:_app];
+            // Printouts take the printer settings of the current profile.
+            __weak EMMainController* weak = self;
+            [_trayWindow setPrinterLookup:[weak](const std::string& source) {
+                EMMainController* strong = weak;
+                return strong ? strong->_cur.p.printer_for(source) : ProfilePrinter();
+            }];
+        }
         [_trayWindow showTray];
     });
 }

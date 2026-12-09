@@ -97,7 +97,7 @@ private:
 } // namespace
 
 std::unique_ptr<pcl::Font> Win32PrinterFonts::open(const pcl::FontRequest& r) {
-    const char* family = default_host_family(r.typeface, FontPlatform::Windows);
+    const std::string family = families_.family(r.typeface, FontPlatform::Windows);
     const std::wstring wfamily = widen(family);
     const double pixels = r.height * r.dpi / 72.0;
     HDC dc = CreateCompatibleDC(nullptr);

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "pcl/font.hpp"
+#include "tray/host_fonts.hpp"
 
 #include <memory>
 #include <mutex>
@@ -20,8 +21,11 @@ namespace em34xx::win32 {
 class Win32PrinterFonts : public pcl::FontProvider {
 public:
     std::unique_ptr<pcl::Font> open(const pcl::FontRequest& request) override;
+    // The families to open from now on (a session's printer settings).
+    void set_choice(const HostFontChoice& choice) { families_.set(choice); }
 
 private:
+    HostFontFamilies families_;
     void warn_once(const std::string& wanted, const std::string& got, uint16_t typeface);
     std::mutex mu_;
     std::set<std::string> warned_;

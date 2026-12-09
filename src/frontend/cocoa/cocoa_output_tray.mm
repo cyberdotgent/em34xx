@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "frontend/cocoa/cocoa_output_tray.h"
 #include "frontend/cocoa/cocoa_printer_fonts.h"
+#include "app/printer_look.hpp"
+#include "tray/paper.hpp"
 
 #import "frontend/cocoa/cocoa_util.h"
 
@@ -41,6 +43,9 @@ struct PrintPage {
     int height = 0;
     int dpi = 300;
     std::vector<uint8_t> bits;
+    bool fanfold = false;   // printed on listing paper (tray/paper.hpp)
+    PaperStyle paper = PaperStyle::Plain;
+    int number = 0;         // in its printout, from 1
 };
 
 size_t packed_row_bytes(int width) { return (size_t(width) + 7) / 8; }
@@ -52,6 +57,7 @@ PrintPage pack_page(const pcl::Page& page) {
     out.width = page.width;
     out.height = page.height;
     out.dpi = page.dpi > 0 ? page.dpi : 300;
+    out.fanfold = page.fanfold;
     const size_t row = packed_row_bytes(page.width);
     out.bits.assign(row * size_t(page.height), 0);
     for (int y = 0; y < page.height; ++y) {
@@ -80,6 +86,42 @@ CGImageRef grey_image(const uint8_t* bytes, int width, int height, size_t bits) 
     CGDataProviderRelease(provider);
     CFRelease(data);
     return img;
+}
+
+// A colour CGImage of an RgbImage (copied). Null when empty. The caller
+// releases it.
+CGImageRef rgb_image(const RgbImage& rgb) {
+    if (rgb.width <= 0 || rgb.height <= 0) return nullptr;
+    CFDataRef data = CFDataCreate(nullptr, rgb.rgb.data(), CFIndex(rgb.rgb.size()));
+    if (!data) return nullptr;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef img = CGImageCreate(size_t(rgb.width), size_t(rgb.height), 8, 24, size_t(rgb.width) * 3, space,
+                                   CGBitmapInfo(kCGImageAlphaNone), provider, nullptr, true,
+                                   kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    CFRelease(data);
+    return img;
+}
+
+// A fanfold page on its paper at full size, from its packed toner.
+RgbImage print_page_on_paper(const PrintPage& p, pcl::FontProvider* fonts) {
+    GreyImage g;
+    g.width = p.width;
+    g.height = p.height;
+    g.pixels.resize(size_t(p.width) * size_t(p.height));
+    const size_t row = packed_row_bytes(p.width);
+    for (int y = 0; y < p.height; ++y) {
+        const uint8_t* src = p.bits.data() + size_t(y) * row;
+        uint8_t* dst = g.pixels.data() + size_t(y) * size_t(p.width);
+        for (int x = 0; x < p.width; ++x) dst[x] = (src[x >> 3] & (0x80u >> (x & 7))) ? 255 : 0;
+    }
+    pcl::Page sheet;
+    sheet.width = p.width;
+    sheet.height = p.height;
+    sheet.fanfold = true;
+    return page_on_paper(g, sheet, p.paper, p.number, fonts);
 }
 
 // Draw `img` into `r` of a flipped view (y down): CGContextDrawImage draws
@@ -184,18 +226,21 @@ std::string tray_owner(const std::string& dir) {
 // em34xx-qt does. The print panel brings Save as PDF and the preview.
 
 @interface EMTrayPrintView : NSView
-- (instancetype)initWithPages:(std::vector<PrintPage>)pages;
+// `fonts` letters the listing paper; it must outlive the view.
+- (instancetype)initWithPages:(std::vector<PrintPage>)pages fonts:(pcl::FontProvider*)fonts;
 @end
 
 @implementation EMTrayPrintView {
     std::vector<PrintPage> _pages;
+    pcl::FontProvider* _fonts;
     NSSize _paper;      // points
     NSRect _imageable;  // in paper coordinates (y up), points
 }
 
-- (instancetype)initWithPages:(std::vector<PrintPage>)pages {
+- (instancetype)initWithPages:(std::vector<PrintPage>)pages fonts:(pcl::FontProvider*)fonts {
     if ((self = [super initWithFrame:NSMakeRect(0, 0, 612, 792)])) {
         _pages = std::move(pages);
+        _fonts = fonts;
         _paper = NSMakeSize(612, 792);   // until the operation names the paper
         _imageable = NSMakeRect(0, 0, 612, 792);
     }
@@ -244,7 +289,9 @@ std::string tray_owner(const std::string& dir) {
             const CGFloat pw = CGFloat(p.width) * 72.0 / CGFloat(p.dpi);
             const CGFloat ph = CGFloat(p.height) * 72.0 / CGFloat(p.dpi);
             const CGFloat s = std::min(area.size.width / pw, area.size.height / ph);
-            CGImageRef img = grey_image(p.bits.data(), p.width, p.height, 1);
+            // Listing paper in colour; a cut sheet as its toner.
+            CGImageRef img = p.fanfold ? rgb_image(print_page_on_paper(p, _fonts))
+                                       : grey_image(p.bits.data(), p.width, p.height, 1);
             if (!img) continue;
             draw_image(ctx, img, NSMakeRect(area.origin.x, area.origin.y, pw * s, ph * s), true);
             CGImageRelease(img);
@@ -273,6 +320,8 @@ std::string tray_owner(const std::string& dir) {
     TrayPreview::Pages _shownPages;
     int _shownIndex;
     int _shownWidth;
+    std::function<ProfilePrinter(const std::string&)> _printerFor;
+    PrinterLook _look;   // of the printout the preview shows
 
     NSWindow* _win;
     EMTrayTable* _table;
@@ -535,6 +584,30 @@ std::string tray_owner(const std::string& dir) {
     [self selectionChanged];
 }
 
+- (void)setPrinterLookup:(std::function<ProfilePrinter(const std::string&)>)lookup {
+    _printerFor = std::move(lookup);
+    [self refreshLook];
+}
+
+// The printer settings of printout `id`; the defaults without a lookup.
+- (PrinterLook)lookFor:(const std::string&)id {
+    TrayJob job;
+    if (!_printerFor || !_tray || id.empty() || !_tray->find(id, job)) return PrinterLook();
+    return printer_look(_printerFor(job.source));
+}
+
+- (void)refreshLook {
+    guarded([&] {
+        if (!_preview || _preview->id().empty()) return;
+        const std::string id = _preview->id();
+        _look = [self lookFor:id];
+        _fonts->set_choice(_look.fonts);
+        _shownPages.reset();
+        _preview->show(_tray, id);   // rendered again with the fonts
+        [self showPage];
+    });
+}
+
 - (void)selectionChanged {
     if (!_preview) return;
     const std::vector<std::string> ids = [self selectedIds];
@@ -544,6 +617,8 @@ std::string tray_owner(const std::string& dir) {
         [self showPage];   // "N printouts selected"
         return;
     }
+    _look = [self lookFor:id];
+    _fonts->set_choice(_look.fonts);
     _preview->show(_tray, id);
     _page = 0;
     [self showPage];
@@ -619,8 +694,11 @@ std::string tray_owner(const std::string& dir) {
         [self layoutPageView];
         return;
     }
-    const GreyImage g = scale_page((*pages)[size_t(_page)], width, 1 << 20);
-    CGImageRef img = grey_image(g.pixels.data(), g.width, g.height, 8);
+    const pcl::Page& page = (*pages)[size_t(_page)];
+    const GreyImage g = scale_page(page, width, 1 << 20);
+    // Listing paper under a fanfold page (tray/paper.hpp); a cut sheet grey.
+    CGImageRef img = page.fanfold ? rgb_image(page_on_paper(g, page, _look.paper, _page + 1, _fonts.get()))
+                                  : grey_image(g.pixels.data(), g.width, g.height, 8);
     [_pageView setImage:img pointSize:NSMakeSize(CGFloat(g.width) / scale, CGFloat(g.height) / scale)];
     if (img) CGImageRelease(img);
     _shownPages = pages;
@@ -749,13 +827,18 @@ std::string tray_owner(const std::string& dir) {
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
             std::string error;
+            const PrinterLook look = [self lookFor:*it];
+            _fonts->set_choice(look.fonts);
             if (!TrayPreview::render(*_tray, *it, _fonts.get(), pages, error)) {
                 error_alert(_win, "Cannot print the printout", error);
                 return;
             }
+            int number = 0;
             for (const pcl::Page& page : pages) {
                 if (sheets.empty()) landscape = is_landscape(page);
                 sheets.push_back(pack_page(page));
+                sheets.back().paper = look.paper;
+                sheets.back().number = ++number;
             }
             TrayJob job;
             if (ids.size() == 1 && _tray->find(*it, job)) title = job.title;
@@ -764,7 +847,9 @@ std::string tray_owner(const std::string& dir) {
             info_alert(_win, ids.size() == 1 ? "The printout has no pages." : "The printouts have no pages.");
             return;
         }
-        EMTrayPrintView* view = [[EMTrayPrintView alloc] initWithPages:std::move(sheets)];
+        // The preview's printout keeps its fonts (it may differ from these).
+        _fonts->set_choice(_look.fonts);
+        EMTrayPrintView* view = [[EMTrayPrintView alloc] initWithPages:std::move(sheets) fonts:_fonts.get()];
         NSPrintInfo* info = [NSPrintInfo.sharedPrintInfo copy];
         // The view places each page in the imageable area itself.
         info.leftMargin = 0;

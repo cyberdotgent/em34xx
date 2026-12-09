@@ -99,7 +99,8 @@ private:
 } // namespace
 
 std::unique_ptr<pcl::Font> CocoaPrinterFonts::open(const pcl::FontRequest& r) {
-    const char* family = default_host_family(r.typeface, FontPlatform::MacOS);
+    const std::string chosen = families_.family(r.typeface, FontPlatform::MacOS);
+    const char* family = chosen.c_str();
     const double pixels = r.height * r.dpi / 72.0;   // one point of the font = one dot
     CFStringRef name = CFStringCreateWithCString(kCFAllocatorDefault, family, kCFStringEncodingUTF8);
     if (!name) return nullptr;

@@ -26,6 +26,7 @@ public:
         // GA18-7492, 1.1.5 and 2.9).
         info_.sessions = {SessionKind::Display, SessionKind::Display, SessionKind::Display, SessionKind::Display,
                           SessionKind::Printer};   // [doc 3489 UG 1.1.5]
+        info_.laserjet_printer = true;   // LaserJet IIID customization [doc 3489 UG F.2, F.3]
         info_.roms = {
             {"system ROM", "IBM-3489.rom", 0x100000, "", 0xF00000},
         };

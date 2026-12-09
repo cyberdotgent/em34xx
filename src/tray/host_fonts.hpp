@@ -17,6 +17,8 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
+#include <string>
 
 namespace em34xx {
 
@@ -38,5 +40,29 @@ const char* laserjet_font_name(uint16_t typeface);
 // Where a Linux user gets the default families (for a warning): the
 // package name on Debian/Ubuntu and Fedora.
 const char* linux_font_package(uint16_t typeface);
+
+// The user's choice of host families for the four faces (a profile
+// session's printer settings); "" = the platform's default.
+struct HostFontChoice {
+    std::string courier, line_printer, cg_times, univers;
+    const std::string& for_typeface(uint16_t typeface) const;
+    bool operator==(const HostFontChoice& o) const {
+        return courier == o.courier && line_printer == o.line_printer && cg_times == o.cg_times &&
+               univers == o.univers;
+    }
+};
+
+// The family a front end's provider opens for `typeface`: the choice, or
+// the default. A provider keeps one HostFontFamilies and is told the
+// choice before a job renders; safe from the preview thread.
+class HostFontFamilies {
+public:
+    void set(const HostFontChoice& choice);
+    std::string family(uint16_t typeface, FontPlatform platform) const;
+
+private:
+    mutable std::mutex mu_;
+    HostFontChoice choice_;
+};
 
 } // namespace em34xx

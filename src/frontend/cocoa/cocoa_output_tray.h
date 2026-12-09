@@ -12,8 +12,12 @@
 
 #import <Cocoa/Cocoa.h>
 
+#include <functional>
+#include <string>
+
 namespace em34xx {
 class Application;
+struct ProfilePrinter;
 }
 
 // The Output Tray window of one terminal (each terminal window has its own
@@ -25,6 +29,11 @@ class Application;
 - (instancetype)initWithApp:(em34xx::Application*)app;
 // Show the window and bring it to the front.
 - (void)showTray;
+// Where a printout's printer settings come from: the current profile's
+// session that printed it (Profile::printer_for). Without one, the defaults.
+- (void)setPrinterLookup:(std::function<em34xx::ProfilePrinter(const std::string& source)>)lookup;
+// The printer settings changed: show the printout again with them.
+- (void)refreshLook;
 // The terminal is ending: stop polling, forget the Application and close
 // the window.
 - (void)detach;

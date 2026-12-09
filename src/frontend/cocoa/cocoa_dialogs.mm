@@ -5,6 +5,9 @@
 
 #include "em34xx_version.h"
 #include "models/model.hpp"
+#include "pcl/font.hpp"
+#include "tray/host_fonts.hpp"
+#include "tray/paper.hpp"
 #include "telnet/tls_policy.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
@@ -700,6 +703,101 @@ bool em34xx::cocoa::tls_settings_dialog(NSWindow* parent, Profile& p, const AppS
 }
 
 // ===========================================================================
+// Printer settings
+
+@interface EMPrinterController : NSObject
+@end
+
+@implementation EMPrinterController {
+  @public
+    ProfilePrinter _p;
+    size_t _session;
+    bool _laserjet;
+    NSPanel* _panel;
+    NSPopUpButton* _paper;
+    std::vector<std::pair<uint16_t, NSPopUpButton*>> _fonts;
+}
+
+// Default first (with the family it stands for), then every family macOS has.
+- (NSPopUpButton*)fontPopup:(uint16_t)typeface chosen:(const std::string&)chosen {
+    std::vector<std::string> items{format("Default (%s)", default_host_family(typeface, FontPlatform::MacOS))};
+    NSArray<NSString*>* families =
+        [NSFontManager.sharedFontManager.availableFontFamilies sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    for (NSString* f in families) items.push_back(str(f));
+    NSPopUpButton* b = popup(items, nil, nil);
+    if (!chosen.empty()) {
+        if ([b indexOfItemWithTitle:ns(chosen)] < 0) [b addItemWithTitle:ns(chosen)];   // not installed here
+        [b selectItemWithTitle:ns(chosen)];
+    }
+    return b;
+}
+
+- (void)build {
+    _panel = make_panel(ns(format("Printer Settings: Session %zu", _session + 1)), NSMakeSize(420, 200));
+    std::vector<std::string> papers;
+    for (PaperStyle s : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar})
+        papers.push_back(paper_style_label(s));
+    _paper = popup(papers, nil, nil);
+    PaperStyle chosen = PaperStyle::Plain;
+    parse_paper_style(_p.paper, chosen);
+    [_paper selectItemAtIndex:NSInteger(chosen)];
+    NSMutableArray<NSArray<NSView*>*>* rows = [NSMutableArray array];
+    [rows addObject:@[ label(@"Listing paper:"), _paper ]];
+    std::vector<uint16_t> faces{pcl::kCourier};
+    if (_laserjet) faces = {pcl::kCourier, pcl::kLinePrinter, pcl::kCgTimes, pcl::kUnivers};
+    for (uint16_t t : faces) {
+        const std::string& now = t == pcl::kLinePrinter ? _p.line_printer
+                                 : t == pcl::kCgTimes   ? _p.cg_times
+                                 : t == pcl::kUnivers   ? _p.univers
+                                                        : _p.courier;
+        NSPopUpButton* b = [self fontPopup:t chosen:now];
+        _fonts.emplace_back(t, b);
+        [rows addObject:@[ label(ns(format("%s font:", laserjet_font_name(t)))), b ]];
+    }
+    NSButton* cancel = push_button(@"Cancel", self, @selector(cancel:));
+    make_cancel(cancel);
+    NSButton* ok = push_button(@"OK", self, @selector(ok:));
+    make_default(ok);
+    NSStackView* content = vstack(@[ form(rows), button_row(@[], @[ cancel, ok ]) ], 14);
+    [content.arrangedSubviews.lastObject.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
+    set_content(_panel, content);
+}
+
+- (void)ok:(id)sender {
+    (void)sender;
+    guarded([&] {
+        const NSInteger paper = _paper.indexOfSelectedItem;
+        _p.paper = paper_style_name(paper == 1 ? PaperStyle::GreenBar : paper == 2 ? PaperStyle::BlueBar : PaperStyle::Plain);
+        for (const auto& [t, b] : _fonts) {
+            const std::string family = b.indexOfSelectedItem <= 0 ? std::string() : str(b.titleOfSelectedItem);
+            (t == pcl::kLinePrinter ? _p.line_printer
+             : t == pcl::kCgTimes   ? _p.cg_times
+             : t == pcl::kUnivers   ? _p.univers
+                                    : _p.courier) = family;
+        }
+        end_modal(NSModalResponseOK);
+    });
+}
+
+- (void)cancel:(id)sender {
+    (void)sender;
+    end_modal(NSModalResponseCancel);
+}
+
+@end
+
+bool em34xx::cocoa::printer_settings_dialog(NSWindow* parent, ProfilePrinter& p, size_t session, bool laserjet) {
+    EMPrinterController* c = [EMPrinterController new];
+    c->_p = p;
+    c->_session = session;
+    c->_laserjet = laserjet;
+    [c build];
+    if (run_sheet(c->_panel, parent) != NSModalResponseOK) return false;
+    p = c->_p;
+    return true;
+}
+
+// ===========================================================================
 // Profile editor
 
 
@@ -745,6 +843,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     NSButton* _tls;
     NSTextField* _tlsSummary;
     NSButton* _tlsButton;
+    NSButton* _printerButton;
 }
 
 - (NSView*)sessionBox {
@@ -820,6 +919,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         }
         _session = sel < 0 ? 0 : size_t(sel);
         [self showSession];
+        [self updatePrinter];
     });
 }
 
@@ -917,6 +1017,22 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     [self read:true];
     [self fillSessions];
     [self updateTls];
+    [self updatePrinter];
+}
+
+// Printer Settings is for a session that can be the printer (twinax units).
+- (void)updatePrinter {
+    _printerButton.enabled = _p.session_kind(_session) != SessionKind::Display;
+}
+
+- (void)printerSettings:(id)sender {
+    (void)sender;
+    guarded([&] {
+        [self read:true];
+        const Model* m = find_model(_p.model);
+        const bool laserjet = m && m->info().laserjet_printer;
+        printer_settings_dialog(_panel, _p.session(_session).printer, _session, laserjet);
+    });
 }
 
 - (void)phosphorChosen:(id)sender {
@@ -937,7 +1053,8 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _tlsSummary = wrapping_label(@"", 340);
     _tlsSummary.selectable = NO;
     _tlsButton = push_button(@"TLS Settings…", self, @selector(tlsSettings:));
-    NSStackView* tlsRow = hstack(@[ _tlsSummary, _tlsButton ], 12);
+    _printerButton = push_button(@"Printer Settings…", self, @selector(printerSettings:));
+    NSStackView* tlsRow = hstack(@[ _tlsSummary, _tlsButton, _printerButton ], 12);
     tlsRow.alignment = NSLayoutAttributeCenterY;
     NSButton* cancel = push_button(@"Cancel", self, @selector(cancel:));
     make_cancel(cancel);
@@ -959,6 +1076,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     [self fillSessions];
     _panel.initialFirstResponder = _host;
     [self updateTls];
+    [self updatePrinter];
 }
 
 // Device names have at most 10 characters (Windows' edit limit, likewise).

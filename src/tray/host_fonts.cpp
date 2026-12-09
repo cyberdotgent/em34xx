@@ -40,6 +40,26 @@ const char* default_host_family(uint16_t typeface, FontPlatform platform) {
     }
 }
 
+const std::string& HostFontChoice::for_typeface(uint16_t typeface) const {
+    switch (typeface) {
+    case pcl::kLinePrinter: return line_printer;
+    case pcl::kCgTimes: return cg_times;
+    case pcl::kUnivers: return univers;
+    default: return courier;
+    }
+}
+
+void HostFontFamilies::set(const HostFontChoice& choice) {
+    std::lock_guard<std::mutex> g(mu_);
+    choice_ = choice;
+}
+
+std::string HostFontFamilies::family(uint16_t typeface, FontPlatform platform) const {
+    std::lock_guard<std::mutex> g(mu_);
+    const std::string& chosen = choice_.for_typeface(typeface);
+    return chosen.empty() ? std::string(default_host_family(typeface, platform)) : chosen;
+}
+
 const char* laserjet_font_name(uint16_t typeface) {
     switch (typeface) {
     case pcl::kLinePrinter: return "Line Printer";

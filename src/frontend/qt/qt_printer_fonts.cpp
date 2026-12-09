@@ -74,7 +74,7 @@ private:
 } // namespace
 
 std::unique_ptr<pcl::Font> QtPrinterFonts::open(const pcl::FontRequest& r) {
-    const QString family = QString::fromUtf8(default_host_family(r.typeface));
+    const QString family = QString::fromStdString(families_.family(r.typeface, this_font_platform()));
     QFont f(family);
     f.setStyleHint(r.typeface == pcl::kCgTimes   ? QFont::Serif
                    : r.typeface == pcl::kUnivers ? QFont::SansSerif

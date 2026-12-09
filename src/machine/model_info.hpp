@@ -94,6 +94,9 @@ struct ModelInfo {
     unsigned max_sessions() const { return unsigned(sessions.size()); }
     // How many of the sessions can be printer sessions at once.
     unsigned max_printer_sessions() const;
+    // The printer port can drive an HP LaserJet (PCL) besides a Proprinter:
+    // the printer settings then offer the LaserJet's fonts too.
+    bool laserjet_printer = false;
     // What can be selected, default first. Never empty for a model that runs.
     std::vector<ModelVariant> variants;
     // Switches of this model, with their defaults (TerminalOptions::switches).
