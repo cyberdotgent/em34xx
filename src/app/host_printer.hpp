@@ -85,6 +85,7 @@ private:
     std::FILE* capture_ = nullptr;
     unsigned long long bytes_ = 0;
     std::atomic<int> condition_{int(PrinterCondition::Ready)};
+    std::atomic<bool> strobe_warned_{false};
 };
 
 } // namespace em34xx

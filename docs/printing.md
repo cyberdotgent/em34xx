@@ -153,7 +153,18 @@ The controller (`wsc::PrinterStationPort`) works as a real one does:
   That the printer needs a Clear after it is a hypothesis, and so is
   whether any terminal raises the bit: the 3477 as a 5219 does not for
   any printer condition, nor for Shift+Print on its keyboard (observed).
-  A Cancel with no spooled file under way is not reported.
+  Only invalid SCS holds back further data; a printer that went on
+  showing Cancel after the Clear is still sent the next file, so it
+  cannot stop the station for good. A second Cancel while the rest of the
+  file is being dropped is not answered again.
+
+  A Cancel with no spooled file under way clears the printer and tells
+  the host nothing. What the controller still holds of a chain of one
+  record is dropped with it: the host has had that record answered, and
+  the rest would reach the cleared printer starting in the middle. On
+  OS/400 V5R2 such chains were setup data of 13, 117 or 134 bytes, never
+  a spooled file (observed, 2026-12-09); that a spooled file never comes
+  as one record is a hypothesis.
 - A printer that needs its operator is reported at once, not as the answer
   to a record: graphic check (`01`), end of forms (`02`) or not ready (`04`)
   as Intervention Required with `C9 00 03 02 26`, `50` or `51`, and the end
@@ -328,7 +339,8 @@ Open:
   `HostPrinter` never raises them unless the monitor's `printer` command
   says so); what the 3486 reports for each printer condition (the 3477 and
   the 3487 tried; the complete 3486 image was not at hand); what the
-  3487's 3812-SCS emulation changes (nothing, for plain listings); whether any terminal raises Cancel, not ready or graphic
-  check; host fonts for the live printer: the output tray's
+  3487's 3812-SCS emulation changes (nothing, for plain listings);
+  whether any terminal raises Cancel, not ready or graphic check; host
+  fonts for the live printer: the output tray's
   preview and printing use the host's fonts in all three GUIs, but pages
   rendered while printing (`--printer-pages`) use the built-in fallback.

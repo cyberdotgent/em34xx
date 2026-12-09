@@ -575,7 +575,11 @@ void Station::plan_online_work(uint64_t now) {
         queue_step(std::move(clear));
         return;
     }
-    if (print_error_) return;
+    // Invalid SCS holds the printer until it reports otherwise. A Cancel
+    // ends with the Clear: a printer that went on showing it would
+    // otherwise stop taking data for good [hypothesis: no terminal has
+    // raised Cancel yet].
+    if (printer_status_ & (printer_status::InvalidCode | printer_status::InvalidParameter)) return;
     if (print_pos_ >= print_data_.size()) {
         print_data_.clear();
         print_pos_ = 0;

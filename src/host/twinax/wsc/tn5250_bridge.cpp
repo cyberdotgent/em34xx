@@ -382,21 +382,37 @@ void PrinterStationPort::printer_status(uint8_t byte2) {
 // printer: it rejected the data, or its operator pressed Cancel. The rest of
 // the spooled file is dropped too, the host is told (the error answers the
 // file's last record, or the next record if that has not come yet), and the
-// job ends once the cleared printer reports print complete. A Cancel with
-// no spooled file under way has nothing to answer [hypothesis].
+// job ends once the cleared printer reports print complete.
+//
+// A Cancel with no spooled file under way has no record to answer: the
+// controller still clears the printer, and drops what it holds of a chain
+// of one record, which the host has had answered. OS/400 sends such chains
+// as setup data of 13 to 134 bytes, never a spooled file (observed,
+// docs/printing.md). A Cancel while the rest of a file is already being
+// dropped, or its negative response is still to go, is not answered again.
 void PrinterStationPort::print_error(uint8_t byte2) {
     using PE = tn5250::PrinterSession::PrintError;
     namespace ps = printer_status;
     const bool invalid = (byte2 & (ps::InvalidCode | ps::InvalidParameter)) != 0;
     if (!invalid && !file_open_ && !held_ && !job_printing_ && job_ends_.empty()) {
+        given_ += in_flight_ + buffer_.size();
+        in_flight_ = 0;
+        LOG_INFO("wsc", "station %u: Cancel on the printer with no spooled file to cancel%s", station_.address,
+                 buffer_.empty() ? "" : "; the rest of a setup chain dropped");
+        buffer_.clear();
+        return;
+    }
+    if (discarding_ || reject_next_) {   // this file is answered already
         given_ += in_flight_;
         in_flight_ = 0;
-        LOG_INFO("wsc", "station %u: Cancel on the printer with no spooled file to cancel", station_.address);
+        LOG_INFO("wsc", "station %u: Cancel on the printer, its spooled file already ended", station_.address);
         return;
     }
     ++errors_;
     if (byte2 & ps::InvalidCode) error_ = PE::InvalidCommand;
     else if (byte2 & ps::InvalidParameter) error_ = PE::InvalidParameter;
+    // In an error state: as it shows now, or as it last reported it (a
+    // printer may drop its end of forms as its operator presses Cancel).
     else error_ = ((byte2 & kInterventionBits) || intervention_) ? PE::CancelInError : PE::Cancel;
     given_ += in_flight_;
     in_flight_ = 0;

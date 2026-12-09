@@ -1008,3 +1008,98 @@ TEST_CASE("tn5250 bridge: Cancel with no spooled file under way tells the host n
     REQUIRE(t.b->run_until([&] { return t.p->printed().size() >= data.size(); }));
     REQUIRE(t.b->run_until([&] { return print_completes(t.printer_server->sent()) == 1; }));
 }
+
+namespace {
+size_t count_of(const Bytes& s, const Bytes& rec) {
+    size_t n = 0;
+    for (auto it = s.begin(); (it = std::search(it, s.end(), rec.begin(), rec.end())) != s.end(); ++it) ++n;
+    return n;
+}
+} // namespace
+
+TEST_CASE("tn5250 bridge: a second Cancel while the file is being dropped is not answered again") {
+    PrinterBench t;
+    t.printer_server->push(print_record(Bytes(1000, 0x40), 0x10));
+    REQUIRE(t.b->run_until([&] {
+        if (t.p->printed().size() < 256) return false;
+        t.p->printer_status = 0x08;
+        return true;
+    }));
+    REQUIRE(t.b->run_until([&] { return t.p->printer_clears() == 1; }));
+    t.p->printer_status = 0x10;
+    t.printer_server->push(print_record(Bytes(100, 0x40), 0x00));   // the file goes on
+    REQUIRE(t.b->run_until([&] { return t.sent(cancel_response(0x00)); }));
+    const size_t completes = print_completes(t.printer_server->sent());
+    t.p->printer_status = 0x08;   // Cancel again, while the rest is dropped
+    REQUIRE(t.b->run_until([&] { return t.p->printer_clears() == 2; }));
+    t.p->printer_status = 0x10;
+    t.printer_server->push(print_record(Bytes(100, 0x40), 0x00));
+    t.printer_server->push(print_record({0x00}, 0x08));
+    REQUIRE(t.b->run_until([&] { return print_completes(t.printer_server->sent()) == completes + 2; }));
+    CHECK(count_of(t.printer_server->sent(), cancel_response(0x00)) == 1);
+}
+
+TEST_CASE("tn5250 bridge: Cancel during a chain of one record drops the rest of it") {
+    PrinterBench t;
+    t.printer_server->push(print_record(Bytes(1000, 0x40), 0x18));   // first and last of chain
+    REQUIRE(t.b->run_until([&] {
+        if (t.p->printed().size() < 256) return false;
+        t.p->printer_status = 0x08;
+        return true;
+    }));
+    REQUIRE(t.b->run_until([&] { return t.p->printer_clears() == 1; }));
+    const size_t cleared = t.p->printed().size();
+    t.p->printer_status = 0x10;
+    t.b->run_for_emulated(1'000'000'000);
+    // Nothing more of the chain: its rest would start in the middle of it.
+    const size_t printed = t.p->printed().size();
+    CHECK(printed == cleared);
+    CHECK_FALSE(t.sent(cancel_response(0x00)));
+    // The next file starts at its own first byte, not in the middle of the
+    // dropped chain.
+    const Bytes data = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6};
+    t.printer_server->push(print_record(data, 0x10));
+    REQUIRE(t.b->run_until([&] { return t.p->printed().size() >= printed + data.size(); }));
+    CHECK(t.p->printed().size() == printed + data.size());
+    CHECK(std::equal(data.begin(), data.end(), t.p->printed().begin() + long(printed)));
+}
+
+TEST_CASE("tn5250 bridge: a Cancel the printer goes on showing does not stop it for good") {
+    PrinterBench t;
+    t.printer_server->push(print_record(Bytes(1000, 0x40), 0x10));
+    REQUIRE(t.b->run_until([&] {
+        if (t.p->printed().size() < 256) return false;
+        t.p->printer_status = 0x08;   // and it stays
+        return true;
+    }));
+    REQUIRE(t.b->run_until([&] { return t.p->printer_clears() == 1; }));
+    t.printer_server->push(print_record({0x00}, 0x08));
+    REQUIRE(t.b->run_until([&] { return t.sent(cancel_response(0x00)); }));
+    const size_t printed = t.p->printed().size();
+    const Bytes data = {0xC8, 0xC5, 0xD3, 0xD3, 0xD6};
+    t.printer_server->push(print_record(data, 0x10));
+    REQUIRE(t.b->run_until([&] { return t.p->printed().size() >= printed + data.size(); }));
+}
+
+TEST_CASE("tn5250 bridge: a new printer session hears of a printer already out of paper") {
+    PrinterBench t;
+    const Bytes end_of_forms = {0x00, 0x0F, 0x12, 0xA0, 0x01, 0x02, 0x09, 0x40,
+                                0x00, 0x01, 0xC9, 0x00, 0x03, 0x02, 0x50};
+    t.p->printer_status = 0x12;
+    REQUIRE(t.b->run_until([&] { return t.sent(end_of_forms); }));
+    {   // the host ends the printer session
+        std::lock_guard<std::mutex> g(t.printer_server->mu);
+        t.printer_server->closed = true;
+        t.printer_server->cv.notify_all();
+    }
+    REQUIRE(t.b->run_until([&] { return !t.bridge->printer(1)->connected(); }));
+    {   // and takes the next one
+        std::lock_guard<std::mutex> g(t.printer_server->mu);
+        t.printer_server->closed = false;
+        t.printer_server->from_client.clear();
+        t.printer_server->to_client.push_back(printer_negotiation());
+        t.printer_server->to_client.push_back(startup_response("I902"));
+    }
+    REQUIRE(t.b->run_until([&] { return t.bridge->printer(1)->connected(); }, 8000));
+    REQUIRE(t.b->run_until([&] { return t.sent(end_of_forms); }));
+}

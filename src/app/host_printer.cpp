@@ -92,7 +92,8 @@ bool HostPrinter::capture_to(const std::string& path, std::string& error) {
 
 void HostPrinter::strobe(uint8_t data) {
     LOG_TRACE("printer", "byte %02X", data);
-    if (condition() != PrinterCondition::Ready)
+    // Once per condition: a terminal that ignores BUSY would strobe on.
+    if (condition() != PrinterCondition::Ready && !strobe_warned_.exchange(true))
         LOG_WARN("printer", "byte %02X strobed while the printer is %s", data, printer_condition_name(condition()));
     ++bytes_;
     if (capture_) std::fputc(data, capture_);
@@ -142,6 +143,7 @@ ParallelStatus HostPrinter::status() const {
 
 bool HostPrinter::set_condition(PrinterCondition c) {
     condition_.store(int(c));
+    strobe_warned_.store(false);
     LOG_INFO("printer", "printer %s", printer_condition_name(c));
     return true;
 }
