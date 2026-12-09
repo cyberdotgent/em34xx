@@ -449,6 +449,48 @@ TEST_CASE("profile: TOML round trip and validation") {
     CHECK(bare == full);
 }
 
+TEST_CASE("profile: a session's printer settings") {
+    Profile p;
+    p.model = "3487";
+    p.session(0).host = "slonky";
+    p.session(1).host = "slonky";
+    p.session(1).device_name = "EMPRT02";
+    CHECK(p.session(1).printer.is_default());
+    CHECK(profile_to_toml(p).find("[session.printer]") == std::string::npos);   // defaults are not written
+
+    p.session(1).printer.paper = "green";
+    p.session(1).printer.courier = "Courier Prime";
+    CHECK(p.validate().empty());
+    const std::string text = profile_to_toml(p);
+    CHECK(text.find("paper = 'green'") != std::string::npos);
+    Profile back;
+    std::string error;
+    REQUIRE(parse_profile(text, "x", back, error));
+    CHECK(back == p);
+    CHECK(back.session(1).printer.paper == "green");
+    CHECK(back.session(1).printer.courier == "Courier Prime");
+    CHECK(back.session(1).printer.univers.empty());
+
+    // A printout's session; no session: the first one that is set.
+    CHECK(p.printer_for("Session 2").paper == "green");
+    CHECK(p.printer_for("Session 1").paper.empty());
+    CHECK(p.printer_for("").paper == "green");
+    CHECK(p.printer_for("Session 9").paper == "green");
+
+    // "plain" and "" are the same paper.
+    Profile q = p;
+    q.session(1).printer.paper = "plain";
+    Profile r = p;
+    r.session(1).printer.paper = "";
+    CHECK(q == r);
+
+    p.session(1).printer.paper = "pink";
+    CHECK(p.validate().find("paper") != std::string::npos);
+    p.session(1).printer.paper = "blue";
+    p.session(1).printer.univers = "Arial\nBold";
+    CHECK(p.validate().find("font") != std::string::npos);
+}
+
 TEST_CASE("profile: the connect configuration and trusting a certificate") {
     AppConfig base;
     base.model = "3477";

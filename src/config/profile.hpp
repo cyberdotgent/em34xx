@@ -39,6 +39,16 @@
 //   cert_sha256 = ""               optional: the trusted certificate of this
 //                                  session's host when it is another system
 //
+//   [session.printer]              optional, for a session that prints: how
+//   paper = "green"                the output tray shows its printouts.
+//                                  "plain" (default), "green" or "blue": the
+//                                  paper under Proprinter output
+//                                  (docs/output-tray.md, "Paper")
+//   courier = "Courier New"        host font families standing in for the
+//   line_printer = ""              LaserJet III's internal fonts; absent or
+//   cg_times = ""                  "" = the platform's default
+//   univers = ""                   (docs/output-tray.md, "Fonts")
+//
 // Whether a session that can be a display or the printer is one or the
 // other is the terminal's own setup: the profile does not say, and the
 // controller takes what the device reports (StationType::Auto).
@@ -67,12 +77,31 @@ enum class ProfileTlsMode {
 const char* profile_tls_mode_name(ProfileTlsMode m);
 bool parse_profile_tls_mode(const std::string& text, ProfileTlsMode& out);
 
+// How the output tray shows a session's printouts.
+struct ProfilePrinter {
+    std::string paper;          // "" (= "plain"), "plain", "green", "blue"
+    std::string courier;        // host font families; "" = the default
+    std::string line_printer;
+    std::string cg_times;
+    std::string univers;
+    bool is_default() const {
+        return (paper.empty() || paper == "plain") && courier.empty() && line_printer.empty() && cg_times.empty() &&
+               univers.empty();
+    }
+    bool operator==(const ProfilePrinter& o) const {
+        return (paper.empty() ? "plain" : paper) == (o.paper.empty() ? "plain" : o.paper) && courier == o.courier &&
+               line_printer == o.line_printer && cg_times == o.cg_times && univers == o.univers;
+    }
+    bool operator!=(const ProfilePrinter& o) const { return !(*this == o); }
+};
+
 struct ProfileSession {
     std::string host;              // empty = session not used
     uint16_t port = 23;
     std::string device_name;
     std::string cert_sha256;       // per-session trusted certificate (another host)
     bool tls = false;              // TLS for this session (settings in Profile)
+    ProfilePrinter printer;
     bool used() const { return !host.empty(); }
 };
 
@@ -101,6 +130,12 @@ struct Profile {
     // What the terminal's session `i` can be; Display for a model this build
     // does not know or a session past the terminal's.
     SessionKind session_kind(size_t i) const;
+
+    // The printer settings for a printout from `source` ("Session N", as
+    // the output tray records it): that session's; for no or another
+    // source, the first session's whose settings are not the defaults, else
+    // the defaults.
+    const ProfilePrinter& printer_for(const std::string& source) const;
 
     // Whether any used session connects with TLS.
     // Fill in `variant` and `phosphor` with what "" stands for (and drop a

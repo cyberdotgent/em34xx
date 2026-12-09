@@ -9,6 +9,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <sstream>
 
 namespace em34xx {
@@ -89,6 +90,12 @@ std::string Profile::validate() const {
         Sha256Digest d;
         if (!s.cert_sha256.empty() && !parse_sha256_fingerprint(s.cert_sha256, d))
             return which + ": the certificate fingerprint is not a SHA-256 fingerprint";
+        const ProfilePrinter& pr = s.printer;
+        if (!pr.paper.empty() && pr.paper != "plain" && pr.paper != "green" && pr.paper != "blue")
+            return which + ": the paper is not plain, green or blue";
+        for (const std::string* f : {&pr.courier, &pr.line_printer, &pr.cg_times, &pr.univers})
+            if (f->size() > 100 || f->find_first_of("\r\n\t") != std::string::npos)
+                return which + ": a printer font name is not a font family name";
     }
     Sha256Digest d;
     if (any_tls() && tls_mode == ProfileTlsMode::Fingerprint) {
@@ -127,10 +134,22 @@ bool Profile::operator==(const Profile& other) const {
         return false;
     for (size_t i = 0; i < std::max(sessions.size(), o.sessions.size()); ++i) {
         const ProfileSession &a = session(i), &b = o.session(i);
-        if (a.host != b.host || a.port != b.port || a.tls != b.tls || a.device_name != b.device_name || a.cert_sha256 != b.cert_sha256)
+        if (a.host != b.host || a.port != b.port || a.tls != b.tls || a.device_name != b.device_name ||
+            a.cert_sha256 != b.cert_sha256 || a.printer != b.printer)
             return false;
     }
     return true;
+}
+
+const ProfilePrinter& Profile::printer_for(const std::string& source) const {
+    static const ProfilePrinter kDefault;
+    unsigned n = 0;
+    char tail = 0;
+    if (std::sscanf(source.c_str(), "Session %u%c", &n, &tail) == 1 && n >= 1 && n <= sessions.size())
+        return sessions[n - 1].printer;
+    for (const ProfileSession& s : sessions)
+        if (!s.printer.is_default()) return s.printer;
+    return kDefault;
 }
 
 bool parse_profile(const std::string& text, const std::string& origin, Profile& out, std::string& error) {
@@ -221,6 +240,13 @@ bool parse_profile(const std::string& text, const std::string& origin, Profile& 
             }
             if (auto v = (*t)["device_name"].value<std::string>()) s.device_name = *v;
             if (auto v = (*t)["cert_sha256"].value<std::string>()) s.cert_sha256 = *v;
+            if (const toml::table* pr = (*t)["printer"].as_table()) {
+                if (auto v = (*pr)["paper"].value<std::string>()) s.printer.paper = trim(*v);
+                if (auto v = (*pr)["courier"].value<std::string>()) s.printer.courier = trim(*v);
+                if (auto v = (*pr)["line_printer"].value<std::string>()) s.printer.line_printer = trim(*v);
+                if (auto v = (*pr)["cg_times"].value<std::string>()) s.printer.cg_times = trim(*v);
+                if (auto v = (*pr)["univers"].value<std::string>()) s.printer.univers = trim(*v);
+            }
         }
     }
     p.normalize();
@@ -250,6 +276,14 @@ std::string profile_to_toml(const Profile& profile) {
         toml::table t{{"host", s.host}, {"port", int64_t(s.port)}, {"tls", s.tls}};
         if (!s.device_name.empty()) t.insert("device_name", s.device_name);
         if (!s.cert_sha256.empty()) t.insert("cert_sha256", s.cert_sha256);
+        if (!s.printer.is_default()) {
+            toml::table pr{{"paper", s.printer.paper.empty() ? std::string("plain") : s.printer.paper}};
+            if (!s.printer.courier.empty()) pr.insert("courier", s.printer.courier);
+            if (!s.printer.line_printer.empty()) pr.insert("line_printer", s.printer.line_printer);
+            if (!s.printer.cg_times.empty()) pr.insert("cg_times", s.printer.cg_times);
+            if (!s.printer.univers.empty()) pr.insert("univers", s.printer.univers);
+            t.insert("printer", std::move(pr));
+        }
         sessions.push_back(std::move(t));
     }
     toml::table root{{"format", int64_t(Profile::kFormat)},
