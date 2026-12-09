@@ -62,7 +62,7 @@ keeps running (from `WinMain`: exit code 3).
 5. The global keymap (`keymap.toml`) is checked; a broken file is reported
    and the built-in PCOMM map is used.
 6. The `Application` starts with a command line built from all this
-   (`--model`, `--rom-dir`, `--phosphor`, `--speed`, `--keymap`, `--nvram`,
+   (`--model`, `--rom-dir`, `--phosphor`, `--keymap`, `--nvram`,
    `--unmapped log`, `--log info --log-file <folder>\em34xxw.log`,
    `--no-crt`). `--unmapped log`: an access the model does not decode is
    logged and the terminal keeps running (the emulator's default, `stop`,
@@ -152,8 +152,6 @@ here; they are now ignored.
 [startup]
 open_profile = false     # open `profile` at start (Settings > Startup)
 profile = ""
-[emulator]
-speed = 100              # percent; 0 = unthrottled (no Settings control; see below)
 [tls]
 min_version = "1.2"      # default minimum for profiles that set none
 [display]
@@ -167,10 +165,11 @@ height = 925
 maximized = false
 ```
 
-The TLS minimum applies at the next connect. `speed` has no control in
-Settings in any front end: above 100% the terminal's own timing (blink,
-typematic) runs faster than the real device, so it is a developer knob,
-set by hand here, by `--speed` or by the monitor's `speed` command.
+The TLS minimum applies at the next connect. The front ends always run the
+terminal at its own speed: above 100% its timing (blink, typematic) runs
+faster than the real device. An `[emulator] speed` left by an older version
+is ignored and dropped at the next save; `--speed` and the monitor's `speed`
+command remain for development.
 
 Unknown keys are ignored and missing ones take defaults. Files are written
 to a temporary name and renamed over the old one.

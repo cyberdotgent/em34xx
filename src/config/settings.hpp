@@ -42,7 +42,6 @@ struct WindowPlacement {
 };
 
 struct AppSettings {
-    unsigned speed_percent = 100;
     TlsVersion tls_min_version = TlsVersion::Tls1_2;
     double zoom = 1.0;
     BurnSpeed burn_in = BurnSpeed::Slow;

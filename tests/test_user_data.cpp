@@ -305,16 +305,21 @@ TEST_CASE("user folder: ROM status and import") {
     }
 }
 
+TEST_CASE("settings: an old emulator speed is not read or written") {
+    AppSettings s;
+    std::string err;
+    REQUIRE(parse_settings("[emulator]\nspeed = 400\n", "old", s, err));
+    CHECK(settings_to_toml(s).find("speed") == std::string::npos);
+}
+
 TEST_CASE("settings: defaults, round trip, tolerance") {
     AppSettings s;
     std::string err;
     REQUIRE(parse_settings("", "empty", s, err));
     CHECK(s.zoom == 1.0);
-    CHECK(s.speed_percent == 100);
     CHECK_FALSE(s.window.valid);
     CHECK(s.burn_in == BurnSpeed::Slow);   // on unless turned off
 
-    s.speed_percent = 0;
     s.startup_open = true;
     s.startup_profile = "PUB400";
     s.tls_min_version = TlsVersion::Tls1_0;
@@ -324,7 +329,6 @@ TEST_CASE("settings: defaults, round trip, tolerance") {
     AppSettings back;
     REQUIRE(parse_settings(settings_to_toml(s), "rt", back, err));
     CHECK(back.burn_in == BurnSpeed::Off);
-    CHECK(back.speed_percent == 0);
     CHECK(back.startup_open);
     CHECK(back.startup_profile == "PUB400");
     CHECK(back.tls_min_version == TlsVersion::Tls1_0);

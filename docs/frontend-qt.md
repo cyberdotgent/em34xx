@@ -80,7 +80,7 @@ As em34xxw's ("Start-up" in [frontend-win32.md](frontend-win32.md)):
 5. The global keymap (`keymap.toml`) is checked; a broken file is reported
    and the built-in PCOMM map is used.
 6. The `Application` starts with em34xxw's command line (`--model`,
-   `--rom-dir`, `--speed`, `--keymap`, `--nvram`, `--eeprom`, `--unmapped
+   `--rom-dir`, `--keymap`, `--nvram`, `--eeprom`, `--unmapped
    log`, `--log info --log-file <folder>/em34xx-qt.log`, `--no-crt`,
    `--phosphor`). `EM34XX_LOG` replaces `info` with any `--log` spec.
 7. The window opens. A profile on the command line connects (asked about

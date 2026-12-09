@@ -984,7 +984,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         if (x.address != i) continue;
         if (x.printer) {
             // The terminal has its printer port here.
-            ind.tip = label + ": the terminal's printer port, " + x.state + "\nprinter sessions are not supported yet";
+            ind.tip = label + ": the terminal's printer port, " + x.state;
             return ind;
         }
         s = &x;
@@ -2075,8 +2075,6 @@ void CocoaFrontend::changed() {
                                      variant->id,
                                      "--rom-dir",
                                      L.dirs->roms(),
-                                     "--speed",
-                                     std::to_string(L.settings.speed_percent),
                                      "--keymap",
                                      L.keymap_path.empty() ? std::string("mac") : L.keymap_path,
                                      // Every terminal of a model shares its battery-backed RAM

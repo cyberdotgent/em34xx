@@ -1005,7 +1005,7 @@ SessionIndicator MainWindow::session_indicator(unsigned i, const std::vector<Twi
         if (x.address != i) continue;
         if (x.printer) {
             // The terminal has its printer port here.
-            ind.tip = label + ": the terminal's printer port, " + x.state + "\nprinter sessions are not supported yet";
+            ind.tip = label + ": the terminal's printer port, " + x.state;
             return ind;
         }
         s = &x;
@@ -1881,8 +1881,6 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
                    variant.id,
                    "--rom-dir",
                    launch.dirs->roms(),
-                   "--speed",
-                   std::to_string(launch.settings.speed_percent),
                    "--keymap",
                    launch.keymap_path.empty() ? std::string("pcomm") : launch.keymap_path,
                    "--nvram",

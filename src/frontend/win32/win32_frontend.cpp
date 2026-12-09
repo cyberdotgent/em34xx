@@ -879,7 +879,7 @@ SessionIndicator Win32Frontend::session_indicator(unsigned i, const std::vector<
             // The terminal has its printer port here.
             ind.orb = kOrbGrey;
             ind.lock = kLockOpenDim;
-            ind.tip = label + ": the terminal's printer port, " + x.state + "\nprinter sessions are not supported yet";
+            ind.tip = label + ": the terminal's printer port, " + x.state;
             return ind;
         }
         s = &x;
@@ -1943,8 +1943,6 @@ bool win32_prepare(Win32Launch& launch) {
                    variant.id,
                    "--rom-dir",
                    runtime_path(launch.dirs->roms()),
-                   "--speed",
-                   std::to_string(launch.settings.speed_percent),
                    "--keymap",
                    launch.keymap_path.empty() ? std::string("pcomm") : runtime_path(launch.keymap_path),
                    "--nvram",

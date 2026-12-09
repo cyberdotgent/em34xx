@@ -83,7 +83,6 @@ bool parse_settings(const std::string& text, const std::string& origin, AppSetti
         if (v->empty() || UserDirs::valid_profile_name(*v, why)) s.startup_profile = *v;
         else LOG_WARN("config", "%s: startup.profile ignored: %s", origin.c_str(), why.c_str());
     }
-    if (auto v = root["emulator"]["speed"].value<int64_t>()) s.speed_percent = unsigned(*v < 0 ? 0 : *v > 10000 ? 10000 : *v);
     if (auto v = root["tls"]["min_version"].value<std::string>()) {
         TlsVersion t;
         if (parse_tls_version(*v, t) && t != TlsVersion::Any) s.tls_min_version = t;
@@ -119,7 +118,6 @@ std::string settings_to_toml(const AppSettings& s) {
     }
     toml::table root{
         {"startup", toml::table{{"open_profile", s.startup_open}, {"profile", s.startup_profile}}},
-        {"emulator", toml::table{{"speed", int64_t(s.speed_percent)}}},
         {"tls", toml::table{{"min_version", tls_version_name(s.tls_min_version)}}},
         {"display", toml::table{{"burn_in", burn_speed_name(s.burn_in)}}},
         {"window", window},
