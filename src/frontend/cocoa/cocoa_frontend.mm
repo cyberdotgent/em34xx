@@ -356,7 +356,6 @@ private:
 // Close the sessions, stop the terminal and write its battery-backed RAM.
 - (void)shutdownTerminal;
 - (void)setKeymapSpec:(const std::string&)spec;
-- (void)setSpeed:(unsigned)pct;
 // The burn-in setting or the tube changed: draw the picture again.
 - (void)tubeChanged;
 - (void)displayChanged;
@@ -1423,10 +1422,6 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         error_alert(_win, "The keymap was saved but could not be applied", error);
 }
 
-- (void)setSpeed:(unsigned)pct {
-    if (_app) _app->set_speed_percent(pct);
-}
-
 // Save (or Save As) the current profile. False when cancelled or failed.
 - (bool)saveCurrent:(bool)saveAs {
     if (!_cur.active) return false;
@@ -2350,8 +2345,6 @@ void CocoaFrontend::changed() {
             EMAppDelegate* d = weak;
             if (!d) return;
             const AppSettings& now = d->_launch->settings;
-            if (now.speed_percent != before.speed_percent)
-                for (EMMainController* t in d->_terminals) [t setSpeed:now.speed_percent];
             if (now.burn_in != before.burn_in)
                 for (EMMainController* t in d->_terminals) [t tubeChanged];
             std::string error;

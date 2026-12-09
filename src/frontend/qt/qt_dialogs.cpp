@@ -51,7 +51,6 @@ namespace em34xx::qt {
 
 namespace {
 
-const unsigned kSpeeds[] = {25, 50, 100, 200, 400, 0};
 const TlsVersion kTlsVersions[] = {TlsVersion::Ssl3, TlsVersion::Tls1_0, TlsVersion::Tls1_1, TlsVersion::Tls1_2,
                                    TlsVersion::Tls1_3};
 constexpr int kTlsVersionCount = int(sizeof kTlsVersions / sizeof kTlsVersions[0]);
@@ -258,14 +257,6 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
 
     auto* emulation = new QGroupBox(QStringLiteral("Emulation"), dlg.get());
     auto* form = new QFormLayout(emulation);
-    auto* speed = new QComboBox(emulation);
-    int speed_sel = 2;
-    for (size_t i = 0; i < sizeof kSpeeds / sizeof kSpeeds[0]; ++i) {
-        speed->addItem(kSpeeds[i] ? qs(format("%u %%", kSpeeds[i])) : QStringLiteral("Unthrottled"));
-        if (kSpeeds[i] == s.speed_percent) speed_sel = int(i);
-    }
-    speed->setCurrentIndex(speed_sel);
-    form->addRow(QStringLiteral("&Speed:"), speed);
     auto* tls = new QComboBox(emulation);
     for (int i = 0; i < kTlsVersionCount; ++i) {
         tls->addItem(qs(tls_version_label(kTlsVersions[i])));
@@ -324,7 +315,6 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
     s.startup_open = open->isChecked();
     const int pr = profile->currentIndex();
     s.startup_profile = pr > 0 && size_t(pr) <= profiles.size() ? profiles[size_t(pr - 1)] : "";
-    if (speed->currentIndex() >= 0) s.speed_percent = kSpeeds[speed->currentIndex()];
     if (tls->currentIndex() >= 0) s.tls_min_version = kTlsVersions[tls->currentIndex()];
     if (burn->currentIndex() >= 0) s.burn_in = BurnSpeed(burn->currentIndex());
     return true;

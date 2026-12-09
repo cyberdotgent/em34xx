@@ -19,11 +19,9 @@ using namespace em34xx::cocoa;
 
 namespace {
 
-const unsigned kSpeeds[] = {25, 50, 100, 200, 400, 0};
 const TlsVersion kTlsVersions[] = {TlsVersion::Ssl3, TlsVersion::Tls1_0, TlsVersion::Tls1_1, TlsVersion::Tls1_2,
                                    TlsVersion::Tls1_3};
 constexpr size_t kTlsVersionCount = sizeof kTlsVersions / sizeof kTlsVersions[0];
-constexpr size_t kSpeedCount = sizeof kSpeeds / sizeof kSpeeds[0];
 
 std::string tls_version_label(TlsVersion v) {
     switch (v) {
@@ -391,7 +389,6 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     NSWindow* _window;
     NSButton* _startup;
     NSPopUpButton* _startupProfile;
-    NSPopUpButton* _speed;
     NSPopUpButton* _tlsMin;
     NSPopUpButton* _burn;
 }
@@ -409,13 +406,9 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     _startup = check_box(@"Open a session on startup:", self, @selector(changed:));
     _startupProfile = popup({}, self, @selector(changed:));
     [_startupProfile.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
-    std::vector<std::string> speeds;
-    for (unsigned s : kSpeeds) speeds.push_back(s ? format("%u %%", s) : std::string("Unthrottled"));
-    _speed = popup(speeds, self, @selector(changed:));
     _tlsMin = popup(tls_version_items(""), self, @selector(changed:));
     _burn = popup({"Off", "Slow", "Fast", "Hyper"}, self, @selector(changed:));
     NSTextField* burnNote = small_label(@"How fast the picture wears the tube. View > Burn-in > Replace CRT fits a new one.");
-    NSTextField* speedNote = small_label(@"Of the terminal's own clock; applies at once.");
     NSTextField* tlsNote = small_label(@"For profiles that set none; applies at the next connection.");
     NSButton* roms = push_button(@"ROM Images…", self, @selector(roms:));
     NSTextField* folder = small_label(ns(_dirs->root()));
@@ -426,8 +419,6 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
 
     NSGridView* g = form(@[
         @[ label(@"Startup:"), hstack(@[ _startup, _startupProfile ]) ],
-        @[ label(@"Speed:"), _speed ],
-        @[ empty(), speedNote ],
         @[ label(@"Minimum TLS version:"), _tlsMin ],
         @[ empty(), tlsNote ],
         @[ label(@"Screen burn-in:"), _burn ],
@@ -437,8 +428,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     ]);
     [g rowAtIndex:2].topPadding = -4;
     [g rowAtIndex:4].topPadding = -4;
-    [g rowAtIndex:6].topPadding = -4;
-    [g rowAtIndex:7].topPadding = 8;
+    [g rowAtIndex:5].topPadding = 8;
     NSTextField* note = small_label(@"Settings, ROM images, the keymap and the connection profiles are kept in "
                                     @"the user folder.");
     set_content(_window, vstack(@[ g, note ], 14));
@@ -456,10 +446,6 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     [_startupProfile selectItemAtIndex:sel];
     _startup.state = _settings->startup_open ? NSControlStateValueOn : NSControlStateValueOff;
     _startupProfile.enabled = _settings->startup_open;
-    NSInteger speed = 2;
-    for (size_t i = 0; i < kSpeedCount; ++i)
-        if (kSpeeds[i] == _settings->speed_percent) speed = NSInteger(i);
-    [_speed selectItemAtIndex:speed];
     NSInteger tls = 3;
     for (size_t i = 0; i < kTlsVersionCount; ++i)
         if (kTlsVersions[i] == _settings->tls_min_version) tls = NSInteger(i);
@@ -478,8 +464,6 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         // A profile that no longer exists stays as it was until another is chosen.
         if (pr > 0 && size_t(pr) <= _profiles.size()) s.startup_profile = _profiles[size_t(pr - 1)];
         else if (pr == 0) s.startup_profile.clear();
-        const NSInteger sp = _speed.indexOfSelectedItem;
-        if (sp >= 0 && size_t(sp) < kSpeedCount) s.speed_percent = kSpeeds[sp];
         const NSInteger tv = _tlsMin.indexOfSelectedItem;
         if (tv >= 0 && size_t(tv) < kTlsVersionCount) s.tls_min_version = kTlsVersions[tv];
         const NSInteger burn = _burn.indexOfSelectedItem;

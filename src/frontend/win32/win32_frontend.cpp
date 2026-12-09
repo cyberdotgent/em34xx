@@ -1401,11 +1401,9 @@ void Win32Frontend::edit_settings() {
     release_keys();
     AppSettings s = settings();
     if (!settings_dialog(h, dirs(), s)) return;
-    const bool speed_changed = s.speed_percent != settings().speed_percent;
     s.window = settings().window;
     s.zoom = settings().zoom;
     settings() = s;
-    if (speed_changed) app_->set_speed_percent(s.speed_percent);
     dirty_ = true;   // the burn-in setting may have changed
     schedule_render();
     std::string error;

@@ -86,7 +86,6 @@ int dlu_x(HWND dlg, int dlu) {
 
 namespace {
 
-const unsigned kSpeeds[] = {25, 50, 100, 200, 400, 0};
 const TlsVersion kTlsVersions[] = {TlsVersion::Ssl3, TlsVersion::Tls1_0, TlsVersion::Tls1_1, TlsVersion::Tls1_2,
                                    TlsVersion::Tls1_3};
 
@@ -272,12 +271,6 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (d->profiles[i] == d->s.startup_profile) combo_set_sel(dlg, IDC_SET_STARTUP_PROFILE, int(i + 1));
         }
         settings_update_startup(dlg);
-        int speed_sel = 2;
-        for (size_t i = 0; i < sizeof kSpeeds / sizeof kSpeeds[0]; ++i) {
-            combo_add(dlg, IDC_SET_SPEED, kSpeeds[i] ? format("%u %%", kSpeeds[i]) : std::string("Unthrottled"));
-            if (kSpeeds[i] == d->s.speed_percent) speed_sel = int(i);
-        }
-        combo_set_sel(dlg, IDC_SET_SPEED, speed_sel);
         for (size_t i = 0; i < 5; ++i) {
             combo_add(dlg, IDC_SET_TLSMIN, tls_version_label(kTlsVersions[i]));
             if (kTlsVersions[i] == d->s.tls_min_version) combo_set_sel(dlg, IDC_SET_TLSMIN, int(i));
@@ -312,8 +305,6 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             d->s.startup_open = IsDlgButtonChecked(dlg, IDC_SET_STARTUP) == BST_CHECKED;
             const int pr = combo_sel(dlg, IDC_SET_STARTUP_PROFILE);
             d->s.startup_profile = pr > 0 && size_t(pr) <= d->profiles.size() ? d->profiles[size_t(pr - 1)] : "";
-            const int sp = combo_sel(dlg, IDC_SET_SPEED);
-            if (sp >= 0 && sp < int(sizeof kSpeeds / sizeof kSpeeds[0])) d->s.speed_percent = kSpeeds[sp];
             const int tv = combo_sel(dlg, IDC_SET_TLSMIN);
             if (tv >= 0 && tv < 5) d->s.tls_min_version = kTlsVersions[tv];
             const int burn = combo_sel(dlg, IDC_SET_BURN);

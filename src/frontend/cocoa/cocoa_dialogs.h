@@ -43,7 +43,7 @@ bool rom_manager_dialog(NSWindow* parent, const UserDirs& dirs, const Model* req
 bool ensure_model_roms(NSWindow* parent, const UserDirs& dirs, const Model& model, const std::string& what,
                        const ModelVariant* variant = nullptr);
 
-// em34xx > Settings: startup profile, speed, default TLS minimum, screen
+// em34xx > Settings: startup profile, default TLS minimum, screen
 // burn-in, ROM images, the user folder. Changes apply at once: `settings` is updated and
 // `changed(before)` called (the caller applies and saves them).
 void show_settings_window(const UserDirs& dirs, AppSettings& settings,

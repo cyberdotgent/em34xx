@@ -88,7 +88,7 @@ its own profile. Several terminals run side by side in one process.
 - Windows can be merged into tabs (**Window > Merge All Windows**, or
   "Prefer tabs" in System Settings > Desktop & Dock); the Window menu
   lists the terminals.
-- Settings (speed) and the keymap are global and apply to every terminal
+- Settings and the keymap are global and apply to every terminal
   at once, as they would to every em34xxw on Windows after a restart.
 
 Observed (2026-11-23, macOS 26.6.2, arm64, debug build): started with two
@@ -304,7 +304,7 @@ and timers keep running meanwhile.
   Session N, one per session of the terminal) over one set of fields,
   where em34xxw has tabs.
 - **Settings** is a window of its own, not a sheet: startup profile,
-  speed, default TLS minimum, screen burn-in, ROM Images…, the user
+  default TLS minimum, screen burn-in, ROM Images…, the user
   folder (Show in Finder). Changes apply and are saved at once, with no OK or Cancel, as
   Mac settings windows do. There is no file association button: the
   bundle declares the `.em34xx` type (`gent.cyber.em34xx.profile`,

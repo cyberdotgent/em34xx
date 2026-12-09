@@ -153,7 +153,7 @@ here; they are now ignored.
 open_profile = false     # open `profile` at start (Settings > Startup)
 profile = ""
 [emulator]
-speed = 100              # percent; 0 = unthrottled (immediately)
+speed = 100              # percent; 0 = unthrottled (no Settings control; see below)
 [tls]
 min_version = "1.2"      # default minimum for profiles that set none
 [display]
@@ -167,7 +167,10 @@ height = 925
 maximized = false
 ```
 
-Speed applies at once; the TLS minimum at the next connect.
+The TLS minimum applies at the next connect. `speed` has no control in
+Settings in any front end: above 100% the terminal's own timing (blink,
+typematic) runs faster than the real device, so it is a developer knob,
+set by hand here, by `--speed` or by the monitor's `speed` command.
 
 Unknown keys are ignored and missing ones take defaults. Files are written
 to a temporary name and renamed over the old one.
@@ -270,7 +273,7 @@ startup profile only open files in `profiles\` and do not ask.
 | File | Exit | | asks to save an unsaved or changed profile |
 | Edit | Connection Settings... (Ctrl+Shift+E) | | the running profile in the editor (OK, Cancel). A change marks the profile modified (`*`; saved with Save, asked about on exit or when another profile is opened) and applies at once: the CRT type and scan lines as in "Applying a profile's terminal settings", connection changes (hosts, ports, devices, TLS) by reconnecting with the terminal running. Without a profile it is New Connection |
 | Edit | Keymap... | yes | the keymap editor |
-| Edit | Settings... | yes | startup profile, speed, default TLS minimum, screen burn-in, ROM images, file association |
+| Edit | Settings... | yes | startup profile, default TLS minimum, screen burn-in, ROM images, file association |
 | View | Zoom > 1x / 1.5x / 2x, Zoom In, Zoom Out | | radio items, and the next level up or down; the picture area becomes the presented frame times the zoom times the DPI scale (shrunk to the work area if it does not fit); manual resizing stays possible and choosing a zoom snaps back. Saved in settings.toml |
 | View | Output Tray... (Ctrl+Shift+T) | | the Output Tray window (below) |
 | View | Burn-in > Off / Slow / Fast / Hyper, Replace CRT... | | screen burn-in (docs/burn-in.md): radio items for the speed, saved in settings.toml; Replace CRT asks, then starts a new tube |

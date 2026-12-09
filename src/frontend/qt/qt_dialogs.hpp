@@ -37,7 +37,7 @@ bool rom_manager_dialog(QWidget* owner, const UserDirs& dirs, const Model* requi
 bool ensure_model_roms(QWidget* owner, const UserDirs& dirs, const Model& model, const std::string& what,
                        const ModelVariant* variant = nullptr);
 
-// Edit > Settings (application-wide: startup profile, speed, default TLS
+// Edit > Settings (application-wide: startup profile, default TLS
 // minimum, burn-in, ROM images, file association).
 bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s);
 

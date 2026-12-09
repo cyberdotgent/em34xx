@@ -1466,11 +1466,9 @@ void MainWindow::edit_keymap() {
 void MainWindow::edit_settings() {
     AppSettings s = settings();
     if (!settings_dialog(this, dirs(), s)) return;
-    const bool speed_changed = s.speed_percent != settings().speed_percent;
     s.window = settings().window;
     s.zoom = settings().zoom;
     settings() = s;
-    if (speed_changed) app_.set_speed_percent(s.speed_percent);
     screen_->set_tube(settings().burn_in == BurnSpeed::Off ? nullptr : &tube_);
     std::string error;
     if (!save_settings(dirs().settings_file(), settings(), error)) error_box(this, error);

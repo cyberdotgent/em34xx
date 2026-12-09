@@ -36,7 +36,7 @@ bool rom_manager_dialog(HWND owner, const UserDirs& dirs, const Model* required,
 bool ensure_model_roms(HWND owner, const UserDirs& dirs, const Model& model, const std::string& what,
                        const ModelVariant* variant = nullptr);
 
-// Edit > Settings (application-wide: speed, default TLS minimum, files).
+// Edit > Settings (application-wide: default TLS minimum, files).
 bool settings_dialog(HWND owner, const UserDirs& dirs, AppSettings& s);
 
 enum class ProfileEditMode {
