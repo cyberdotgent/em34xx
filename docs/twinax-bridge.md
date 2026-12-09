@@ -95,6 +95,25 @@ Rules from the documentation:
   printer session cannot [doc 3489 UG 1.1.3, 5.2.21, App. G]. Shared
   addressing needs session multiplexing that em34xx does not model;
   em34xx gives each session its own address.
+- The 5494 Functions Reference, chapter 11, describes shared addressing
+  from the controller's side [doc FR 11-1, 11-2]:
+  - It names the 3488 Model V as one such display, with 1-4 display
+    sessions on one port and station address.
+  - One session on each address is the base session, and it is always
+    activated. At power-on the display asks for 1-3 shared sessions. A
+    controller without the function, or one that has reached its session
+    limit (120 on a 5494), refuses some or all of them. The display then
+    switches only among the sessions that started. Errors on the cable
+    are logged against the base address.
+  - Shared sessions are left-to-right only. The host's request to reverse
+    the screen (Start of Header order) is ignored, and the Reverse key is
+    not allowed. em34xx never reverses the screen in any case.
+  - The chapter does not say how the display asks for its sessions on the
+    cable. Modelling shared addressing (for the 3489) would need that from
+    the 3488/3489 documentation or from observation.
+  - None of the terminals em34xx runs offers it. The 3477's and 3486's
+    setup modes give each session its own address [obs, docs/bringup-3477.md,
+    docs/bringup-3486.md], and the 3489 is a placeholder (docs/models.md).
 - Keys go only to the session on the screen; hidden sessions must still be
   polled [obs]. The 3197 allows concurrent viewing only at 24x80 [doc PAI
   14.0]. The 3489 allows a 27x132 vertical split [doc 3489 UG 5.5.1].
