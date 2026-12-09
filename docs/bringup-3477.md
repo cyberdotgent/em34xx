@@ -986,6 +986,22 @@ screen snapshot and use it in clipboard decoding. The colour 3477
 layout selects 500; the 3486/3487 layout and untested monochrome 3477
 retain 37. This is a working model of the tested primary font, not yet
 an exhaustive mapping of every glyph or national font. No rendering,
-controller translation or terminal key behavior changes. Retest live
-copy after rebuilding, and verify other variants before extending the
-assumption. Hidden cells and alternate fonts remain masked.
+controller translation or terminal key behavior changes. Verify other
+variants before extending the assumption. Hidden cells and alternate
+fonts remain masked.
+
+### Review-fix validation (2026-12-08)
+
+Intel macOS native release build at 03d96e5 passed all nine non-slow
+CTest suites, including the wire-code and display-copy regressions.
+Live Cocoa tests on OS/400 V3R2 using the original firmware and US
+122-key layout: both 3477-FC and 3487-HC passed an exact copied-text
+comparison of the 62-character punctuation test (31 supported ASCII
+punctuation characters with letter markers; caret omitted). The
+3477-FC displayed the reviewer's `if [ x != y ]` correctly. Pasting
+`ABC^DEF` was refused with a validation dialog and left the existing
+command field unchanged. These tests validate the tested clipboard
+round trip; they do not establish every national font or keyboard ID.
+The monochrome 3477, Enhanced keyboard and final Win32 runtime
+behavior remain unverified. No diagnostic experiment code is included
+in the review-fix branch.
