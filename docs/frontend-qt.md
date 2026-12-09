@@ -135,8 +135,8 @@ key belongs to the terminal.
   a lock per session of the terminal (`ModelInfo::sessions`: one on the
   3483 and 3472, two on the 3477, three on the 3486/3487; more while a
   session past them is used), with em34xxw's colours, states and tooltips.
-  A session the terminal uses as its printer port is grey. "3 new
-  printouts" (a flat button) when the output tray has unread jobs; it
+  A printer session has a dot like a display session's, and "(printer)"
+  in its tooltip. "3 new printouts" (a flat button) when the output tray has unread jobs; it
   opens the tray.
 - **Output tray** ([output-tray.md](output-tray.md)): the printer on the
   terminal's port keeps its jobs in the open profile's tray (an unsaved

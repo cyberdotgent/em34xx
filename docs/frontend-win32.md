@@ -295,7 +295,7 @@ without a profile) an orb and a lock (glyphs from `tools/gen_win32_assets.py`,
 | green | connected |
 | orange | connecting or negotiating, or waiting on the certificate prompt |
 | red | disconnected, closed or failed (the bridge retries unless the user stopped it) |
-| grey | not configured in the profile, or the terminal's printer port (no printer sessions yet) |
+| grey | not configured in the profile |
 
 The lock is closed for a session with TLS, a dimmed closed lock for TLS
 with "Accept all certificates" (encrypted, the server not verified) and

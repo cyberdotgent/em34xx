@@ -981,13 +981,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     const ProfileSession& ps = _cur.p.session(i);
     const TwinaxSessionStatus* s = nullptr;
     for (const TwinaxSessionStatus& x : all) {
-        if (x.address != i) continue;
-        if (x.printer) {
-            // The terminal has its printer port here.
-            ind.tip = label + ": the terminal's printer port, " + x.state;
-            return ind;
-        }
-        s = &x;
+        if (x.address == i) s = &x;
     }
     const bool tls = s ? s->tls : ps.tls;
     ind.lock = !tls ? Lock::Open : _cur.p.tls_mode == ProfileTlsMode::AcceptAll ? Lock::ClosedDim : Lock::Closed;
@@ -1012,7 +1006,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         state = s->state.empty() ? "connecting" : s->state;
     }
     const std::string peer = s && !s->peer.empty() ? s->peer : format("%s:%u", ps.host.c_str(), unsigned(ps.port));
-    ind.tip = label + ": " + peer + "\n" + state + "\n" + (tls ? [self tlsStateText:s] : "TLS off (plain telnet)");
+    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? [self tlsStateText:s] : "TLS off (plain telnet)");
     return ind;
 }
 

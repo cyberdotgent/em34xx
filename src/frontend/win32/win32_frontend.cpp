@@ -875,13 +875,6 @@ SessionIndicator Win32Frontend::session_indicator(unsigned i, const std::vector<
     const TwinaxSessionStatus* s = nullptr;
     for (const TwinaxSessionStatus& x : all) {
         if (x.address != i) continue;
-        if (x.printer) {
-            // The terminal has its printer port here.
-            ind.orb = kOrbGrey;
-            ind.lock = kLockOpenDim;
-            ind.tip = label + ": the terminal's printer port, " + x.state;
-            return ind;
-        }
         s = &x;
     }
     const bool tls = s ? s->tls : ps.tls;
@@ -908,7 +901,7 @@ SessionIndicator Win32Frontend::session_indicator(unsigned i, const std::vector<
         state = s->state.empty() ? "connecting" : s->state;
     }
     const std::string peer = s && !s->peer.empty() ? s->peer : format("%s:%u", ps.host.c_str(), ps.port);
-    ind.tip = label + ": " + peer + "\n" + state + "\n" + (tls ? tls_state_text(s) : "TLS off (plain telnet)");
+    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? tls_state_text(s) : "TLS off (plain telnet)");
     return ind;
 }
 
