@@ -343,6 +343,10 @@ TEST_CASE("tray recorder: the controller's job ends cut the stream; setup goes i
     CHECK(jobs[1].source == "Session 2");
     CHECK(jobs[0].setup_bytes == k3477Init.size());   // the setup again, not job one
     CHECK(jobs[0].title == "Second listing");
+    // The host print dialog's document name.
+    CHECK(tray_print_title(*tray, {jobs[0].id}) == "Second listing");
+    CHECK(tray_print_title(*tray, {jobs[0].id, jobs[1].id}) == "em34xx printouts");
+    CHECK(tray_print_title(*tray, {"no-such-job"}) == "em34xx printout");
     // One-line forms (ESC C 1 in the setup): both lines on one sheet.
     CHECK(jobs[0].pages == 1);
 

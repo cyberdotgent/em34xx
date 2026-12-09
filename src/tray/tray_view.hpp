@@ -41,6 +41,10 @@ std::string tray_size_text(uint64_t bytes);
 std::string tray_status_text(size_t unread);
 // A file name for saving a job's raw output: "<id>.prn".
 std::string tray_save_name(const TrayJob& job);
+// The document name of printing jobs `ids` through the host (what the print
+// dialog's Save as PDF offers): the printout's title for one that has one,
+// else "em34xx printout" or "em34xx printouts".
+std::string tray_print_title(const OutputTray& tray, const std::vector<std::string>& ids);
 
 // Renders one job at a time on a worker thread. Front ends poll
 // generation() from their UI timer and redraw when it changes.

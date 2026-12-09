@@ -807,7 +807,8 @@ void TrayWindow::print() {
     DOCINFOW di;
     ZeroMemory(&di, sizeof di);
     di.cbSize = sizeof di;
-    di.lpszDocName = L"em34xx printout";
+    const std::wstring doc_name = widen(tray_print_title(*tray_, ids));   // what Print to PDF offers
+    di.lpszDocName = doc_name.c_str();
     std::string error;
     if (StartDocW(dc, &di) <= 0) {
         error = "The printer could not be started.";

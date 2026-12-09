@@ -51,6 +51,12 @@ std::string tray_status_text(size_t unread) {
 
 std::string tray_save_name(const TrayJob& job) { return job.id + ".prn"; }
 
+std::string tray_print_title(const OutputTray& tray, const std::vector<std::string>& ids) {
+    TrayJob job;
+    if (ids.size() == 1 && tray.find(ids[0], job) && !job.title.empty()) return job.title;
+    return ids.size() == 1 ? "em34xx printout" : "em34xx printouts";
+}
+
 TrayPreview::TrayPreview(pcl::FontProvider* fonts) : fonts_(fonts) { thread_ = std::thread([this] { run(); }); }
 
 TrayPreview::~TrayPreview() {

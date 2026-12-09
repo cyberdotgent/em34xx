@@ -344,7 +344,7 @@ private:
         const std::vector<std::string> ids = selected_ids();
         if (!tray_ || ids.empty()) return;
         QPrinter printer(QPrinter::HighResolution);
-        printer.setDocName(QStringLiteral("em34xx printout"));
+        printer.setDocName(qs(tray_print_title(*tray_, ids)));   // what Save as PDF offers
         QPrintDialog dialog(&printer, this);
         dialog.setWindowTitle(ids.size() == 1 ? QStringLiteral("Print Printout")
                                               : QStringLiteral("Print %1 Printouts").arg(ids.size()));

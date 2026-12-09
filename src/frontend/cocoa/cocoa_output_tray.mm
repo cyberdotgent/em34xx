@@ -822,7 +822,6 @@ std::string tray_owner(const std::string& dir) {
         const std::vector<std::string> ids = [self selectedIds];
         if (!_tray || ids.empty()) return;
         std::vector<PrintPage> sheets;
-        std::string title;
         bool landscape = false;  // the first page's: the panel starts in it
         for (auto it = ids.rbegin(); it != ids.rend(); ++it) {
             std::vector<pcl::Page> pages;
@@ -840,8 +839,6 @@ std::string tray_owner(const std::string& dir) {
                 sheets.back().paper = look.paper;
                 sheets.back().number = ++number;
             }
-            TrayJob job;
-            if (ids.size() == 1 && _tray->find(*it, job)) title = job.title;
         }
         if (sheets.empty()) {
             info_alert(_win, ids.size() == 1 ? "The printout has no pages." : "The printouts have no pages.");
@@ -863,7 +860,7 @@ std::string tray_owner(const std::string& dir) {
         // operation has one orientation: a page of the other fits, smaller.
         info.orientation = landscape ? NSPaperOrientationLandscape : NSPaperOrientationPortrait;
         NSPrintOperation* op = [NSPrintOperation printOperationWithView:view printInfo:info];
-        op.jobTitle = title.empty() ? (ids.size() == 1 ? @"em34xx printout" : @"em34xx printouts") : ns(title);
+        op.jobTitle = ns(tray_print_title(*_tray, ids));
         op.showsPrintPanel = YES;
         op.showsProgressPanel = YES;
         op.printPanel.options = op.printPanel.options | NSPrintPanelShowsPaperSize | NSPrintPanelShowsOrientation;
