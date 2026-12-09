@@ -293,6 +293,15 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   (observed, 2026-12-01, 3487 and 3486). The 3486 on `54G0011` prints the
   same jobs; how its output differs from the 3487's is in docs/printing.md
   (observed).
+- **Printer conditions** (3487 image, LaserJet III, printer at address 1,
+  local controller, the monitor's `printer` command; observed 2026-12-09).
+  The same as the 3477's (docs/bringup-3477.md, "Printer port"): out of
+  paper is end of forms, `12` idle, `02` and `22` with a job waiting or
+  under way; off line and error set no bit, the job waits (`00`). Back to
+  ready, the job goes on: 8000 numbered lines with a paper-out in the
+  middle came out as PCL once each, and three jobs queued while the
+  printer was out of paper, off line and in error printed complete. The
+  screen shows nothing for the printer. The 3486 has not been tried.
 - Out of scope: em34xx attaches one printer, a LaserJet III (that also
   takes IBM Proprinter commands), so setup's other printer types are not
   supported; nor is the Two-Display-Printer mode. Graphics is planned for
