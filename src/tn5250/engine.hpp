@@ -69,6 +69,8 @@ enum SenseCode : uint32_t {
     kSenseNoEscape = 0x10050131,
     kSenseWecwRowCol = 0x10050132,
     kSenseAfterSavePartial = 0x10050134,
+    kSenseContinuedEntry = 0x10050135,
+    kSenseWriteFF = 0x10050142,
     kSenseExtAttr = 0x1005012F,
     kSenseFaxNotSupported = 0x10050148,
     kSenseSfParameter = 0x10050112,
@@ -169,6 +171,7 @@ private:
     void cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1);
     void cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom);
     void cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i);
+    void check_continued_entry(uint16_t ffw, const std::vector<uint16_t>& fcws) const;   // FR 15-25
     void apply_cc0(uint8_t cc0);
     void apply_cc1(uint8_t cc1, int cursor_order);
     void send_negative(uint32_t sense);

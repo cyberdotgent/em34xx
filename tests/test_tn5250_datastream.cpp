@@ -440,8 +440,9 @@ TEST_CASE("tn5250 datastream: one record gets at most a few replies") {
     Bytes many{0x04, 0xF3};
     for (int k = 0; k < 1000; ++k) many.insert(many.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
     h.write(many);
-    REQUIRE(h.out.size() == 5);              // four replies, then the negative response
-    for (int k = 0; k < 4; ++k) CHECK(h.take().data == h.e.query_reply());
+    // The WSF is checked whole before any QUERY is answered, so the record
+    // gets only the negative response.
+    REQUIRE(h.out.size() == 1);
     const Record neg = h.take();
     CHECK((neg.flags & kFlagErr) != 0);
     CHECK(sense_of(neg) == kSenseInvalidCommand);
@@ -452,8 +453,15 @@ TEST_CASE("tn5250 datastream: one record gets at most a few replies") {
     Bytes mixed{0x04, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xF3};
     for (int k = 0; k < 10; ++k) mixed.insert(mixed.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
     h.write(mixed);
-    REQUIRE(h.out.size() == 4);              // three QUERY replies, then the negative response
+    REQUIRE(h.out.size() == 1);              // the negative response alone
     CHECK(sense_of(h.out.back()) == kSenseInvalidCommand);
+    // Four replies are still allowed.
+    h.out.clear();
+    Bytes four{0x04, 0xF3};
+    for (int k = 0; k < 4; ++k) four.insert(four.end(), {0x00, 0x05, 0xD9, 0x70, 0x00});
+    h.write(four);
+    REQUIRE(h.out.size() == 4);
+    for (int k = 0; k < 4; ++k) CHECK(h.take().data == h.e.query_reply());
     h.out.clear();
     h.write({0x04, 0xF3, 0x00, 0x05, 0xD9, 0x70, 0x00});
     REQUIRE(h.out.size() == 1);
