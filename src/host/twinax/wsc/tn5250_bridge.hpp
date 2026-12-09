@@ -90,7 +90,9 @@ TelnetConfig station_session_config(const TelnetConfig& tn5250, const StationCon
 
 // A display station's DisplaySessionPort: owns the tn5250::Client (a fresh
 // one per connection) and forwards to it through a Tn5250DisplayAdapter. It
-// plugs and unplugs its Station with the session.
+// plugs and unplugs its Station with the session. On an auto station the
+// terminal says first what the device is (see tick()); the display session
+// opens only for a display.
 class DisplayStationPort : public DisplaySessionPort {
 public:
     DisplayStationPort(StationConfig station, TelnetConfig cfg, const BridgeOptions& opt, Station& link);
@@ -107,7 +109,9 @@ public:
 
     // Lifecycle (host/session_cycle.hpp), driven by Tn5250Bridge::advance()
     // on the emulation thread.
-    void tick(uint64_t now_ns);
+    // `other_session_up`: another station's display session is up, so the
+    // controller is on the cable for an auto station not identified yet.
+    void tick(uint64_t now_ns, bool other_session_up);
     // The terminal was reset or switched off: a session it used is over.
     void terminal_reset();
     // Close the session and keep it closed until the terminal is reset.
@@ -138,7 +142,9 @@ private:
     uint64_t generation_base_ = 0;    // keeps the generation monotonic across sessions
     bool online_ = false;
     SessionCycle cycle_;
-    bool printer_ = false;   // an auto station found to be a printer: no display session until reset
+    // An auto station until the terminal says what it is (reset: again).
+    enum class Found { Nothing, Display, Printer };
+    Found found_ = Found::Nothing;
 };
 
 // A printer station's PrinterSessionPort: owns the TN5250 printer session
@@ -238,6 +244,7 @@ public:
     bool hold(uint8_t address);
 
 private:
+    bool any_display_connected() const;
     BridgeOptions opt_;
     TelnetConfig tn5250_;
     LinkScheduler sched_;

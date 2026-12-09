@@ -42,8 +42,9 @@ DisplayStationPort::DisplayStationPort(StationConfig station, TelnetConfig cfg, 
     new_client();
     link_.set_plugged(false, 0);   // no cable until the session is up
     // Connect now, not on the first advance(): the link device only calls
-    // in once the firmware runs its Twinax receiver.
-    cycle_.tick();
+    // in once the firmware runs its Twinax receiver. An auto station waits
+    // until the terminal says it is a display.
+    if (station_.type != StationType::Auto) cycle_.tick();
 }
 
 DisplayStationPort::~DisplayStationPort() {
@@ -55,6 +56,13 @@ void DisplayStationPort::pump() {
 }
 
 void DisplayStationPort::device_ready(const StationIdentity& id) {
+    if (station_.type == StationType::Auto && found_ == Found::Nothing) {
+        // A display on an auto station: its session opens at the next tick,
+        // and the terminal meets it when it comes on line on that session.
+        LOG_INFO("tn5250", "station %u: a display", station_.address);
+        found_ = Found::Display;
+        return;
+    }
     online_ = true;
     adapter_->device_ready(id);
     client_->set_device_ready(true);   // the session's screen goes to the terminal
@@ -71,8 +79,9 @@ void DisplayStationPort::device_lost() {
 }
 
 void DisplayStationPort::terminal_reset() {
-    printer_ = false;   // the terminal decides again
+    found_ = Found::Nothing;   // the terminal decides again
     cycle_.terminal_reset();
+    if (station_.type == StationType::Auto && phase() != SessionPhase::Idle) close_session();
     // The station starts from "absent" whatever it was doing; tick() plugs
     // it again while a session is up.
     online_ = false;
@@ -134,24 +143,30 @@ void DisplayStationPort::open_session() {
 
 void DisplayStationPort::hold() { cycle_.stop(); }
 
-void DisplayStationPort::tick(uint64_t now_ns) {
-    // An auto station whose device turned out to be a printer: its printer
-    // port has the session. The display session would keep the station's
-    // device name, and the host would refuse the printer session for it
-    // (observed: OS/400 V4R4, profile session 2 with a device name), so it
-    // is closed until the terminal is reset (which may bring a display
-    // back), and the cable stays plugged for the printer.
-    if (station_.type == StationType::Auto && link_.identity().type == StationType::Printer &&
-        link_.state() == StationState::Online && !printer_) {
-        LOG_INFO("tn5250", "station %u: a printer; its display session is closed", station_.address);
-        printer_ = true;
-        cycle_.stop();
-    }
-    // Until the terminal is reset, also while the printer is briefly off
-    // the line, so the controller finds it again.
-    if (printer_) {
-        link_.set_plugged(true, now_ns);
-        return;
+void DisplayStationPort::tick(uint64_t now_ns, bool other_session_up) {
+    if (station_.type == StationType::Auto) {
+        // The terminal says what the device is before any session opens
+        // for it. A display session asking for a printer's device name is
+        // ended by the host (observed: OS/400 V4R4 at once after a reset,
+        // while the printer session that had the device was ending), and a
+        // display session that is the cable would then never let the
+        // terminal report its printer. Until then the cable is plugged like
+        // a printer's: while another display session is up.
+        if (found_ == Found::Nothing && link_.identity().type == StationType::Printer &&
+            link_.state() == StationState::Online) {
+            LOG_INFO("tn5250", "station %u: a printer", station_.address);
+            found_ = Found::Printer;
+        }
+        // A printer stays plugged until the terminal is reset, also while it
+        // is briefly off the line, so the controller finds it again.
+        if (found_ == Found::Printer) {
+            link_.set_plugged(true, now_ns);
+            return;
+        }
+        if (found_ == Found::Nothing) {
+            link_.set_plugged(other_session_up, now_ns);
+            return;
+        }
     }
     // The session is the cable.
     link_.set_plugged(cycle_.tick(), now_ns);
@@ -426,11 +441,11 @@ Tn5250Bridge::~Tn5250Bridge() {
 
 void Tn5250Bridge::advance(uint64_t emu_ns) {
     sched_.advance(emu_ns);   // pumps every display session
-    bool any_connected = false;
-    for (auto& d : displays_) {
-        d->tick(sched_.now());
-        any_connected = any_connected || d->connected();
-    }
+    // An auto station not identified yet has no session of its own, so for
+    // it any display session up is another station's.
+    const bool was_connected = any_display_connected();
+    for (auto& d : displays_) d->tick(sched_.now(), was_connected);
+    const bool any_connected = any_display_connected();
     // Printers share the cable: polled while any display session is up.
     for (auto& p : printers_) {
         Station* s = sched_.station(p.first);
@@ -438,6 +453,12 @@ void Tn5250Bridge::advance(uint64_t emu_ns) {
         p.second->tick();
         p.second->pump(sched_.now());
     }
+}
+
+bool Tn5250Bridge::any_display_connected() const {
+    for (const auto& d : displays_)
+        if (d->connected()) return true;
+    return false;
 }
 
 void Tn5250Bridge::terminal_reset() {
@@ -455,7 +476,7 @@ bool Tn5250Bridge::hold(uint8_t address) {
     DisplayStationPort* d = display(address);
     if (!d) return false;
     d->hold();
-    d->tick(sched_.now());
+    d->tick(sched_.now(), any_display_connected());
     return true;
 }
 

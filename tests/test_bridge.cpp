@@ -644,9 +644,8 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
         REQUIRE(b.run_until([&] { return row_text(f, 0, 35, 7) == "Sign On"; }));
         if (printer) {
             REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
-            // Its display session goes, so the device name is the printer
-            // session's; the printer stays on the line.
-            REQUIRE(b.run_until([&] { return bridge.display(1)->held(); }));
+            // No display session ever opens for it, so the device name is
+            // the printer session's; the printer stays on the line.
             b.run_for_emulated(500'000'000);
             CHECK(bridge.printer(1)->ready());
             // Off the line for a moment (a lost station): found again.
@@ -654,7 +653,15 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
             REQUIRE(b.run_until([&] { return !bridge.printer(1)->ready(); }));
             s2.set_powered(true);
             REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
-            CHECK(bridge.display(1)->held());
+            // A reset (leaving Setup does one): the terminal says again what
+            // the device is, and the printer comes back without a display
+            // session for its device name.
+            bridge.terminal_reset();
+            s2.set_powered(false);
+            REQUIRE(b.run_until([&] { return !bridge.printer(1)->ready(); }));
+            s2.set_powered(true);
+            REQUIRE(b.run_until([&] { return bridge.printer(1)->ready(); }));
+            CHECK(bridge.display(1)->sessions_started() == 0);
         } else {
             REQUIRE(b.run_until([&] { return row_text(s2, 0, 35, 7) == "Sign On"; }));
             CHECK_FALSE(bridge.printer(1)->ready());

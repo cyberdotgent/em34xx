@@ -147,10 +147,18 @@ whatever the device answers to Read Device ID. A connection profile uses
 it for a session the terminal can run as a display or as its printer
 (`SessionKind::DisplayOrPrinter`): the terminal's own setup decides, so the
 profile does not repeat it. The bridge gives such a station both a display
-session and a printer port. Because the session is the cable, its display
-session opens before the device has answered. A printer found there leaves
-that display session unused, gets its printer session (docs/printing.md)
-and is reported as a printer in the session status.
+port and a printer port, and opens no session for it until the device has
+answered: until then its cable is plugged while another station's display
+session is up, as a printer station's is. A printer found there gets its
+printer session (docs/printing.md) and is reported as a printer in the
+session status; a display gets its display session, which from then on is
+the cable. A reset starts this again, as the setup may have changed.
+
+Opening the display session first, as the bridge once did, fails for a
+printer with a device name: after a reset OS/400 V4R4 ended the display
+session that asked for the printer's device at once, while the printer
+session that had the device was ending, and with that session as the cable
+the terminal never got to report its printer [obs, 2026-12-09].
 
 ### Per-station state machine
 
