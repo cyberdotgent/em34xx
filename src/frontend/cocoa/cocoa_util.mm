@@ -385,11 +385,9 @@ void report_exception(const char* what) noexcept {
         NSAlert* a = [NSAlert new];
         a.alertStyle = NSAlertStyleCritical;
         a.messageText = @"em34xx ran into an unexpected error.";
-        a.informativeText = [NSString
-            stringWithFormat:@"%@\n\nThe operation was abandoned; em34xx keeps running.",
-                             what && *what && [NSString stringWithUTF8String:what]
-                                 ? [NSString stringWithUTF8String:what]
-                                 : @"(no description)"];
+        a.informativeText = what && *what && [NSString stringWithUTF8String:what]
+                                ? [NSString stringWithUTF8String:what]
+                                : @"(no description)";
         [a addButtonWithTitle:@"OK"];
         [a runModal];
     } @catch (NSException*) {

@@ -122,18 +122,16 @@ bool rom_manager_dialog(QWidget* owner, const UserDirs& dirs, const Model* requi
                         const ModelVariant* required_variant) {
     DialogPtr dlg(make_dialog(owner, "ROM Images"));
     auto* layout = new QVBoxLayout(dlg.get());
-    auto* intro = plain_label(dlg.get());
-    intro->setWordWrap(true);
+    QString intro;
     if (required && !model_roms_ready(*required, dirs.roms(), required_variant))
-        intro->setText(QStringLiteral(
-            "The ROM images the terminal needs are missing or damaged. Import them to continue."));
+        intro = QStringLiteral("The ROM images for this terminal are missing or damaged.");
     else if (need_any && ready_models(dirs.roms()).empty())
-        intro->setText(QStringLiteral("No terminal can run yet. Import the ROM images of at least one terminal model "
-                                      "to continue; the others can follow later."));
-    else
-        intro->setText(QStringLiteral("The terminals run their own firmware, which em34xx does not include. Import "
-                                      "your ROM dumps here; they are recognised by their SHA-256."));
-    layout->addWidget(intro);
+        intro = QStringLiteral("No ROM images found. Import them to continue.");
+    if (!intro.isEmpty()) {
+        auto* label = plain_label(intro, dlg.get());
+        label->setWordWrap(true);
+        layout->addWidget(label);
+    }
 
     auto* list = new QTreeWidget(dlg.get());
     list->setColumnCount(4);
@@ -223,9 +221,7 @@ bool ensure_model_roms(QWidget* owner, const UserDirs& dirs, const Model& model,
     const std::string name = "IBM " + (variant ? variant->id : model.info().name);
     const std::string text = (what.empty() ? "The " + name + " needs" : what + " is for the " + name + ", which needs") +
                              " ROM images that are not in the ROM folder:\n\n" +
-                             unusable_roms_text(model, dirs.roms(), variant) +
-                             "\nThe emulator runs the terminal's own firmware and does not include it. "
-                             "Import the missing images now?";
+                             unusable_roms_text(model, dirs.roms(), variant) + "\nImport the missing images now?";
     if (!ask_yes_no(owner, text, true)) return false;
     return rom_manager_dialog(owner, dirs, &model, false, variant);
 }
@@ -489,8 +485,7 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
         if (!q.tls_cert_sha256.empty() && parse_sha256_fingerprint(q.tls_cert_sha256, digest))
             q.tls_cert_sha256 = format_sha256_fingerprint(digest);   // canonical form
         if (q.tls_mode == ProfileTlsMode::Fingerprint && !parse_sha256_fingerprint(q.tls_cert_sha256, digest)) {
-            error_box(self, "The certificate hash must be a SHA-256 fingerprint: 32 hex bytes, colons optional. "
-                            "Use Fetch to read it from the server.");
+            error_box(self, "Not a SHA-256 fingerprint.");
             return;
         }
         const int mv = minver->currentIndex();
@@ -667,9 +662,6 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     sg->addWidget(dev_label, 1, 0);
     sg->addWidget(dev, 1, 1);
     sg->addWidget(use_tls, 1, 2, 1, 2);
-    auto* kind_note = plain_label(page);
-    kind_note->setWordWrap(true);
-    sg->addWidget(kind_note, 2, 0, 1, 4);
     sv->addWidget(page);
     layout->addWidget(sessions);
 
@@ -691,16 +683,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         port->setText(qs(ps.used() || session == 0 ? std::to_string(ps.port) : std::string()));
         dev->setText(qs(ps.device_name));
         use_tls->setChecked(ps.tls);
-        std::string note;
-        switch (p.session_kind(session)) {
-        case SessionKind::Display: note = "A display session."; break;
-        case SessionKind::Printer: note = "The terminal's printer port: printer sessions are not supported yet."; break;
-        case SessionKind::DisplayOrPrinter:
-            note = "A display session, or the printer port when the terminal's setup makes it one.";
-            break;
-        }
-        if (session > 0) note += " Optional: leave the host empty when not used.";
-        kind_note->setText(qs(note));
+        host->setPlaceholderText(session > 0 ? QStringLiteral("optional") : QString());
         showing = false;
     };
     // The fields into session `session`; false (with a message unless
@@ -750,8 +733,8 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             if (p.sessions[i].used() && p.sessions[i].tls)
                 which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
         tls_button->setEnabled(!which.empty());
-        tls_summary_label->setText(qs(which.empty() ? std::string("No session uses TLS: plain telnet.")
-                                                    : "TLS for " + which + ": " + tls_summary(p, s) + "."));
+        tls_summary_label->setText(
+            qs(which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(p, s) + "."));
     };
     follow_model = [&] {
         read(true);
@@ -957,8 +940,7 @@ telnet::TlsTrustDecision trust_dialog(QWidget* owner, const telnet::TlsTrustRequ
     std::string text = format("The server certificate of %s:%u (session %u) is not trusted", r.host.c_str(),
                               unsigned(r.port), r.station + 1);
     text += r.problem == telnet::TlsTrustProblem::PinMismatch
-                ? ": it is not the certificate this profile trusts. The server may have a new certificate, or "
-                  "someone may be intercepting the connection."
+                ? ": it does not match the certificate saved in this profile."
                 : ". Someone may be intercepting the connection; connect only if you know this certificate.";
     auto* headline = plain_label(qs(text), self);
     headline->setWordWrap(true);
@@ -997,9 +979,7 @@ bool certificate_invalid_dialog(QWidget* owner, const telnet::TlsTrustRequest& r
     auto* top = new QHBoxLayout;
     top->addWidget(warning_icon(self));
     auto* headline = plain_label(
-        qs(format("The server certificate of %s:%u (session %u) is not valid. The connection may not be secure: the "
-                  "server may be badly maintained, this computer's clock may be wrong, or someone may be "
-                  "intercepting the connection.",
+        qs(format("The server certificate of %s:%u (session %u) is not valid.",
                   r.host.c_str(), unsigned(r.port), r.station + 1)),
         self);
     headline->setWordWrap(true);
@@ -1012,8 +992,6 @@ bool certificate_invalid_dialog(QWidget* owner, const telnet::TlsTrustRequest& r
     layout->addWidget(details_box(self, errors, 3));
     layout->addWidget(plain_label(QStringLiteral("The certificate the server sent:"), self));
     layout->addWidget(details_box(self, certificate_text(r.peer), 8));
-    layout->addWidget(
-        plain_label(QStringLiteral("This cannot be remembered: you are asked again for every connection."), self));
     auto* understand =
         new QCheckBox(QStringLiteral("&I understand the risk and want to connect to this server anyway"), self);
     layout->addWidget(understand);
@@ -1139,7 +1117,7 @@ bool entry_dialog(QWidget* owner, KeymapEntry& entry) {
             keyboard->setCurrentIndex(i);
     }
     form->addRow(QStringLiteral("Key&board:"), keyboard);
-    auto* tap = new QCheckBox(QStringLiteral("T&ap (press and release at once)"), self);
+    auto* tap = new QCheckBox(QStringLiteral("T&ap"), self);
     tap->setChecked(entry.tap);
     form->addRow(QString(), tap);
     layout->addLayout(form);
@@ -1289,8 +1267,7 @@ bool keymap_dialog(QWidget* owner, KeymapFile& file_in) {
         fill(0);
     });
     QObject::connect(tn5250, &QPushButton::clicked, self, [&] {
-        if (!ask_yes_no(self, "Replace the keymap with the tn5250 layout? Return is Enter, and the 5250 functions "
-                              "are Ctrl and Left Alt chords: for keyboards without a Right Ctrl or a keypad."))
+        if (!ask_yes_no(self, "Replace the keymap with the tn5250 layout?"))
             return;
         file = tn5250_keymap_file();
         fill(0);

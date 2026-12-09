@@ -236,9 +236,7 @@ bool ensure_model_roms(HWND owner, const UserDirs& dirs, const Model& model, con
     const std::string name = "IBM " + (variant ? variant->id : model.info().name);
     const std::string text = (what.empty() ? "The " + name + " needs" : what + " is for the " + name + ", which needs") +
                              " ROM images that are not in the ROM folder:\n\n" +
-                             unusable_roms_text(model, dirs.roms(), variant) +
-                             "\nThe emulator runs the terminal's own firmware and does not include it. "
-                             "Import the missing images now?";
+                             unusable_roms_text(model, dirs.roms(), variant) + "\nImport the missing images now?";
     if (message_box(owner, text, MB_YESNO | MB_ICONWARNING) != IDYES) return false;
     return rom_manager_dialog(owner, dirs, &model, false, variant);
 }
@@ -522,8 +520,7 @@ INT_PTR CALLBACK tls_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (!p.tls_cert_sha256.empty() && parse_sha256_fingerprint(p.tls_cert_sha256, digest))
                 p.tls_cert_sha256 = format_sha256_fingerprint(digest);   // canonical form
             if (p.tls_mode == ProfileTlsMode::Fingerprint && !parse_sha256_fingerprint(p.tls_cert_sha256, digest)) {
-                error_box(dlg, "The certificate hash must be a SHA-256 fingerprint: 32 hex bytes, colons optional. "
-                               "Use Fetch to read it from the server.");
+                error_box(dlg, "Not a SHA-256 fingerprint.");
                 return TRUE;
             }
             const int mv = combo_sel(dlg, IDC_TLS_MINVER);
@@ -767,8 +764,7 @@ void profile_update_tls(HWND dlg, ProfileDlg& d) {
             which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
     EnableWindow(GetDlgItem(dlg, IDC_PE_TLS_SETTINGS), !which.empty());
     set_text(dlg, IDC_PE_TLS_SUMMARY,
-             which.empty() ? std::string("No session uses TLS: plain telnet.")
-                           : "TLS for " + which + ": " + tls_summary(d.p, *d.s) + ".");
+             which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(d.p, *d.s) + ".");
 }
 
 INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1048,8 +1044,7 @@ INT_PTR CALLBACK trust_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         std::string text = format("The server certificate of %s:%u (session %u) is not trusted", r.host.c_str(),
                                   r.port, r.station + 1);
         text += r.problem == telnet::TlsTrustProblem::PinMismatch
-                    ? ": it is not the certificate this profile trusts. The server may have a new certificate, or "
-                      "someone may be intercepting the connection."
+                    ? ": it does not match the certificate saved in this profile."
                     : ". Someone may be intercepting the connection; connect only if you know this certificate.";
         set_text(dlg, IDC_TRUST_TEXT, text);
         std::string details = "Reason:\t" + r.reason + "\r\n\r\n" + certificate_text(r.peer);
@@ -1101,10 +1096,8 @@ INT_PTR CALLBACK invalid_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
                             reinterpret_cast<WPARAM>(LoadIconW(nullptr, MAKEINTRESOURCEW(32515) /* IDI_WARNING */)),
                             0);
         set_text(dlg, IDC_INVALID_TEXT,
-                 format("The server certificate of %s:%u (session %u) is not valid. The connection may not be "
-                        "secure: the server may be badly maintained, this computer's clock may be wrong, or someone "
-                        "may be intercepting the connection.",
-                        r.host.c_str(), r.port, r.station + 1));
+                 format("The server certificate of %s:%u (session %u) is not valid.", r.host.c_str(), r.port,
+                        r.station + 1));
         std::string errors;
         for (const std::string& e : r.errors) errors += e + "\r\n";
         if (errors.empty()) errors = r.reason + "\r\n";
@@ -1370,9 +1363,7 @@ INT_PTR CALLBACK keymap_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             keymap_fill(dlg, *d, 0);
             return TRUE;
         case IDC_KM_TN5250:
-            if (message_box(dlg, "Replace the keymap with the tn5250 layout? Return is Enter, and the 5250 functions "
-                                 "are Ctrl and Left Alt chords: for keyboards without a Right Ctrl or a keypad.",
-                            MB_YESNO | MB_ICONQUESTION) != IDYES)
+            if (message_box(dlg, "Replace the keymap with the tn5250 layout?", MB_YESNO | MB_ICONQUESTION) != IDYES)
                 return TRUE;
             d->file = tn5250_keymap_file();
             keymap_fill(dlg, *d, 0);

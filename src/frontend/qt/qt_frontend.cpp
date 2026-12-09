@@ -1239,8 +1239,8 @@ void MainWindow::edit_connection() {
     // changes apply.
     if ((p.model != model_name_ || p.variant != app_.variant().id) &&
         (!profile_model(p, "This connection") ||
-         !ask_yes_no(this, "Changing the terminal type to IBM " + p.variant +
-                               " restarts the emulator as that terminal and reconnects the sessions. Continue?"))) {
+         !ask_yes_no(this,
+                     "Change the terminal type to IBM " + p.variant + "? The terminal restarts and reconnects."))) {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
@@ -1397,8 +1397,7 @@ void MainWindow::handle_trust_requests() {
         // answer changes nothing, the profile least of all.
         if (!trust_->answer(p, d)) {
             if (d != telnet::TlsTrustDecision::Reject)
-                info_box(this, format("The connection to %s:%u waited too long for an answer and was refused; "
-                                      "nothing was changed. It asks again when it reconnects.",
+                info_box(this, format("No answer in time; the connection to %s:%u was closed.",
                                       printable(p->req.host).c_str(), unsigned(p->req.port)));
         } else if (trust_invalid_) {
             // A certificate that is not valid: nothing to record, and every

@@ -1336,7 +1336,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         if ((p.model != _modelName || p.variant != _app->variant().id) &&
             (![self profileModel:p what:"This connection"] ||
              !ask(_win, "Change the terminal type to IBM " + p.variant + "?",
-                  "This restarts the emulator as that terminal and reconnects the sessions.", "Restart",
+                  "The terminal restarts and reconnects.", "Restart",
                   "Keep the IBM " + _app->variant().id, NSAlertStyleWarning))) {
             p.model = old.model;
             p.variant = old.variant;
@@ -2024,9 +2024,7 @@ void CocoaFrontend::changed() {
     if (!choice.model && !declined && rom_manager_dialog(nil, *L.dirs, nullptr, true))
         choice = choose_start_model(start_name.empty() ? std::string() : wanted, roms);
     if (!choice.model) {
-        [self fail:"em34xx needs the ROM images of at least one terminal model to start."
-            detail:"Import them when you start em34xx again."
-              code:1];
+        [self fail:"No ROM images found." detail:"" code:1];
         return nil;
     }
     _model = choice.model;
@@ -2218,8 +2216,6 @@ void CocoaFrontend::changed() {
                 continue;
             NSAlert* a = [NSAlert new];
             a.messageText = ns("The profile \"" + stem_of(path) + "\" is already open.");
-            a.informativeText = @"Show its window, or open another terminal with another session to the same "
-                                @"systems.";
             [a addButtonWithTitle:@"Show Window"];
             [a addButtonWithTitle:@"Open Another Session"];
             [a addButtonWithTitle:@"Cancel"].keyEquivalent = @"\x1b";

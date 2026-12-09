@@ -172,18 +172,11 @@ std::vector<std::string> tls_version_items(const std::string& first) {
 
 - (void)build {
     _panel = make_panel(@"ROM Images", NSMakeSize(680, 380));
-    NSString* intro =
-        _required && !model_roms_ready(*_required, _dirs->roms(), _requiredVariant)
-            ? @"The ROM images the terminal needs are missing or damaged. Import them to continue: choose the "
-              @"files, or drop them on the list. Images are recognised by their SHA-256 and stored under the "
-              @"names the emulator expects."
-        : _needAny && ready_models(_dirs->roms()).empty()
-            ? @"No terminal can run yet. Import the ROM images of at least one terminal model to continue "
-              @"(choose the files, or drop them on the list); the others can follow later. Images are "
-              @"recognised by their SHA-256 and stored under the names the emulator expects."
-            : @"The ROM images each terminal model needs, and their state. Import adds images (or drop files "
-              @"on the list); they are recognised by their SHA-256.";
-    NSTextField* text = wrapping_label(intro, 640);
+    NSString* intro = nil;
+    if (_required && !model_roms_ready(*_required, _dirs->roms(), _requiredVariant))
+        intro = @"The ROM images for this terminal are missing or damaged.";
+    else if (_needAny && ready_models(_dirs->roms()).empty())
+        intro = @"No ROM images found. Import them to continue.";
     _table = [NSTableView new];
     [_table addTableColumn:column(@"model", @"Model", 120)];
     [_table addTableColumn:column(@"file", @"File", 110)];
@@ -203,10 +196,10 @@ std::vector<std::string> tls_version_items(const std::string& first) {
     NSButton* recheck = push_button(@"Check Again", self, @selector(recheck:));
     NSButton* done = push_button(@"Done", self, @selector(done:));
     make_default(done);
-    NSStackView* content = vstack(@[
-        text, sv, hstack(@[ folder, show ]),
-        button_row(@[ import, remove, recheck ], @[ done ])
-    ], 10);
+    NSMutableArray<NSView*>* rows = [NSMutableArray array];
+    if (intro) [rows addObject:wrapping_label(intro, 640)];
+    [rows addObjectsFromArray:@[ sv, hstack(@[ folder, show ]), button_row(@[ import, remove, recheck ], @[ done ]) ]];
+    NSStackView* content = vstack(rows, 10);
     [content.arrangedSubviews.lastObject.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     [sv.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     set_content(_panel, content);
@@ -290,7 +283,7 @@ std::vector<std::string> tls_version_items(const std::string& first) {
         const RomStatusRow& r = _rows[size_t(sel)];
         if (r.status.state == RomFileStatus::State::Missing) return;
         if (!ask(_panel, "Remove " + r.spec.file + " from the ROM folder?",
-                 "The terminal cannot start without it until it is imported again.", "Remove", "Cancel",
+                 "", "Remove", "Cancel",
                  NSAlertStyleWarning))
             return;
         std::string error;
@@ -367,9 +360,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     const std::string message =
         (what.empty() ? "The " + name + " needs" : what + " is for the " + name + ", which needs") +
         " ROM images that are not in the ROM folder.";
-    const std::string detail = unusable_roms_text(model, dirs.roms(), variant) +
-                               "\nThe emulator runs the terminal's own firmware and does not include it. "
-                               "Import the missing images to use this terminal.";
+    const std::string detail = unusable_roms_text(model, dirs.roms(), variant);
     if (!ask(parent, message, detail, "Import…", "Not Now", NSAlertStyleWarning)) return false;
     return rom_manager_dialog(parent, dirs, &model, false, variant);
 }
@@ -567,10 +558,10 @@ size_t tls_fetch_session(const Profile& p) {
 - (void)build {
     _panel = make_panel(@"TLS Settings", NSMakeSize(560, 420));
     _system = radio(@"Verify the certificate normally (system trust store and host name)", self, @selector(mode:));
-    _any = radio(@"Accept all certificates (insecure: anyone can intercept the connection)", self, @selector(mode:));
+    _any = radio(@"Accept all certificates (insecure)", self, @selector(mode:));
     _hash = radio(@"Accept only the certificate with this SHA-256 fingerprint:", self, @selector(mode:));
     _hashField = text_field(ns(_p.tls_cert_sha256), 520);
-    _hashField.placeholderString = @"AB:CD:… (32 bytes in hex; colons optional)";
+    _hashField.placeholderString = @"AB:CD:…";
     _hashField.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
     _fetch = push_button(@"Fetch", self, @selector(fetch:));
     const size_t fs = tls_fetch_session(_p);
@@ -679,8 +670,7 @@ size_t tls_fetch_session(const Profile& p) {
         if (!p.tls_cert_sha256.empty() && parse_sha256_fingerprint(p.tls_cert_sha256, digest))
             p.tls_cert_sha256 = format_sha256_fingerprint(digest);   // canonical form
         if (p.tls_mode == ProfileTlsMode::Fingerprint && !parse_sha256_fingerprint(p.tls_cert_sha256, digest)) {
-            error_alert(_panel, "The fingerprint is not a SHA-256 fingerprint.",
-                        "It takes 32 bytes in hex, colons optional. Use Fetch to read it from the server.");
+            error_alert(_panel, "Not a SHA-256 fingerprint.", "");
             return;
         }
         const NSInteger mv = _minVer.indexOfSelectedItem;
@@ -996,8 +986,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         if (_p.sessions[i].used() && _p.sessions[i].tls)
             which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
     _tlsButton.enabled = !which.empty();
-    _tlsSummary.stringValue = which.empty() ? @"No session uses TLS: plain telnet."
-                                            : ns("TLS for " + which + ": " + tls_summary(_p, *_s) + ".");
+    _tlsSummary.stringValue = which.empty() ? @"" : ns("TLS for " + which + ": " + tls_summary(_p, *_s) + ".");
 }
 
 // Switch the session's conventional port along with TLS.
@@ -1084,9 +1073,6 @@ bool em34xx::cocoa::profile_editor_dialog(NSWindow* parent, Profile& p, ProfileE
 
 - (void)build {
     _panel = make_panel(@"Connect to Profile", NSMakeSize(420, 360));
-    NSTextField* intro = wrapping_label(@"Choose the connection profile to open. Connecting restarts the terminal, "
-                                        @"which then signs on to the profile's systems.",
-                                        380);
     _table = [NSTableView new];
     NSTableColumn* col = column(@"name", @"Profile", 360);
     [_table addTableColumn:col];
@@ -1121,7 +1107,7 @@ bool em34xx::cocoa::profile_editor_dialog(NSWindow* parent, Profile& p, ProfileE
     make_cancel(cancel);
     _connect = push_button(@"Connect", self, @selector(connect:));
     make_default(_connect);
-    NSStackView* content = vstack(@[ intro, sv, button_row(@[ _addRemove, actions ], @[ cancel, _connect ]) ], 12);
+    NSStackView* content = vstack(@[ sv, button_row(@[ _addRemove, actions ], @[ cancel, _connect ]) ], 12);
     [content.arrangedSubviews.lastObject.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     [sv.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     set_content(_panel, content);
@@ -1305,8 +1291,7 @@ telnet::TlsTrustDecision em34xx::cocoa::trust_dialog(NSWindow* parent, const tel
                               unsigned(r.port), r.station + 1));
     a.informativeText =
         r.problem == telnet::TlsTrustProblem::PinMismatch
-            ? @"It is not the certificate this profile trusts. The server may have a new certificate, or someone "
-              @"may be intercepting the connection."
+            ? @"It does not match the certificate saved in this profile."
             : @"Someone may be intercepting the connection; connect only if you know this certificate.";
     std::string details = field("Reason", r.reason) + "\n" + certificate_text(r.peer);
     details += "\nTrust Permanently stores the SHA-256 in the profile \"" + profile +
@@ -1340,9 +1325,6 @@ bool em34xx::cocoa::certificate_invalid_dialog(NSWindow* parent, const telnet::T
     a.alertStyle = NSAlertStyleCritical;
     a.messageText = ns(format("The certificate of %s:%u (session %u) is not valid", r.host.c_str(),
                               unsigned(r.port), r.station + 1));
-    a.informativeText = @"The connection may not be secure: the server may be badly maintained, this Mac's clock "
-                        @"may be wrong, or someone may be intercepting the connection. This cannot be remembered: "
-                        @"you are asked again for every connection.";
     std::string errors;
     for (const std::string& e : r.errors) errors += e + "\n";
     if (errors.empty()) errors = r.reason + "\n";
@@ -1508,12 +1490,11 @@ const char* const kKeyboardValues[] = {"", "122", "enhanced"};
     _ctrl = check_box(@"Control", nil, nil);
     _alt = check_box(@"Option (Alt)", nil, nil);
     _any = check_box(@"Any", nil, nil);
-    _any.toolTip = @"The mapping applies whatever modifiers are held.";
     std::vector<std::string> to = {"none", "positional"};
     for (const std::string& f : terminal_function_names()) to.push_back(f);
     _to = [self combo:to];
     _keyboard = popup({kKeyboards[0], kKeyboards[1], kKeyboards[2]}, nil, nil);
-    _tap = check_box(@"Tap: only when the key is pressed and released alone", nil, nil);
+    _tap = check_box(@"Tap", nil, nil);
     NSGridView* g = form(@[
         @[ label(@"Capture:"), _capture ],
         @[ label(@"Mac key:"), _host ],
@@ -1612,9 +1593,6 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
 
 - (void)build {
     _panel = make_panel(@"Keymap", NSMakeSize(640, 440));
-    NSTextField* intro = wrapping_label(@"How the Mac keyboard's keys reach the terminal. The keymap applies to "
-                                        @"every profile. Command shortcuts always belong to the Mac.",
-                                        600);
     _table = [NSTableView new];
     [_table addTableColumn:column(@"host", @"Mac key", 120)];
     [_table addTableColumn:column(@"mods", @"Modifiers", 100)];
@@ -1643,7 +1621,7 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
     NSButton* ok = push_button(@"OK", self, @selector(ok:));
     make_default(ok);
     NSStackView* content =
-        vstack(@[ intro, sv, _base, button_row(@[ _addRemove, _edit, reset, tn5250 ], @[ cancel, ok ]) ], 10);
+        vstack(@[ sv, _base, button_row(@[ _addRemove, _edit, reset, tn5250 ], @[ cancel, ok ]) ], 10);
     [content.arrangedSubviews.lastObject.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     [sv.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     set_content(_panel, content);
@@ -1734,10 +1712,7 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
 - (void)useTn5250:(id)sender {
     (void)sender;
     guarded([&] {
-        if (!ask(_panel, "Replace the keymap with the tn5250 layout?",
-                 "Return is Enter, and the 5250 functions are Control and Left Option chords: for keyboards "
-                 "without a Right Control or a keypad.",
-                 "Replace", "Cancel"))
+        if (!ask(_panel, "Replace the keymap with the tn5250 layout?", "", "Replace", "Cancel"))
             return;
         _file = tn5250_keymap_file();
         [self fill:0];

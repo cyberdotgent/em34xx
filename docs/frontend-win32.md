@@ -412,13 +412,12 @@ gets a different dialog, **Certificate Not Valid** (`IDD_CERT_INVALID`,
 not the certificate is trusted or pinned:
 
 - a warning icon and the headline: the certificate of host:port (session
-  n) is not valid and the connection may not be secure;
+  n) is not valid;
 - *What is wrong with the certificate*: every error, one per line, as the
   TLS backend worded it (with Windows' code), followed by the trust or pin
   failure when there is one as well;
 - *The certificate the server sent*: subject, issuer, valid from/until,
   SHA-256, verification, validity and revocation lines;
-- "This cannot be remembered: you are asked again for every connection.";
 - an unticked **I understand the risk and want to connect to this server
   anyway**, which enables **Connect Anyway**; **Cancel** is the default
   button. Esc and closing the dialog are Cancel.
