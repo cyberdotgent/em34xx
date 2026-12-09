@@ -528,6 +528,19 @@ em34xx's printer with `--printer-pages DIR`, docs/printing.md).
   reading of this string is in [pcl.md](pcl.md), "The 3477's
   initialisation".
 
+- **Printer conditions** (Display-Printer, 5219, local controller, the
+  monitor's `printer` command; observed 2026-12-09). The printer station's
+  poll byte 2 shows end of forms (`02`) when the port reports paper end
+  (PE with BUSY and nERROR): `12` idle, `22` and then `02` in the middle of
+  a job. Off line (SELECT low, BUSY, nERROR) and error (BUSY, nERROR,
+  SELECT high) set no bit: the firmware sends nothing and the station
+  shows `00` while a job waits. Back to ready, the job goes on from where
+  it stopped with nothing lost (8000 lines with a paper-out in the middle,
+  every line once). The screen shows no printer indicator. Shift+Print on
+  the keyboard does not raise Cancel (`08`) on the printer station.
+- **Offline Setup** marks with `*` the address the other station holds:
+  with the display at 0, the printer's 0 shows as `*` (observed).
+
 Not yet known: the other printer character sets and emulations, graphics
 and transparent data, and how quickly a real port takes bytes.
 
