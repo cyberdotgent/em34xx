@@ -63,6 +63,13 @@ public:
     // Processing is synchronous, so the port never has to hold off data.
     bool busy() const { return false; }
 
+    // The paper a Proprinter feeds: continuous forms 14 inches wide and 11
+    // long, 13.6 inches of print line (4247 guide, Proprinter III XL
+    // emulation; docs/pcl.md, "Proprinter commands"). Not a PCL page size.
+    static constexpr int kFanfoldPaper = 1000;
+    // The paper loaded: an ESC & l # A code or kFanfoldPaper.
+    int paper_code() const { return env_.paper; }
+
     Position cursor() const { return {x_, y_}; }
     // Size of the current logical page in dots.
     double logical_width() const;
@@ -207,6 +214,10 @@ private:
     void printer_reset();  // ESC E
     void reset_environment();
     void default_layout();
+    // Load another paper: a page with marks is ejected first; margins and
+    // text length go back to the paper's defaults.
+    void load_paper(int code);
+    bool continuous_form() const { return env_.paper == kFanfoldPaper; }
     void home();
     double first_line() const { return env_.top_margin + 0.75 * env_.vmi; }
     // The PCL coordinate system: the logical page turned by the print direction.

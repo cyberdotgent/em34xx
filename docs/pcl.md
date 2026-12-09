@@ -601,6 +601,28 @@ IBM Proprinter ([bringup-3477.md](bringup-3477.md), "Printer port"), and
 IBM i Host Print Transform sends PCL through the same port. The printer
 takes both, with no setting.
 
+### Paper
+
+A Proprinter is a wide-carriage printer on continuous forms: the 4247's
+Proprinter III XL emulation has a 13.6 inch print line ("Maximum print
+line: 13.6"", IBM 4247 specification sheet), a right margin of "136
+(default)" columns at 10 cpi, prints its test on "full-width [14 in.
+(355.6 mm)] forms", and Set Initial Conditions chooses 11 or 12 inch forms
+(4247 guide, pp. 117-118, 210) (documented). So when the stream starts
+speaking Proprinter on a blank page, the printer loads fanfold 14 inches
+wide and 11 long (`Printer::kFanfoldPaper`), portrait, with no top or
+bottom band: 66 lines at 6 an inch, the 13.6 inch line centred
+(hypothesis: where the line sits on the form). A page with marks keeps its
+paper; `ESC E` and the UEL load Letter again. The page comes out wider than
+tall, so the output tray shows and prints it in landscape. Before this the
+stream printed on Letter and a 132-column listing wrapped after 80 columns
+(observed, 2026-12-09, `DSPLIB` from OS/400 through a 3477 in 5219
+emulation).
+
+`ESC [ F`, which the 3477 sends with the job (`03 00` count, data `03 01
+01` for a `*COR` file; `00 00 00` from a 3487 in 4214 emulation), is not in
+the 4247 guide's command list; it is ignored (observed, meaning unknown).
+
 ### Sources
 
 Facts about the Proprinter are **documented** from IBM's descriptions of

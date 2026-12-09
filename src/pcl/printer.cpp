@@ -34,6 +34,9 @@ constexpr Paper kPapers[] = {
     {81, "COM-10", 1237, 2850, 75, 60},
     {90, "DL", 1299, 2598, 71, 59},
     {91, "C5", 1913, 2704, 71, 59},
+    // Fanfold for Proprinter mode: 14 x 11 inches, the 13.6 inch print
+    // line centred on it (hypothesis: where the line sits on the form).
+    {Printer::kFanfoldPaper, "Fanfold", 4200, 3300, 60, 60},
 };
 
 const Paper& paper(int code) {
@@ -179,12 +182,31 @@ void Printer::reset_environment() {
 // orientation, cursor to the first line (PCL 5 TRM pp. 5-18, 5-20: 1/2 inch top margin,
 // text length to 1/2 inch above the bottom).
 void Printer::default_layout() {
+    if (continuous_form()) {
+        // A continuous form has no unprintable band: 66 lines at 6 an inch
+        // from its top (4247 guide: 11 inch forms).
+        env_.top_margin = 0;
+        env_.text_length = frame_length();
+        env_.left_margin = 0;
+        env_.right_margin = frame_width();
+        home();
+        return;
+    }
     env_.top_margin = 150;
     env_.text_length = env_.vmi > 0 ? std::floor((frame_length() - 300) / env_.vmi) * env_.vmi
                                     : frame_length() - 300;
     env_.left_margin = 0;
     env_.right_margin = frame_width();
     home();
+}
+
+void Printer::load_paper(int code) {
+    if (page_pending())
+        eject();
+    env_.paper = code;
+    env_.overlay = -1;  // PCL 5 TRM p. 5-2
+    default_layout();
+    frame_changed();
 }
 
 void Printer::home() {
@@ -789,18 +811,13 @@ void Printer::command(const Command& c) {
 
     // Page
     case key('&', 'l', 'A'): {
-        const bool known = std::any_of(std::begin(kPapers), std::end(kPapers),
-                                       [n](const Paper& p) { return p.code == n; });
+        const bool known = n != kFanfoldPaper && std::any_of(std::begin(kPapers), std::end(kPapers),
+                                                             [n](const Paper& p) { return p.code == n; });
         if (!known) {
             unsupported(c);
             break;
         }
-        if (page_pending())
-            eject();
-        env_.paper = n;
-        env_.overlay = -1;  // PCL 5 TRM p. 5-2
-        default_layout();
-        frame_changed();
+        load_paper(n);
         break;
     }
     case key('&', 'l', 'O'):

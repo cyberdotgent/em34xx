@@ -135,6 +135,16 @@ void Proprinter::forward(uint8_t byte) {
 void Proprinter::begin(uint8_t command) {
     if (!settings_.active) {
         settings_.active = true;
+        // A Proprinter feeds wide continuous forms, not the LaserJet's
+        // sheets: on a blank page the stream gets them, in portrait (a
+        // page with marks keeps its paper). ESC E or the UEL load the
+        // LaserJet's paper again (Printer::reset_environment).
+        Printer& p = printer_;
+        if (!p.page_pending() && !p.continuous_form()) {
+            p.env_.orientation = 0;
+            p.env_.direction = 0;
+            p.load_paper(Printer::kFanfoldPaper);
+        }
         apply_pitch();
     }
     command_ = command;
@@ -611,7 +621,7 @@ void Proprinter::line_feed(double distance) {
 void Proprinter::skip_perforation(int lines) {
     Printer& p = printer_;
     Printer::Environment& env = p.env_;
-    const double sheet = p.logical_length() - 150 - env.top_margin;
+    const double sheet = p.logical_length() - (p.continuous_form() ? 0 : 150) - env.top_margin;
     double length = sheet;
     if (lines >= 0) {
         const double form = settings_.form_length > 0 ? std::min(settings_.form_length, sheet) : sheet;

@@ -57,6 +57,12 @@ int black_pixels(const pcl::Page& page, int x0, int y0, int x1, int y1) {
     return n;
 }
 
+// A Proprinter stream is printed on fanfold (pcl::Printer::kFanfoldPaper,
+// 14 x 11 inches): the logical page starts 60 dots from the sheet's left
+// edge and at its top, so the first base line is 3/4 of a 1/6 inch line
+// down (37.5 dots).
+constexpr int L = 60;
+
 int black_pixels(const pcl::Page& page) { return black_pixels(page, 0, 0, page.width, page.height); }
 
 // What the IBM 3477 sends on going on line (docs/bringup-3477.md, "Printer port").
@@ -87,24 +93,26 @@ TEST_CASE("proprinter: the 3477 initialisation and a job print the job alone") {
     CHECK_FALSE(h.printer.page_pending());  // no parameter byte printed
     CHECK(h.diagnostics == std::vector<std::string>{"ignored: Proprinter ESC I (print mode)"});
     h.send("HELLO WORLD\r\nSecond line, 123.\r\n\r\f");
-    // ESC C 1 (given on the first line, at 150 + 3/4 of a 1/6 inch line): a
+    // ESC C 1 (given on the first line, 3/4 of a 1/6 inch line down): a
     // form is one line, so the form feed moves to the next line, three lines
     // down, and the sheet stays in the printer until the job ends.
     CHECK(h.pages.empty());
-    CHECK(h.y() == doctest::Approx(187.5 + 3 * 75));
+    CHECK(h.y() == doctest::Approx(37.5 + 3 * 75));
     h.printer.flush();
     REQUIRE(h.pages.size() == 1);
     const pcl::Page& page = h.pages[0];
+    CHECK(page.width == 4200);  // 14 x 11 inch fanfold
+    CHECK(page.height == 3300);
     // Double wide (ESC W 1) condensed (SI): 300 / (120 / 7) * 2 = 35 dots a
-    // character. Base lines at 188 and 18/72 inch (75 dots) below.
-    const int first = black_pixels(page, 75, 150, 75 + 11 * 35, 195);
-    const int second = black_pixels(page, 75, 225, 75 + 17 * 35, 270);
+    // character. Base lines at 38 and 18/72 inch (75 dots) below.
+    const int first = black_pixels(page, L, 0, L + 11 * 35, 45);
+    const int second = black_pixels(page, L, 75, L + 17 * 35, 120);
     CHECK(first > 0);
     CHECK(second > 0);
     CHECK(black_pixels(page) == first + second);
-    CHECK(black_pixels(page, 75 + 10 * 35, 150, 75 + 11 * 35, 195) > 0);   // the D
-    CHECK(black_pixels(page, 75 + 16 * 35, 225, 75 + 17 * 35, 270) > 0);   // the full stop
-    CHECK(black_pixels(page, 0, 192, page.width, 225) == 0);              // nothing between the lines
+    CHECK(black_pixels(page, L + 10 * 35, 0, L + 11 * 35, 45) > 0);    // the D
+    CHECK(black_pixels(page, L + 16 * 35, 75, L + 17 * 35, 120) > 0);  // the full stop
+    CHECK(black_pixels(page, 0, 42, page.width, 75) == 0);            // nothing between the lines
 }
 
 TEST_CASE("proprinter: one-line forms fill the sheet line by line") {
@@ -116,8 +124,8 @@ TEST_CASE("proprinter: one-line forms fill the sheet line by line") {
     CHECK(h.pages.empty());
     h.printer.flush();
     REQUIRE(h.pages.size() == 1);
-    for (int i = 0; i < 13; ++i)  // a line every 75 dots, base lines from 188
-        CHECK(black_pixels(h.pages[0], 75, 150 + 75 * i, 75 + 4 * 35, 195 + 75 * i) > 0);
+    for (int i = 0; i < 13; ++i)  // a line every 75 dots, base lines from 38
+        CHECK(black_pixels(h.pages[0], L, 75 * i, L + 4 * 35, 45 + 75 * i) > 0);
 
     Harness full;  // a form that no longer fits ejects the sheet
     full.send(k3477Init);
@@ -169,6 +177,7 @@ TEST_CASE("proprinter: every command takes its parameters and prints none") {
 
 TEST_CASE("proprinter: line spacing") {
     Harness h;
+    h.send("\x1b" "6");  // Proprinter from here: the fanfold is loaded
     const double y0 = h.y();
     h.send("\x1b" "0\n");  // 1/8 inch
     CHECK(h.y() == doctest::Approx(y0 + 37.5));
@@ -216,21 +225,21 @@ TEST_CASE("proprinter: double width stretches the glyph, emphasis makes it bold"
     h.send("\x1b" "6H\x1bW\x01H\x1bW\x00\x1b" "EH\x1b" "FH\x1bGH\x1bHH\f");
     REQUIRE(h.pages.size() == 1);
     const pcl::Page& page = h.pages[0];
-    const int normal = black_pixels(page, 75, 150, 105, 195);
-    CHECK(black_pixels(page, 105, 150, 165, 195) == doctest::Approx(2 * normal).epsilon(0.05));
-    const int bold = black_pixels(page, 165, 150, 195, 195);
+    const int normal = black_pixels(page, L, 0, L + 30, 45);
+    CHECK(black_pixels(page, L + 30, 0, L + 90, 45) == doctest::Approx(2 * normal).epsilon(0.05));
+    const int bold = black_pixels(page, L + 90, 0, L + 120, 45);
     CHECK(bold > normal * 4 / 3);
-    CHECK(black_pixels(page, 195, 150, 225, 195) == normal);  // ESC F
-    CHECK(black_pixels(page, 225, 150, 255, 195) == bold);    // ESC G: double strike, bold too
-    CHECK(black_pixels(page, 255, 150, 285, 195) == normal);  // ESC H
+    CHECK(black_pixels(page, L + 120, 0, L + 150, 45) == normal);  // ESC F
+    CHECK(black_pixels(page, L + 150, 0, L + 180, 45) == bold);    // ESC G: double strike, bold too
+    CHECK(black_pixels(page, L + 180, 0, L + 210, 45) == normal);  // ESC H
 }
 
 TEST_CASE("proprinter: underline") {
     Harness h;
     h.send("\x1b" "6\x1b-\x01" "A \x1b-\x00" "A\f");
     const pcl::Page& page = h.pages.at(0);
-    CHECK(black_pixels(page, 75, 193, 135, 196) == 60 * 3);  // both cells, the space included
-    CHECK(black_pixels(page, 135, 193, 165, 196) == 0);
+    CHECK(black_pixels(page, L, 43, L + 60, 46) == 60 * 3);  // both cells, the space included
+    CHECK(black_pixels(page, L + 60, 43, L + 90, 46) == 0);
 }
 
 TEST_CASE("proprinter: code pages and character sets") {
@@ -275,27 +284,27 @@ TEST_CASE("proprinter: tabs and margins") {
     CHECK(h.x() == 120);
     h.send("AAAAAAA");  // the seventh wraps
     CHECK(h.x() == 150);
-    CHECK(h.y() == doctest::Approx(187.5 + 50));
+    CHECK(h.y() == doctest::Approx(37.5 + 50));
     const double y = h.y();
     h.send("\x1b" "B\x08\x0c\x00\x0b");  // vertical tabs at lines 8 and 12
-    CHECK(h.y() == doctest::Approx(187.5 + 7 * 50));
+    CHECK(h.y() == doctest::Approx(37.5 + 7 * 50));
     h.send("\x0b");
-    CHECK(h.y() == doctest::Approx(187.5 + 11 * 50));
+    CHECK(h.y() == doctest::Approx(37.5 + 11 * 50));
     h.send("\x0b");  // none below: a line feed
-    CHECK(h.y() == doctest::Approx(187.5 + 12 * 50));
+    CHECK(h.y() == doctest::Approx(37.5 + 12 * 50));
     CHECK(y < h.y());
 }
 
 TEST_CASE("proprinter: skip perforation ends the page early") {
     Harness h;
-    h.send("\x1bN\x0a" "A");  // 10 lines above the bottom of the sheet: 50 lines a page
-    for (int i = 0; i < 49; ++i)
+    h.send("\x1bN\x0a" "A");  // 10 lines above the bottom of the 66-line form: 56 lines a page
+    for (int i = 0; i < 55; ++i)
         h.send("\n");
     CHECK(h.pages.empty());
     h.send("\n");
     CHECK(h.pages.size() == 1);
     h.send("\x1bO" "A");
-    for (int i = 0; i < 59; ++i)
+    for (int i = 0; i < 65; ++i)
         h.send("\n");
     CHECK(h.pages.size() == 1);
     h.send("\n");
@@ -313,11 +322,11 @@ TEST_CASE("proprinter: bit image graphics at 60 dpi") {
     h.send("\x1b" "6\x1bK\x02\x00\x81\xff\f");
     const pcl::Page& page = h.pages.at(0);
     // Columns 5 dots wide from x = 0; dots 300/72 high from 25 dots above
-    // the base line (187.5): rows 163..195.
-    CHECK(black_pixels(page, 75, 163, 80, 167) == 20);   // column 1, top dot
-    CHECK(black_pixels(page, 75, 167, 80, 192) == 0);    // nothing between
-    CHECK(black_pixels(page, 75, 192, 80, 196) == 20);   // column 1, bottom dot
-    CHECK(black_pixels(page, 80, 163, 85, 196) == 165);  // column 2, all eight
+    // the base line (37.5): rows 13..45.
+    CHECK(black_pixels(page, L, 13, L + 5, 17) == 20);       // column 1, top dot
+    CHECK(black_pixels(page, L, 17, L + 5, 42) == 0);        // nothing between
+    CHECK(black_pixels(page, L, 42, L + 5, 46) == 20);       // column 1, bottom dot
+    CHECK(black_pixels(page, L + 5, 13, L + 10, 46) == 165); // column 2, all eight
     CHECK(black_pixels(page) == 20 + 20 + 165);
     CHECK(h.pages.size() == 1);
 }
@@ -330,7 +339,7 @@ TEST_CASE("proprinter: bit image cursor and densities") {
     CHECK(h.x() == doctest::Approx(15));
     h.send("\x1bY\x02\x00\x80\x80\f");  // no two dots side by side: the second goes
     const pcl::Page& page = h.pages.at(0);
-    CHECK(black_pixels(page) == black_pixels(page, 75 + 15, 0, 75 + 18, page.height));
+    CHECK(black_pixels(page) == black_pixels(page, L + 15, 0, L + 18, page.height));
 }
 
 TEST_CASE("proprinter: conflicting escapes follow the language the stream speaks") {
@@ -377,7 +386,7 @@ TEST_CASE("proprinter: conflicting escapes follow the language the stream speaks
         CHECK(pcl.y() == doctest::Approx(187.5 + 25));
         Harness pp;
         pp.send("\x1b" "6\x1b=\x02\x00" "AB");
-        CHECK(pp.y() == doctest::Approx(187.5));
+        CHECK(pp.y() == doctest::Approx(37.5));  // on the fanfold
         CHECK_FALSE(pp.printer.page_pending());
     }
     SUBCASE("a PCL parameterised sequence returns the stream to PCL") {
