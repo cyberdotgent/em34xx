@@ -376,5 +376,6 @@ than 1.
 
 ## Known gaps
 
-As em34xxw's: no printer sessions, one global keymap. The colour 3486/3487's monitor alignment is marked done by
-the model (docs/bringup-3486.md).
+As em34xxw's: no printer sessions, one global keymap. The colour
+3486/3487's monitor alignment is marked done by the model
+(docs/bringup-3486.md).

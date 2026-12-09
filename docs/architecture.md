@@ -221,8 +221,9 @@ What it uses:
   installs a sink on every machine it builds that turns each start of the
   alarm tone into one `Frontend::alert()`: the GUI front ends play the
   desktop's own alert sound (`QApplication::beep()`, `MessageBeep(MB_OK)`,
-  `NSBeep()`), whatever the tone's length or pitch. Clicks and the speaker
-  gate (POST's beep codes) are not played. SDL has no system sound, so
+  `NSBeep()`), whatever the tone's length or pitch, and at most one every
+  250 ms of host time. Clicks and the speaker gate (POST's beep codes) are
+  not played. SDL has no system sound, so
   em34xx is silent.
 - **Control.** The Application API above.
 

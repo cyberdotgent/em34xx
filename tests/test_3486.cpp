@@ -12,12 +12,14 @@
 #include "hw/twinax_engine.hpp"
 #include "models/board_3477.hpp"
 #include "input/ps2_mouse.hpp"
+#include "machine/machine.hpp"
 #include "models/model.hpp"
 #include "util/strings.hpp"
 
 #include <doctest/doctest.h>
 
 #include <initializer_list>
+#include <vector>
 #include <memory>
 #include <string>
 #include <utility>
@@ -714,4 +716,27 @@ TEST_CASE("3486 second serial port: the pointer goes to the host's once the firm
     moved(dx, dy);
     CHECK(dx == -(474 + 256) + 63);
     CHECK(dy == -(207 + 256) + 49);
+}
+
+TEST_CASE("3487: the alarm latch 20010 reaches the machine's sound, as on the 3477") {
+    struct Recorder : AudioSink {
+        std::vector<bool> tones;
+        void tone(bool on, double) override { tones.push_back(on); }
+        void speaker(bool) override {}
+        void click() override {}
+    } rec;
+    const Model* model = find_model("3487");
+    REQUIRE(model);
+    Machine m(model->info());
+    // A blank image: the board is built and the latch written by hand; the
+    // CPU never runs.
+    std::vector<LoadedRom> roms(1);
+    roms[0].spec = model->info().roms[0];
+    roms[0].data.assign(roms[0].spec.size, 0xFF);
+    model->build(m, roms);
+    m.set_audio_sink(&rec);
+    m.bus().mem_write8(0x20010, 0x9B);   // as POST: on, setting 1B
+    m.bus().mem_write8(0x20010, 0x00);
+    const std::vector<bool> want = {true, false};
+    CHECK(rec.tones == want);
 }
