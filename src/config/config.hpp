@@ -38,6 +38,7 @@ struct AppConfig {
 
     // Front end
     bool crt = true;              // CRT scan-line presentation
+    bool alarm = true;            // the terminal's alarm plays the desktop's alert sound
     double crt_beam = 0.30;       // beam sigma in line pitches
     bool headless = false;        // no window even when the executable has one
     int scale = 1;

@@ -385,6 +385,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     NSPopUpButton* _startupProfile;
     NSPopUpButton* _tlsMin;
     NSPopUpButton* _burn;
+    NSButton* _alarm;
 }
 
 - (void)build {
@@ -402,6 +403,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     [_startupProfile.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
     _tlsMin = popup(tls_version_items(""), self, @selector(changed:));
     _burn = popup({"Off", "Slow", "Fast", "Hyper"}, self, @selector(changed:));
+    _alarm = check_box(@"Sound the terminal's alarm", self, @selector(changed:));
     NSButton* roms = push_button(@"ROM Images…", self, @selector(roms:));
     NSTextField* folder = small_label(ns(_dirs->root()));
     folder.selectable = YES;
@@ -413,10 +415,11 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         @[ label(@"Startup:"), hstack(@[ _startup, _startupProfile ]) ],
         @[ label(@"Minimum TLS version:"), _tlsMin ],
         @[ label(@"Screen burn-in:"), _burn ],
+        @[ label(@"Alarm:"), _alarm ],
         @[ label(@"ROM images:"), roms ],
         @[ label(@"User folder:"), vstack(@[ folder, show ], 4) ],
     ]);
-    [g rowAtIndex:3].topPadding = 8;
+    [g rowAtIndex:4].topPadding = 8;
     set_content(_window, g);
 }
 
@@ -437,6 +440,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (kTlsVersions[i] == _settings->tls_min_version) tls = NSInteger(i);
     [_tlsMin selectItemAtIndex:tls];
     [_burn selectItemAtIndex:NSInteger(_settings->burn_in)];
+    _alarm.state = _settings->alarm ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (void)changed:(id)sender {
@@ -454,6 +458,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (tv >= 0 && size_t(tv) < kTlsVersionCount) s.tls_min_version = kTlsVersions[tv];
         const NSInteger burn = _burn.indexOfSelectedItem;
         if (burn >= 0 && burn <= NSInteger(BurnSpeed::Hyper)) s.burn_in = BurnSpeed(burn);
+        s.alarm = _alarm.state == NSControlStateValueOn;
         if (_changed) _changed(before);
     });
 }

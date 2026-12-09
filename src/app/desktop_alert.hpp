@@ -12,6 +12,7 @@
 #include "machine/peripherals.hpp"
 #include "util/log.hpp"
 
+#include <atomic>
 #include <chrono>
 
 namespace em34xx {
@@ -24,9 +25,13 @@ public:
     explicit DesktopAlertSink(Frontend& frontend, Clock::duration min_interval = kMinInterval)
         : frontend_(frontend), min_interval_(min_interval) {}
 
+    // Off: the alarm makes no sound (--no-alarm, the Settings dialog). Any
+    // thread.
+    void set_enabled(bool on) { enabled_.store(on); }
+
     // Emulation thread, machine lock held (AudioSink).
     void tone(bool on, double) override {
-        if (!on) return;
+        if (!on || !enabled_.load()) return;
         const Clock::time_point now = Clock::now();
         if (played_ && now - last_ < min_interval_) return;
         played_ = true;
@@ -40,6 +45,7 @@ public:
 private:
     Frontend& frontend_;
     const Clock::duration min_interval_;
+    std::atomic<bool> enabled_{true};
     bool played_ = false;
     Clock::time_point last_{};
 };

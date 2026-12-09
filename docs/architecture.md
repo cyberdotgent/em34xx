@@ -223,8 +223,10 @@ What it uses:
   desktop's own alert sound (`QApplication::beep()`, `MessageBeep(MB_OK)`,
   `NSBeep()`), whatever the tone's length or pitch, and at most one every
   250 ms of host time. Clicks and the speaker gate (POST's beep codes) are
-  not played. SDL has no system sound, so
-  em34xx is silent.
+  not played. SDL has no system sound, so em34xx is silent. `--no-alarm`
+  (`[sound] alarm = false` in a configuration file) and
+  `Application::set_alarm()` switch it off; the GUIs keep the choice in
+  `settings.toml` and show it in Settings.
 - **Control.** The Application API above.
 
 A new front end (as `em34xxw` and `em34xx.app` were added): an

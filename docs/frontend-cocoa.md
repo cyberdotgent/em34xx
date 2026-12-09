@@ -449,7 +449,9 @@ Not yet tried: any of it on macOS (written on Linux, not compiled there).
   CI, not yet run by hand.
 - Sound: the terminal's alarm plays the alert sound chosen in System
   Settings > Sound (`NSBeep()`, on the main thread; architecture.md,
-  "Sound"). Written without a Mac: compiled by CI, not yet heard.
+  "Sound"). Settings > Alarm turns it off and on in every open terminal
+  (`[sound] alarm` in `settings.toml`). Written without a Mac: compiled
+  by CI, not yet heard.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings
