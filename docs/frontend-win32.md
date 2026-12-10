@@ -491,6 +491,32 @@ automatically). The toolbar strip is picked by DPI (16 px below 120 dpi,
 are multiplied by DPI/96, and `WM_DPICHANGED` applies the suggested
 rectangle and rebuilds the toolbar images.
 
+## Dark mode
+
+em34xxw follows Windows' app mode (Settings > Personalization > Colors,
+"Choose your default app mode"; the `AppsUseLightTheme` value under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`),
+at start and when it changes (`WM_SETTINGCHANGE` "ImmersiveColorSet",
+`WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`). Dark, and with documented calls
+only:
+
+- the title bar dark (`DwmSetWindowAttribute`,
+  `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 and 11; looked up at run
+  time, so earlier Windows keeps its title bar);
+- the toolbar on the bars' dark grey (the parent's `WM_ERASEBKGND`), its
+  hot and pressed buttons and its text custom-drawn (`NM_CUSTOMDRAW`,
+  `TBCDRF_USECDCOLORS`), and the dark glyph strips
+  (`res/toolbar<n>-dark.bmp`: light outlines; tools/gen_win32_assets.py
+  `for_dark`);
+- the status bar unthemed (`SetWindowTheme`, so `SB_SETBKCOLOR` applies),
+  its text parts owner-drawn in a light colour, and the dark lock glyphs
+  (`res/status<n>-dark.bmp`; the orbs are the same drawings).
+
+The menu bar, context menus, tooltips, dialogs and the output tray stay
+light: Windows offers no documented dark mode for them. High contrast is
+never dark here: its own colours apply. Windows 7 and 8 have no app mode
+and stay light.
+
 ## File association
 
 Settings > "Open .em34xx files with em34xxw..." asks first, then writes

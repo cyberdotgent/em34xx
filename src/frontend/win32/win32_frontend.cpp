@@ -19,6 +19,7 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <uxtheme.h>
 
 #include <algorithm>
 #include <atomic>
@@ -258,6 +259,10 @@ private:
     bool create_window(std::string& error);
     void create_bars();
     void build_toolbar_images();
+    // Follow Windows' app colour (light or dark): the title bar, the bars and
+    // their glyphs. At start (`always`), then only when it has changed.
+    void apply_theme(bool always);
+    void set_status_part(int part, const std::string& text, UINT flags);
     void layout();
     RECT display_rect() const;
     void size_for_zoom(bool keep_position);
@@ -279,7 +284,7 @@ private:
     // session's) tray (docs/output-tray.md).
     void follow_tray();
     void update_ui_state();
-    void draw_status_icons(const DRAWITEMSTRUCT& di);
+    void draw_status_part(const DRAWITEMSTRUCT& di);
     RECT session_icon_rect(unsigned session) const;
     // How many sessions the status bar shows: the profile's terminal's (or
     // the running terminal's when no profile is open).
@@ -335,6 +340,7 @@ private:
     HIMAGELIST status_images_ = nullptr;
     int status_icon_ = 16;           // status glyph size (px)
     HFONT font_ = nullptr;
+    bool dark_ = false;              // Windows runs apps dark: dark bars and glyph strips
     UINT dpi_ = 96;
 
     Framebuffer fb_;
@@ -435,14 +441,58 @@ HIMAGELIST load_strip(HINSTANCE inst, int id, int size, int count) {
     if (bmp) DeleteObject(bmp);
     return il;
 }
+
+// The bars' colours while Windows runs apps dark.
+constexpr COLORREF kDarkBar = RGB(32, 32, 32);
+constexpr COLORREF kDarkHot = RGB(60, 60, 60);
+constexpr COLORREF kDarkPressed = RGB(80, 80, 80);
+constexpr COLORREF kDarkText = RGB(240, 240, 240);
+constexpr COLORREF kDarkTextDisabled = RGB(130, 130, 130);
+
+void fill(HDC dc, const RECT& r, COLORREF c) {
+    const COLORREF old = SetDCBrushColor(dc, c);
+    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    SetDCBrushColor(dc, old);
+}
+
+// Whether Windows runs apps dark (Settings > Personalization > Colors,
+// "Choose your default app mode"); never in high contrast, whose colours
+// rule. Windows before 10 has no such value: light.
+bool system_dark() {
+    HIGHCONTRASTW hc;
+    ZeroMemory(&hc, sizeof hc);
+    hc.cbSize = sizeof hc;
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON))
+        return false;
+    DWORD light = 1, size = sizeof light;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)
+        return false;
+    return light == 0;
+}
+
+// The title bar dark or light: DWMWA_USE_IMMERSIVE_DARK_MODE (20; Windows 10
+// 20H1 and 11). Looked up at run time; earlier Windows refuses the attribute
+// and keeps its title bar.
+void dark_title_bar(HWND h, bool dark) {
+    using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static const Fn set = [] {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        return dwm ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")))
+                   : nullptr;
+    }();
+    if (!set) return;
+    const BOOL on = dark ? TRUE : FALSE;
+    set(h, 20, &on, sizeof on);
+}
 } // namespace
 
 void Win32Frontend::build_toolbar_images() {
     const int size = dpi_ >= 168 ? 32 : dpi_ >= 120 ? 24 : 16;
     HIMAGELIST il = load_strip(launch_.instance,
-                               size == 32   ? IDB_TOOLBAR32
-                               : size == 24 ? IDB_TOOLBAR24
-                                            : IDB_TOOLBAR16,
+                               size == 32   ? (dark_ ? IDB_TOOLBAR32_DARK : IDB_TOOLBAR32)
+                               : size == 24 ? (dark_ ? IDB_TOOLBAR24_DARK : IDB_TOOLBAR24)
+                                            : (dark_ ? IDB_TOOLBAR16_DARK : IDB_TOOLBAR16),
                                size, kToolImages);
     SendMessageW(toolbar_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(il));
     if (images_) ImageList_Destroy(images_);
@@ -450,9 +500,9 @@ void Win32Frontend::build_toolbar_images() {
     // The status glyphs follow the text height: 16 px up to 144 dpi.
     status_icon_ = dpi_ >= 192 ? 32 : dpi_ >= 144 ? 24 : 16;
     HIMAGELIST sl = load_strip(launch_.instance,
-                               status_icon_ == 32   ? IDB_STATUS32
-                               : status_icon_ == 24 ? IDB_STATUS24
-                                                    : IDB_STATUS16,
+                               status_icon_ == 32   ? (dark_ ? IDB_STATUS32_DARK : IDB_STATUS32)
+                               : status_icon_ == 24 ? (dark_ ? IDB_STATUS24_DARK : IDB_STATUS24)
+                                                    : (dark_ ? IDB_STATUS16_DARK : IDB_STATUS16),
                                status_icon_, kStatusImages);
     if (status_images_) ImageList_Destroy(status_images_);
     status_images_ = sl;
@@ -522,6 +572,39 @@ void Win32Frontend::create_bars() {
     }
     SendMessageW(toolbar_, TB_ADDBUTTONS, WPARAM(buttons.size()), reinterpret_cast<LPARAM>(buttons.data()));
     SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
+    apply_theme(true);
+}
+
+void Win32Frontend::apply_theme(bool always) {
+    const bool dark = system_dark();
+    // Changing the theme of the title bar and the status bar may itself
+    // bring theme messages: nothing to do unless the choice has changed.
+    if (!always && dark == dark_) return;
+    dark_ = dark;
+    HWND h = hwnd_.load();
+    dark_title_bar(h, dark_);
+    // A themed status bar paints its own background and ignores
+    // SB_SETBKCOLOR: dark, it goes unthemed and its text parts are drawn
+    // here (draw_status_part). The toolbar is custom-drawn (WM_NOTIFY).
+    SetWindowTheme(status_, dark_ ? L"" : nullptr, dark_ ? L"" : nullptr);
+    SendMessageW(status_, SB_SETBKCOLOR, 0, dark_ ? LPARAM(kDarkBar) : LPARAM(CLR_DEFAULT));
+    build_toolbar_images();
+    layout();   // sets the status parts again, owner-drawn or not
+    RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+// A status bar text part: the control's own text when light; when dark the
+// control draws text only in the system's colour, so the part is
+// owner-drawn from last_status_text_ (0) or tray_note_ (1).
+void Win32Frontend::set_status_part(int part, const std::string& text, UINT flags) {
+    if (!dark_) {
+        SendMessageW(status_, SB_SETTEXTW, WPARAM(part) | flags, reinterpret_cast<LPARAM>(widen(text).c_str()));
+        return;
+    }
+    SendMessageW(status_, SB_SETTEXTW, WPARAM(part) | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
+    RECT r;
+    if (SendMessageW(status_, SB_GETRECT, WPARAM(part), reinterpret_cast<LPARAM>(&r)))
+        InvalidateRect(status_, &r, TRUE);
 }
 
 // Status bar: the profile name on the left; on the right, per session an
@@ -558,8 +641,7 @@ void Win32Frontend::layout() {
     const int right = std::max(1, w - icons);
     const int parts[3] = {std::max(1, right - note), right, -1};
     SendMessageW(status_, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
-    SendMessageW(status_, SB_SETTEXTW, 1 | (tray_note_.empty() ? SBT_NOBORDERS : 0),
-                 reinterpret_cast<LPARAM>(widen(tray_note_).c_str()));
+    set_status_part(1, tray_note_, tray_note_.empty() ? SBT_NOBORDERS : 0);
     SendMessageW(status_, SB_SETTEXTW, 2 | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
     {
         TOOLINFOW ti;
@@ -599,7 +681,23 @@ RECT Win32Frontend::session_icon_rect(unsigned session) const {
     return RECT{x0, y0, x0 + pair, y0 + status_icon_};
 }
 
-void Win32Frontend::draw_status_icons(const DRAWITEMSTRUCT& di) {
+void Win32Frontend::draw_status_part(const DRAWITEMSTRUCT& di) {
+    if (dark_) {
+        fill(di.hDC, di.rcItem, kDarkBar);
+        if (di.itemID == 0 || di.itemID == 1) {
+            const std::wstring text = widen(di.itemID == 0 ? last_status_text_ : tray_note_);
+            RECT r = di.rcItem;
+            r.left += scale_px(4, dpi_);
+            const HGDIOBJ old =
+                SelectObject(di.hDC, font_ ? static_cast<HGDIOBJ>(font_) : GetStockObject(DEFAULT_GUI_FONT));
+            SetBkMode(di.hDC, TRANSPARENT);
+            SetTextColor(di.hDC, kDarkText);
+            DrawTextW(di.hDC, text.c_str(), int(text.size()), &r,
+                      DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(di.hDC, old);
+            return;
+        }
+    }
     if (!status_images_ || di.itemID != 2) return;
     for (unsigned i = 0; i < shown_sessions_; ++i) {
         const RECT r = session_icon_rect(i);
@@ -910,7 +1008,7 @@ void Win32Frontend::update_status() {
     const std::string text = cur_.active ? "Profile: " + profile_display_name() : narrow(load_string(IDS_NO_PROFILE));
     if (text != last_status_text_) {
         last_status_text_ = text;
-        SendMessageW(status_, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(widen(text).c_str()));
+        set_status_part(0, text, 0);
     }
     {
         const std::shared_ptr<OutputTray> tray = app_->output_tray();
@@ -1541,13 +1639,22 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         GetClientRect(hwnd, &c);
         const int saved = SaveDC(dc);
         ExcludeClipRect(dc, d.left, d.top, d.right, d.bottom);
-        FillRect(dc, &c, GetSysColorBrush(COLOR_BTNFACE));
+        if (dark_) fill(dc, c, kDarkBar);
+        else FillRect(dc, &c, GetSysColorBrush(COLOR_BTNFACE));
         RestoreDC(dc, saved);
         return 1;
     }
     case WM_PAINT:
         paint();
         return 0;
+    case WM_SETTINGCHANGE:
+        // Settings > Personalization > Colors: the app mode, light or dark.
+        if (toolbar_ && lp && lstrcmpW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0) apply_theme(false);
+        break;
+    case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:   // high contrast on or off, among others
+        if (toolbar_) apply_theme(false);
+        break;
     case WM_DPICHANGED: {
         dpi_ = HIWORD(wp);
         const RECT* r = reinterpret_cast<const RECT*>(lp);
@@ -1639,6 +1746,20 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_NOTIFY: {
         NMHDR* n = reinterpret_cast<NMHDR*>(lp);
+        if (n->hwndFrom == toolbar_ && n->code == NM_CUSTOMDRAW) {
+            // Dark: the buttons' hot and pressed fills and their text in the
+            // bar's colours; the theme would draw them light.
+            if (!dark_) return CDRF_DODEFAULT;
+            NMTBCUSTOMDRAW* cd = reinterpret_cast<NMTBCUSTOMDRAW*>(lp);
+            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
+            const UINT state = cd->nmcd.uItemState;
+            if (state & (CDIS_SELECTED | CDIS_CHECKED)) fill(cd->nmcd.hdc, cd->nmcd.rc, kDarkPressed);
+            else if (state & CDIS_HOT) fill(cd->nmcd.hdc, cd->nmcd.rc, kDarkHot);
+            cd->clrText = (state & CDIS_DISABLED) ? kDarkTextDisabled : kDarkText;
+            cd->clrTextHighlight = cd->clrText;
+            return TBCDRF_USECDCOLORS | TBCDRF_NOBACKGROUND | TBCDRF_NOEDGES;
+        }
         if (n->hwndFrom == status_ && (n->code == NM_CLICK || n->code == NM_DBLCLK)) {
             // A click on "3 new printouts" opens the output tray.
             const NMMOUSE* m = reinterpret_cast<const NMMOUSE*>(lp);
@@ -1663,7 +1784,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: {
         const DRAWITEMSTRUCT* di = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
         if (di->hwndItem == status_) {
-            draw_status_icons(*di);
+            draw_status_part(*di);
             return TRUE;
         }
         break;

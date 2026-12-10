@@ -54,9 +54,10 @@ and blue stay. `glyph()` (`qt_util.cpp`) draws the dark one while the
 application palette's window colour is dark, choosing at each paint, so a
 desktop switched between light and dark while em34xx runs is followed; the
 status bar's glyphs are pixmaps, drawn again on the window's palette change.
-The orbs are lamps, one drawing on either background. em34xxw's toolbar
-keeps the light drawings (it draws no dark theme) and em34xx.app's are SF
-Symbols, which follow the appearance themselves.
+The orbs are lamps, one drawing on either background. em34xxw uses the same
+dark drawings in Windows' dark app mode (docs/frontend-win32.md, "Dark
+mode"); em34xx.app's are SF Symbols and system colours, which follow the
+appearance themselves.
 
 ## Start-up
 

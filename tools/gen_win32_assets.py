@@ -15,6 +15,9 @@ Writes into src/frontend/win32/res/:
   status16.bmp     status bar strip (16, 24, 32 px like the toolbar): session
   status24.bmp     orbs and TLS locks
   status32.bmp
+  toolbar<n>-dark.bmp, status<n>-dark.bmp
+                   the same for a dark theme (for_dark: light outlines; the
+                   orbs unchanged), used while Windows runs apps dark
 
 The glyphs are drawn from simple shapes in unit coordinates with 4x4
 supersampling, so every size is rendered, not scaled; the application icon
@@ -619,9 +622,14 @@ def main():
               g_reboot()]
     status = [g_orb(GREEN), g_orb(GREY), g_orb(RED), g_orb(AMBER), g_lock(True), g_lock(False),
               g_lock(True, True), g_lock(False, True)]
+    # For a dark theme (for_dark): light outlines; the orbs as they are.
+    glyphs_dark = [for_dark(g) for g in glyphs]
+    status_dark = status[:4] + [for_dark(g) for g in status[4:]]
     for s in (16, 24, 32):
         write_strip(os.path.join(OUT, "toolbar%d.bmp" % s), glyphs, s)
         write_strip(os.path.join(OUT, "status%d.bmp" % s), status, s)
+        write_strip(os.path.join(OUT, "toolbar%d-dark.bmp" % s), glyphs_dark, s)
+        write_strip(os.path.join(OUT, "status%d-dark.bmp" % s), status_dark, s)
 
 
 if __name__ == "__main__":
