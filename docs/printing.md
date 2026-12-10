@@ -137,7 +137,9 @@ The controller (`wsc::PrinterStationPort`) works as a real one does:
   that has not come yet. The job ends when the cleared printer reports
   print complete. Observed on the 3487 (local controller): `34 C0 FF`
   (horizontal move to column 255) gives `40`, an unknown control or `2B`
-  command gives `80`; Clear resets both and the next job prints. OS/400
+  command gives `80`; Clear resets both and the next job prints. Both are
+  what the 5250 manual describes for its printers [doc 5250 FR pp. 2-41,
+  2-45, 2-48; see below]. OS/400
   V5R2 holds the file with CPF3475 "Writer ... encountered invalid print
   data" and prints the next (observed, 2026-12-09; see "Against the 5494
   Functions Reference" for the RFC's other codes).
@@ -246,6 +248,40 @@ a print record with the error indicator.
   em34xx's printer session is IBM-3812-1 with no host print transform, and
   the terminals' printer types (5256, 4214-2, 5219/3812) are SCS printers.
 
+### The 5250 Functions Reference (1987)
+
+The *IBM 5250 Information Display System Functions Reference Manual*,
+SA21-9247-6 (March 1987; "5250 FR" above), is the same manual for the
+5251 Model 12 and 5294 controllers on SDLC/SNA, with SCS for the 5219,
+5224, 5225 and 5256 (bitsavers, `pdf/ibm/5250_5251/`). It agrees with the
+5494 manual and with what OS/400 V5R2 does:
+
+- **Sense codes.** `1005 02 28` "Invalid SNA SCS command" and `1005 02 29`
+  "Invalid SNA SCS parameter" are printer data stream errors; `0811 02 00`
+  and `0811 02 01` are "Break": Cancel from the printer while not in, and
+  while in, an error state [doc 5250 FR pp. 2-133, 2-134]. These are the codes the
+  bridge sends, from a manual older than the RFC.
+- **Invalid SCS.** A control code (`00`-`3F`) the printer does not know
+  sets invalid SCS control character status; an unknown parameter sets
+  invalid SCS parameter [doc 5250 FR pp. 2-41, 2-45]. An absolute
+  horizontal move (`34 C0 nn`) past the maximum print position is an
+  invalid parameter; `nn` = `00` is a no-op [doc 5250 FR p. 2-48]. The
+  3487's `40` for `34 C0 FF` and `80` for an unknown control match.
+- **Operator errors.** For an error the operator can fix (end of forms)
+  the controller sends a SIGNAL, and another when it is fixed, and the
+  chain goes on; one the operator cannot fix ends with Cancel and the
+  negative response [doc 5250 FR pp. 1-12, 1-26]. The bridge's
+  Intervention Required, Printer now ready and Cancel are the TN5250 form
+  of the same protocol.
+- **BEL** (`2F`) lets everything before it print, then stops printing
+  with the Attention light on and reports the printer unavailable, until
+  the operator acts [doc 5250 FR p. 2-43]. Not tried on a terminal: see
+  Open.
+
+Set Print Setup (`2B D2 04 4C`), the command a 3477 as a 5219 stops on
+for tractor feed, is not in this manual; its only `2B D2` command is Set
+Character Distance (`2B D2 04 29`) for the 5224 and 5225.
+
 ## Status per terminal
 
 | Terminal | Port | Prints |
@@ -340,7 +376,8 @@ Open:
   says so); what the 3486 reports for each printer condition (the 3477 and
   the 3487 tried; the complete 3486 image was not at hand); what the
   3487's 3812-SCS emulation changes (nothing, for plain listings);
-  whether any terminal raises Cancel, not ready or graphic check; host
+  whether any terminal raises Cancel, not ready or graphic check; what a
+  terminal does with BEL (`2F`) in SCS, and what it reports; host
   fonts for the live printer: the output tray's
   preview and printing use the host's fonts in all three GUIs, but pages
   rendered while printing (`--printer-pages`) use the built-in fallback.
