@@ -22,6 +22,12 @@ IDB_TOOLBAR32 BITMAP "res/toolbar32.bmp"
 IDB_STATUS16 BITMAP "res/status16.bmp"
 IDB_STATUS24 BITMAP "res/status24.bmp"
 IDB_STATUS32 BITMAP "res/status32.bmp"
+IDB_TOOLBAR16_DARK BITMAP "res/toolbar16-dark.bmp"
+IDB_TOOLBAR24_DARK BITMAP "res/toolbar24-dark.bmp"
+IDB_TOOLBAR32_DARK BITMAP "res/toolbar32-dark.bmp"
+IDB_STATUS16_DARK BITMAP "res/status16-dark.bmp"
+IDB_STATUS24_DARK BITMAP "res/status24-dark.bmp"
+IDB_STATUS32_DARK BITMAP "res/status32-dark.bmp"
 
 // --- Menu ---------------------------------------------------------------------
 IDR_MAINMENU MENU
