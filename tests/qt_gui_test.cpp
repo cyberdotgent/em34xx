@@ -29,6 +29,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPalette>
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -151,6 +152,44 @@ bool toolbar(const std::string& text) {
         }
     fail("no toolbar command " + text);
     return false;
+}
+
+// Whether the toolbar's Save glyph and the first session's lock in the status
+// bar (open: no TLS) are the light or the dark drawings (qt_util.cpp glyph()).
+QPalette g_light_palette;
+
+QImage argb(const QPixmap& p) { return p.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied); }
+
+// The light or dark drawings of a glyph, as a plain icon of the PNGs.
+QIcon glyph_pngs(const std::string& name, bool dark) {
+    QIcon icon;
+    for (int n : {16, 24, 32, 48})
+        icon.addFile(QStringLiteral(":/glyphs/%1%2-%3.png")
+                         .arg(QString::fromStdString(name), dark ? QStringLiteral("-dark") : QString())
+                         .arg(n),
+                     QSize(n, n));
+    return icon;
+}
+
+bool glyphs_are(bool dark) {
+    QMainWindow* w = main_window();
+    QToolBar* bar = w ? w->findChild<QToolBar*>() : nullptr;
+    if (!bar) return false;
+    bool tool_ok = false;
+    for (QAction* a : bar->actions())
+        if (plain(a->text()) == QStringLiteral("Save"))
+            tool_ok = argb(a->icon().pixmap(QSize(16, 16), 1.0)) ==
+                      argb(glyph_pngs("save", dark).pixmap(QSize(16, 16), 1.0));
+    // The status glyphs are pixmaps at the text height, 16 to 32 px; the
+    // lock is the second of a session's two.
+    std::vector<QLabel*> icons;
+    for (QLabel* l : w->statusBar()->findChildren<QLabel*>())
+        if (!l->pixmap().isNull()) icons.push_back(l);
+    if (icons.size() < 2) return false;
+    const QPixmap shown = icons[1]->pixmap();
+    const QSize size = shown.deviceIndependentSize().toSize();
+    const bool lock_ok = argb(shown) == argb(glyph_pngs("lock-open", dark).pixmap(size, shown.devicePixelRatio()));
+    return tool_ok && lock_ok;
 }
 
 // The status bar's session indicators: the tooltips of the visible orbs.
@@ -520,6 +559,27 @@ int main(int argc, char** argv) {
                  if (!w || QApplication::activeModalWidget()) return false;
                  if (!w->windowTitle().startsWith(QStringLiteral("Local test - IBM 3477"))) return false;
                  if (status_text() != "Profile: Local test") fail("status bar: " + status_text());
+                 return true;
+             }},
+            {"light glyphs", [] { return glyphs_are(false); }},
+            {"dark palette",
+             [] {
+                 g_light_palette = QApplication::palette();
+                 QPalette dark(QColor(53, 53, 53));   // Window, and the rest derived from it
+                 dark.setColor(QPalette::WindowText, Qt::white);
+                 QApplication::setPalette(dark);
+                 return true;
+             }},
+            {"dark glyphs",
+             [] {
+                 if (!glyphs_are(true)) fail("the dark palette did not bring the dark glyphs");
+                 shot(main_window(), "main-dark");
+                 QApplication::setPalette(g_light_palette);
+                 return true;
+             }},
+            {"light glyphs again",
+             [] {
+                 if (!glyphs_are(false)) fail("the light palette did not bring the light glyphs back");
                  return true;
              }},
             {"POST runs", wait_ms(4000)},
