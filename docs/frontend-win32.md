@@ -514,8 +514,10 @@ only:
 
 The menu bar, context menus, tooltips, dialogs and the output tray stay
 light: Windows offers no documented dark mode for them. High contrast is
-never dark here: its own colours apply. Windows 7 and 8 have no app mode
-and stay light.
+never dark here: its own colours apply. Before Windows 10 1607 (build
+14393), which brought the app mode, em34xxw does not read the setting at
+all (`VerifyVersionInfoW`; the manifest declares Windows 10, so the real
+version is seen) and stays light, whatever the registry holds.
 
 ## File association
 

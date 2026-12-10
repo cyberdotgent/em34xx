@@ -455,10 +455,27 @@ void fill(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, old);
 }
 
+// Whether this Windows has an app mode: Windows 10 1607 (build 14393) and
+// later. The manifest declares Windows 10, so VerifyVersionInfo sees the
+// real version.
+bool dark_mode_supported() {
+    OSVERSIONINFOEXW v;
+    ZeroMemory(&v, sizeof v);
+    v.dwOSVersionInfoSize = sizeof v;
+    v.dwMajorVersion = 10;
+    v.dwMinorVersion = 0;
+    v.dwBuildNumber = 14393;
+    ULONGLONG mask = 0;
+    mask = VerSetConditionMask(mask, VER_MAJORVERSION, VER_GREATER_EQUAL);
+    mask = VerSetConditionMask(mask, VER_MINORVERSION, VER_GREATER_EQUAL);
+    mask = VerSetConditionMask(mask, VER_BUILDNUMBER, VER_GREATER_EQUAL);
+    return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_BUILDNUMBER, mask) != FALSE;
+}
+
 // Whether Windows runs apps dark (Settings > Personalization > Colors,
 // "Choose your default app mode"); never in high contrast, whose colours
-// rule. Windows before 10 has no such value: light.
-bool system_dark() {
+// rule.
+bool dark_mode_enabled() {
     HIGHCONTRASTW hc;
     ZeroMemory(&hc, sizeof hc);
     hc.cbSize = sizeof hc;
@@ -576,7 +593,7 @@ void Win32Frontend::create_bars() {
 }
 
 void Win32Frontend::apply_theme(bool always) {
-    const bool dark = system_dark();
+    const bool dark = dark_mode_supported() && dark_mode_enabled();
     // Changing the theme of the title bar and the status bar may itself
     // bring theme messages: nothing to do unless the choice has changed.
     if (!always && dark == dark_) return;
