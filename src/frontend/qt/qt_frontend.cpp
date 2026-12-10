@@ -1588,6 +1588,12 @@ void MainWindow::changeEvent(QEvent* e) {
         if (!isActiveWindow()) screen_->release_keys();
         else if (!QApplication::activeModalWidget()) screen_->setFocus();
     }
+    // The toolbar's glyphs pick their drawing as they paint; the status bar's
+    // are pixmaps, so draw them again for a light or dark palette.
+    if (e->type() == QEvent::PaletteChange && session_icons_[0]) {
+        first_status_ = true;
+        update_status();
+    }
     QMainWindow::changeEvent(e);
 }
 

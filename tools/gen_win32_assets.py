@@ -99,6 +99,20 @@ LIGHT = (220, 224, 230, 255)
 AMBER = (230, 160, 40, 255)
 
 
+def for_dark(glyph):
+    """The glyph for a dark theme (gen_linux_assets.py): every neutral colour
+    (outline, paper, grey fill) turned over in lightness, keeping its tint, so
+    the dark outlines come out light; the colours that carry a meaning (green,
+    red, amber, blue) stay as they are."""
+    def turn(col):
+        r, g, b, a = col
+        if max(r, g, b) - min(r, g, b) > 30:
+            return col
+        shift = 255 - 2 * (r + g + b) / 3
+        return tuple(int(max(0, min(255, round(v + shift)))) for v in (r, g, b)) + (a,)
+    return [(shape, turn(col)) for shape, col in glyph]
+
+
 def outlined(shape_outer, shape_inner, edge, fill):
     return [(shape_outer, edge), (shape_inner, fill)]
 
