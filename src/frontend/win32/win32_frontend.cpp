@@ -597,9 +597,19 @@ void Win32Frontend::apply_theme(bool always) {
     // Changing the theme of the title bar and the status bar may itself
     // bring theme messages: nothing to do unless the choice has changed.
     if (!always && dark == dark_) return;
+    const bool changed = dark != dark_;
     dark_ = dark;
     HWND h = hwnd_.load();
     dark_title_bar(h, dark_);
+    // A shown window's caption is drawn again only with its frame.
+    if (changed && IsWindowVisible(h))
+        SetWindowPos(h, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    // The toolbar's etched top line is drawn light: none while dark.
+    const LONG_PTR style = GetWindowLongPtrW(toolbar_, GWL_STYLE);
+    SetWindowLongPtrW(toolbar_, GWL_STYLE, dark_ ? style | CCS_NODIVIDER : style & ~LONG_PTR(CCS_NODIVIDER));
+    SetWindowPos(toolbar_, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     // A themed status bar paints its own background and ignores
     // SB_SETBKCOLOR: dark, it goes unthemed and its text parts are drawn
     // here (draw_status_part). The toolbar is custom-drawn (WM_NOTIFY).
@@ -678,7 +688,9 @@ void Win32Frontend::layout() {
         ti.rect = i < shown_sessions_ ? session_icon_rect(i) : RECT{0, 0, 0, 0};
         SendMessageW(tips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
     }
-    last_status_text_.clear();
+    // The profile part again, as set_status_part sends it now (owner-drawn
+    // or not): its text survives the layout.
+    set_status_part(0, last_status_text_, 0);
     dirty_ = true;
     schedule_render();
 }

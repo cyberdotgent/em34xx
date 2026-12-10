@@ -510,7 +510,12 @@ only:
   `for_dark`);
 - the status bar unthemed (`SetWindowTheme`, so `SB_SETBKCOLOR` applies),
   its text parts owner-drawn in a light colour, and the dark lock glyphs
-  (`res/status<n>-dark.bmp`; the orbs are the same drawings).
+  (`res/status<n>-dark.bmp`; the orbs are the same drawings). Owner-drawn,
+  the parts hold no text, so a screen reader does not find the profile
+  name or the printout note in them while dark (a known gap);
+- the toolbar without its etched top line (`CCS_NODIVIDER`), which would
+  draw light; and on a switch while shown, a frame change so the caption
+  is drawn again.
 
 The menu bar, context menus, tooltips, dialogs and the output tray stay
 light: Windows offers no documented dark mode for them. High contrast is
