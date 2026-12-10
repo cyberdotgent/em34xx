@@ -100,16 +100,17 @@ BLUE = (37, 99, 175, 255)
 GREY = (150, 156, 166, 255)
 LIGHT = (220, 224, 230, 255)
 AMBER = (230, 160, 40, 255)
+SIGN = (255, 255, 255, 255)   # a white sign on a coloured badge: white on any theme
 
 
 def for_dark(glyph):
     """The glyph for a dark theme (gen_linux_assets.py): every neutral colour
     (outline, paper, grey fill) turned over in lightness, keeping its tint, so
     the dark outlines come out light; the colours that carry a meaning (green,
-    red, amber, blue) stay as they are."""
+    red, amber, blue) and the white signs on them (SIGN) stay as they are."""
     def turn(col):
         r, g, b, a = col
-        if max(r, g, b) - min(r, g, b) > 30:
+        if col == SIGN or max(r, g, b) - min(r, g, b) > 30:
             return col
         shift = 255 - 2 * (r + g + b) / 3
         return tuple(int(max(0, min(255, round(v + shift)))) for v in (r, g, b)) + (a,)
@@ -143,7 +144,7 @@ def g_connect():
 def g_new_connection():
     badge = union(rect(0.66, 0.04, 0.78, 0.40), rect(0.54, 0.16, 0.90, 0.28))
     return plug(dx=-0.12) + [(circle(0.72, 0.22, 0.24), WHITE), (circle(0.72, 0.22, 0.20), GREEN),
-                             (badge, WHITE)]
+                             (badge, SIGN)]
 
 
 def g_reboot():
