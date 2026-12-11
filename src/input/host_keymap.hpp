@@ -190,7 +190,7 @@ public:
     const Keymap* keymap() const { return keymap_.get(); }
 
     // False if the key maps to nothing (for logging by the caller).
-    bool host_key(KeyboardType type, uint32_t hid, bool pressed, const Emit& emit);
+    bool host_key(KeyboardType type, uint32_t hid, bool pressed, const Emit& emit, bool cancel_tap = false);
     // Press or release one terminal stroke directly (no host key, no
     // keymap): a toolbar's Attn button. Calls must pair up.
     void stroke(const TerminalStroke& s, bool pressed, const Emit& emit) {

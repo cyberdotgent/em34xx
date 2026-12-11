@@ -358,6 +358,7 @@ bool KeyboardMap::translate(uint8_t scan, OperatorAction& out) {
         const bool upper = c.letter ? (shift() != caps_) : shift();
         out.kind = K::Character;
         out.ebcdic = upper ? c.upper : c.lower;
+        out.position = key;
         return true;
     }
     return true;   // Unmapped
@@ -427,6 +428,7 @@ bool KeyboardMap::translate_typewriter(uint8_t key, bool brk, OperatorAction& ou
         if (c.scan != pos) continue;
         out.kind = K::Character;
         out.ebcdic = upper || caps_ ? c.upper : c.lower;
+        out.position = pos;
         return true;
     }
     return true;   // Unmapped: blank keytops (04 06 83 6F 76 77 7E 84 7B)

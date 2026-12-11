@@ -348,7 +348,9 @@ void Station::handle_byte2(uint8_t level, uint8_t byte2) {
                   a.kind == K::Function ? " " : "", a.kind == K::Function ? key_function_name(a.function) : "",
                   a.shift ? " (shift)" : "");
     }
-    if (acted && display_) display_->operator_action(a);
+    if (acted && display_) {
+        display_->operator_action(a);
+    }
 }
 
 void Station::begin_discovery(uint8_t st, bool, uint64_t now) {

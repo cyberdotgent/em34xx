@@ -5,6 +5,7 @@
 
 #include "bus/bus.hpp"
 #include "cpu/cpu.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "machine/display_subtype.hpp"
 #include "machine/peripherals.hpp"
 #include "machine/twinax_port.hpp"
@@ -163,6 +164,7 @@ public:
     // another kind of line is refused (false; the machine keeps its own).
     bool set_line_host(std::unique_ptr<LineHost> host) {
         if (!host || host->line() != line_) return false;
+        stop_paste_for_reset();
         line_host_ = std::move(host);
         return true;
     }
@@ -170,7 +172,10 @@ public:
     // caller can destroy it outside the machine lock. A host for another
     // kind of line is handed back unused.
     std::unique_ptr<LineHost> swap_line_host(std::unique_ptr<LineHost> host) {
-        if (host && host->line() == line_) line_host_.swap(host);
+        if (host && host->line() == line_) {
+            stop_paste_for_reset();
+            line_host_.swap(host);
+        }
         return host;
     }
     LineHost* line_host() const { return line_host_.get(); }
@@ -189,7 +194,11 @@ public:
     // The display device's raw frame; present/display_profile.hpp applies
     // the display subtype (render_presented).
     void render(Framebuffer& fb);
+    ScreenText screen_text() const;
     void key_event(const HostKeyEvent& ev);
+    bool start_paste(ClipboardPaste queue);
+    void cancel_paste();
+    PasteStatus paste_status() const { return paste_flow_.status(); }
     // KeyboardSink::terminal_key / set_host_keymap on the model's keyboard;
     // a new keymap is also recorded in options().keymap.
     bool terminal_key(const std::string& function, bool pressed);
@@ -206,6 +215,10 @@ public:
 
 private:
     bool breakpoint_hit(uint32_t pc, int& id);
+    uint64_t paste_time_ms() const;
+    void tick_paste();
+    bool paste_key(uint32_t hid, bool shift);
+    void stop_paste_for_reset();
 
     const ModelInfo& model_;
     Bus bus_;
@@ -218,6 +231,7 @@ private:
     TerminalOptions options_;
     DisplaySource* display_ = nullptr;
     KeyboardSink* keyboard_ = nullptr;
+    PasteFlow paste_flow_;
     Tube tube_;
     NonVolatileStore* nvram_ = nullptr;
     LineKind line_;   // the model's (ModelInfo::line)

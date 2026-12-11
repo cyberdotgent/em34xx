@@ -36,10 +36,16 @@ void Tn5250DisplayAdapter::screen_snapshot(ScreenState& out) const {
 void Tn5250DisplayAdapter::operator_action(const OperatorAction& a) {
     using K = OperatorAction::Kind;
     using tn5250::Key;
+    ++paste_feedback_.events;
+    paste_feedback_.position = a.position;
+    paste_feedback_.shift = a.shift;
+    paste_feedback_.accepted = false;
     switch (a.kind) {
-    case K::Character:
-        session_.key_data(a.ebcdic);
+    case K::Character: {
+        const auto result = session_.key_data(a.ebcdic);
+        paste_feedback_.accepted = result == tn5250::KeyResult::Accepted && !a.alt;
         return;
+    }
     case K::Aid:
         if (a.aid == uint8_t(tn5250::Aid::Help)) session_.key_function(Key::Help);   // error help in error state
         else session_.key_aid(tn5250::Aid(a.aid));

@@ -124,6 +124,7 @@ public:
     const tn5250::Client* client() const { return client_.get(); }
     bool connected() const;       // session negotiated: the cable is plugged
     bool online() const { return online_; }
+    PasteFeedback paste_feedback() const;
     unsigned sessions_started() const { return cycle_.sessions_started(); }
     std::string describe() const;
 
@@ -231,6 +232,7 @@ public:
     void advance(uint64_t emu_ns) override;
     std::string describe() const override;
     bool bridges_sessions() const override { return true; }
+    PasteFeedback paste_feedback() const override;
     void terminal_reset() override;
     bool disconnect_station(unsigned address) override { return address < 8 && hold(uint8_t(address)); }
     std::vector<TwinaxSessionStatus> session_status() const override;

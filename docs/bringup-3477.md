@@ -870,3 +870,138 @@ is the crystal and an 80-column cell is 16 dots, CRT register 00 = 67h
    firmware (a zero count, a transfer cut short by a parity error).
 3. Confirm the strap/display-type mapping and the CPU type and clock on a
    board.
+
+
+### Clipboard pacing comparison (2026-12-08)
+
+Observed on Intel macOS, Cocoa, 3477-FC original firmware, US 122-key
+keyboard (BF BF, controller ID 02), single TN5250 connection to OS/400 V3R2.
+The experimental branch (6771a06) compared keyboard idle alone, acceptance
+feedback with normal polling, and acceptance feedback with accelerated
+idle polling. The test string was 77 characters: uppercase alphabet,
+space, digits 0 through 9, space, lowercase alphabet, space, AAAABBBBCCCC.
+Each mode used repeated pastes into the Command Entry field without Enter.
+
+| Mode | Completed uninterrupted requests | Median wall-clock time | Observation |
+| --- | ---: | ---: | --- |
+| Keyboard idle only, normal polls | 10 | 364 ms | Repeated missing uppercase characters, despite completed status |
+| Acceptance and modifier drain, normal polls | 16 | 542 ms | No visible discrepancies; earlier overlapping requests excluded |
+| Acceptance and modifier drain, 2 ms idle polls | 18 | 448 ms | Completed; field wrapped and overwrote its start |
+
+These are start-to-completion log timings, not a byte-for-byte capture
+of the entire host field. The normal-poll screen was visually consistent
+with the expected text. The accelerated-poll screenshot cannot establish
+integrity of overwritten cells. The idle-only failure is directly visible:
+for example, the initial ABCDEFGHIJKLMNOPQRSTUVWXYZ became
+ABKLMNOPQRSTUVWXYZ. Keyboard-interface idle is therefore insufficient on
+its own: firmware can still have work pending after consuming keyboard
+bytes. This experiment does not establish precisely which firmware or
+controller stage lost the characters.
+
+Decision: retain one outstanding stroke and the existing TN5250
+controller's character-acceptance feedback, but remove the paste-specific
+poll acceleration entirely. The normal 25 ms idle timing and immediate
+repoll after a key are unchanged. Accelerating polling saved about 94 ms
+per test string, not enough to justify the extra timing hooks. The
+feedback is an emulator convenience (not a real hardware signal); it
+observes the existing controller's input processing, not direct writes to
+terminal memory or bypasses of keyboard firmware. No key content was
+logged by the paste-specific timing instrumentation. Punctuation correctness
+is a separate investigation; these results concern letters, digits and spaces.
+
+### Clipboard punctuation capture (2026-12-08)
+
+Observed with the same 3477-FC US 122-key setup using an isolated diagnostic
+branch (afe91e7). The 64-character string alternated a letter marker and
+each of the 32 ASCII punctuation characters. Events 33 through 96 were
+all accepted, and paste completed. Interpreted as CCSID 37, 63 of 64
+characters matched the requested input, including 31 of 32 punctuation
+characters. The only mismatching controller value was caret: Shift+6,
+wire 36h, produced 5Fh (logical not), rather than B0h (caret).
+
+| Requested | Wire code | Shift | Controller byte (CCSID 37) |
+| --- | --- | --- | --- |
+| exclamation | 31 | yes | 5A |
+| left bracket | 2B | no | BA |
+| right bracket | 2C | no | BB |
+| caret | 36 | yes | 5F (logical not) |
+| vertical bar | 1C | yes | 4F |
+
+The earlier screen-copy result returned vertical bar, cent, exclamation,
+left bracket, and right bracket respectively for these five inputs. The
+controller capture therefore does not support remapping the four correct
+ASCII strokes to other key positions. Screen-copy decoding of the actual
+firmware display cells needs separate investigation. The observed
+substitutions are all explained by CCSID 500 when the intended character
+at wire 36h is understood to be logical NOT rather than caret. Do not
+assume a universal code page without verifying the display representation
+on each supported ROM.
+### Logical NOT versus caret
+
+The owner recalled that IBM mainframe keyboards use a logical NOT legend
+where a PC keyboard has caret. This is consistent with IBM's support note
+[NetView: How to Code or Type the Not Sign](https://www.ibm.com/support/pages/netview-how-code-or-type-not-sign-%C2%AC-netview-automation-table),
+which describes NOT entry using a 3270/5250 keyboard layout, and with
+[Century Software's 3270 keyboard layout documentation](https://www.censoft.com/help/windows/3270-keyboard-layouts.php),
+which explicitly describes Shift+6 as NOT. These references corroborate
+IBM keyboard conventions, not the exact legends of every 5250 variant.
+
+Observed on the emulated 3477-FC with US 122-key ID BF BF: Shift+6
+produces wire code 36h with shift active; the controller maps it to
+CCSID 37 5Fh (U+00AC, NOT). The caret (U+005E) is a distinct character
+at B0h. The current controller tables for both keyboard types use 5Fh
+for Shift+6; live Enhanced-keyboard validation is still outstanding.
+This is a keyboard-layout limitation for clipboard input, not evidence
+of a defect in the IBM firmware. Preserve ordinary key behavior and
+reject any paste containing caret before issuing a stroke, until a valid
+caret entry path is established. Direct Unicode NOT paste is a possible
+follow-up; it must remain distinct from caret. Do not infer a cent-sign
+stroke from the earlier screen-copy discrepancy.
+
+The automated wire regression uses the existing firmware stand-in,
+not execution of the original ROM.
+
+### Comparing the 3487-HC display (2026-12-08)
+
+The same 64-character diagnostic on the 3487-HC produced identical
+controller scan codes, positions, Shift states and EBCDIC bytes. All 64
+were accepted. Paste completed in 867 ms (3477-FC: 580 ms). The copied
+3487-HC command field instead contained the intended characters, with
+logical NOT in place of caret. The 3487 therefore needs no change to its
+existing CCSID 37 copy decoder for the tested characters.
+
+The 3477-FC's five divergent copied characters imply the following raw
+cell bytes (inferred from the old CCSID 37 clipboard decoder):
+
+| Controller byte | Inferred display byte | Old CCSID 37 copy | CCSID 500 copy |
+| --- | --- | --- | --- |
+| 5A | 4F | vertical bar | exclamation |
+| BA | 4A | cent | left bracket |
+| BB | 5A | exclamation | right bracket |
+| 5F | BA | left bracket | logical NOT |
+| 4F | BB | right bracket | vertical bar |
+
+All five agree with CCSID 500. Carry the display-layout CCSID in the
+screen snapshot and use it in clipboard decoding. The colour 3477
+layout selects 500; the 3486/3487 layout and untested monochrome 3477
+retain 37. This is a working model of the tested primary font, not yet
+an exhaustive mapping of every glyph or national font. No rendering,
+controller translation or terminal key behavior changes. Verify other
+variants before extending the assumption. Hidden cells and alternate
+fonts remain masked.
+
+### Review-fix validation (2026-12-08)
+
+Intel macOS native release build at 03d96e5 passed all nine non-slow
+CTest suites, including the wire-code and display-copy regressions.
+Live Cocoa tests on OS/400 V3R2 using the original firmware and US
+122-key layout: both 3477-FC and 3487-HC passed an exact copied-text
+comparison of the 62-character punctuation test (31 supported ASCII
+punctuation characters with letter markers; caret omitted). The
+3477-FC displayed the reviewer's `if [ x != y ]` correctly. Pasting
+`ABC^DEF` was refused with a validation dialog and left the existing
+command field unchanged. These tests validate the tested clipboard
+round trip; they do not establish every national font or keyboard ID.
+The monochrome 3477, Enhanced keyboard and final Win32 runtime
+behavior remain unverified. No diagnostic experiment code is included
+in the review-fix branch.

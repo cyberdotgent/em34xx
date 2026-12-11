@@ -6,6 +6,7 @@
 #include "tn5250_test_util.hpp"
 
 #include "host/twinax/wsc/tn5250_bridge.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "ebcdic/codepage.hpp"
 #include "tn5250/record.hpp"
 #include "telnet/telnet.hpp"
@@ -534,6 +535,63 @@ TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the 
     const Bytes& d = recs[1].data;
     const Bytes pw{0x11, 0x07, 0x35, 0xA7, 0x83};
     CHECK(std::search(d.begin(), d.end(), pw.begin(), pw.end()) != d.end());
+}
+
+TEST_CASE("tn5250 bridge: adaptive paste confirms repeated characters through actual field processing") {
+    TwinaxConfig tw;
+    tw.host = TwinaxHostKind::Tn5250;
+    TelnetConfig tn;
+    tn.host = "ibmi.example";
+    auto server = std::make_shared<ServerScript>();
+    server->push(negotiation());
+    server->push(framed_record(tn5250_test::signon_stream()));
+    BridgeOptions opt;
+    opt.transport = [&](const StationConfig&, std::string&) -> std::unique_ptr<em34xx::telnet::Transport> {
+        return std::make_unique<ScriptTransport>(server);
+    };
+    std::string err;
+    auto host = make_tn5250_bridge(tw, tn, opt, err);
+    REQUIRE(host);
+    Bench b(*host);
+    FakeStationOptions ko;
+    ko.keyboard_id = 0x02;
+    FakeStation f(0, ko);
+    b.plug(f);
+    REQUIRE(b.run_until([&] { return row_text(f, 0, 35, 7) == "Sign On"; }));
+    REQUIRE(b.run_until([&] { return (f.indicators() & 0x02) == 0 && f.cursor() == 5u * 80 + 52; }));
+    REQUIRE(host->paste_feedback().supported);
+    REQUIRE(host->paste_feedback().online);
+    REQUIRE_FALSE(host->paste_feedback().inhibited);
+
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("AAabb")));
+    PasteFlow flow;
+    REQUIRE(flow.start(std::move(q), b.t / 1'000'000, host->paste_feedback()));
+    unsigned injected = 0;
+    // Stand-in for the observed 122-key firmware translation, not a ROM test.
+    const auto pos = [](uint32_t hid) -> uint8_t { return hid == 0x04 ? 0x1c : 0x32; };
+    const auto inject = [&](PasteStroke s) {
+        ++injected;
+        if (s.shift) f.press(0x57);
+        f.press(s.hid == 0x04 ? 0x11 : 0x05);
+        if (s.shift) f.press(0xd7);
+        return true;
+    };
+    REQUIRE(b.run_until([&] {
+        flow.advance(b.t / 1'000'000, host->paste_feedback(), true, pos, inject);
+        return !flow.working();
+    }));
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK(injected == 5);
+    CHECK(host->paste_feedback().events == 5);
+    CHECK(host->paste_feedback().modifiers_clear);
+    REQUIRE(b.run_until([&] { return row_text(f, 5, 52, 5) == "AAABB"; }));
+    CHECK(f.cursor() == 5u * 80 + 57);
+    // The field is monocase; the feedback is for the original key, not
+    // a comparison of the displayed cell (which the host may transform).
+    CHECK_FALSE(host->paste_feedback().shift);
+    CHECK(host->paste_feedback().position == 0x32);
+    CHECK(host->paste_feedback().accepted);
 }
 
 TEST_CASE("tn5250 bridge: the first paint of a long run arrives whole by Activate Write") {

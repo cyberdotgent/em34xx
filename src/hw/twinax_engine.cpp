@@ -36,7 +36,9 @@ uint8_t TwinaxEngine::pending(unsigned ch) const { return pending_ ? uint8_t(pen
 void TwinaxEngine::write_control(unsigned ch, uint8_t v) {
     Channel& c = ch_.at(ch);
     if (v & 0x80) c.busy = false;
-    if (v & 0x10) c.new_byte2 = true;
+    if (v & 0x10) {
+        c.new_byte2 = true;
+    }
 }
 
 uint8_t TwinaxEngine::read_control(unsigned ch) const {

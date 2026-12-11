@@ -4,6 +4,7 @@
 #pragma once
 
 #include "host/twinax/wsc/session_port.hpp"
+#include "machine/paste_feedback.hpp"
 #include "tn5250/session_api.hpp"
 
 namespace em34xx {
@@ -22,12 +23,18 @@ public:
     void operator_action(const OperatorAction& action) override;
 
     bool device_ready() const { return ready_; }
+    PasteFeedback paste_feedback() const {
+        PasteFeedback f = paste_feedback_;
+        f.inhibited = session_.indicators().input_inhibited;
+        return f;
+    }
     const StationIdentity& identity() const { return identity_; }
 
 private:
     tn5250::DisplaySession& session_;
     StationIdentity identity_;
     bool ready_ = false;
+    PasteFeedback paste_feedback_;
 };
 
 // The WDLC-to-indicators byte for the engine's indicator state.

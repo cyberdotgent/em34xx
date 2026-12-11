@@ -353,10 +353,34 @@ void Set3Keyboard::command(uint8_t cmd) {
 
 void Set3Keyboard::host_key(const HostKeyEvent& ev) {
     const bool mapped = keymap_.host_key(type_, ev.hid_usage, ev.pressed,
-                                         [this](uint8_t code, bool pressed) { key(code, pressed); });
+                                         [this](uint8_t code, bool pressed) { key(code, pressed); }, ev.cancel_tap);
     if (!mapped)
         TN_LOG("kbd", Debug, "host key %s (HID %02X) has no %s mapping", ev.name.c_str(), ev.hid_usage,
                keyboard_type_name(type_));
+}
+
+bool Set3Keyboard::paste_key(uint32_t hid, bool shift) {
+    const uint8_t code = hid_to_set3(type_, hid);
+    if (!code || !scanning_ || overrun_) return false;
+    // The paste mapper uses US keyboard positions, not the host keymap.
+    // Compare the actual ID (including explicit ID overrides).
+    uint8_t us_id = 0;
+    if (!keyboard_layout_id(type_, "us", us_id) || id2_ != us_id) return false;
+    // Frontends release physical keys before paste. Do not synthesize a
+    // stroke over a held key or modifier, which could suppress its make.
+    for (bool held : held_)
+        if (held) return false;
+    // Reserve the whole stroke before queuing anything, including the
+    // Shift break and a character break if the firmware enabled it.
+    constexpr uint8_t left_shift = 0x12;
+    const size_t needed = 1 + ((modes_[code] & MakeBreak) ? 2 : 0)
+                          + (shift ? 1 + ((modes_[left_shift] & MakeBreak) ? 2 : 0) : 0);
+    if (key_bytes_ + needed > kBufferLimit) return false;
+    const TerminalStroke stroke{code, shift ? ModAction::Press : ModAction::Release, ModAction::Release};
+    const auto emit = [this](uint8_t c, bool down) { key(c, down); };
+    keymap_.stroke(stroke, true, emit);
+    keymap_.stroke(stroke, false, emit);
+    return true;
 }
 
 bool Set3Keyboard::terminal_key(const std::string& function, bool pressed) {

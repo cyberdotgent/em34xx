@@ -53,12 +53,32 @@ struct Framebuffer {
     uint32_t* row(int y) { return pixels.data() + size_t(y) * size_t(width); }
 };
 
+// Visible character cells in row-major order, in the display's own code.
+// The display
+// device must replace hidden/non-text cells with blanks before exposing them.
+// The status rows are omitted, but raster_rows includes them for hit testing.
+constexpr bool is_screen_text_byte(uint8_t code) { return code >= 0x40 && code < 0xff; }
+
+enum class ScreenTextEncoding { Ebcdic, Cut3270 };
+
+struct ScreenText {
+    int cols = 0, rows = 0, raster_rows = 0;
+    std::vector<uint8_t> cells;
+    unsigned ccsid = 37; // primary display font encoding, not the host session CCSID
+    ScreenTextEncoding encoding = ScreenTextEncoding::Ebcdic;
+    bool valid() const {
+        return cols > 0 && rows > 0 && raster_rows >= rows &&
+               cells.size() == size_t(cols) * size_t(rows);
+    }
+};
+
 // Implemented by a model's display hardware.
 class DisplaySource {
 public:
     virtual ~DisplaySource() = default;
     // Render the current screen into fb (resizing it if needed).
     virtual void render(Framebuffer& fb) = 0;
+    virtual ScreenText screen_text() const { return {}; }
     // A value that changes whenever the picture changes over time without
     // a memory or register write (character or cursor blink phase). Writes
     // are tracked separately (Bus::observe_writes), so a device that never
@@ -72,12 +92,21 @@ struct HostKeyEvent {
     uint32_t hid_usage = 0;
     bool pressed = false;
     std::string name;   // for logging only
+    bool cancel_tap = false;   // a forced release must not invoke a tap action
 };
 
 class KeyboardSink {
 public:
     virtual ~KeyboardSink() = default;
     virtual void host_key(const HostKeyEvent& ev) = 0;
+    // Type one US keyboard position with explicit Shift, bypassing host shortcuts.
+    virtual bool paste_idle() const { return true; }
+    virtual uint8_t paste_position(uint32_t hid) const { (void)hid; return 0; }
+    virtual bool paste_key(uint32_t hid, bool shift) {
+        (void)hid;
+        (void)shift;
+        return false;
+    }
     // Press or release the terminal's own key for a function ("attn",
     // "sysrq", "reset"... as host keymap files name them), with the
     // terminal Shift/Alt its legend needs, bypassing the host keymap: what

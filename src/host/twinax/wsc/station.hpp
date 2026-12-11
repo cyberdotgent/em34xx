@@ -89,6 +89,9 @@ public:
     const StationIdentity& identity() const { return id_; }
     const DeviceMirror& mirror() const { return mirror_; }
     const StationCounters& counters() const { return counters_; }
+    bool paste_modifiers_clear() const {
+        return !keymap_.shift() && !keymap_.alt() && !keymap_.caps_lock() && !keymap_.cmd_pending();
+    }
     bool type_mismatch() const { return type_mismatch_; }
     std::string describe() const;
 

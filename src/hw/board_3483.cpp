@@ -269,6 +269,16 @@ struct Board3483::Display::FieldState {
     bool high = false;
     bool protect = false;
     uint8_t eab = 0;
+
+    void attribute(uint8_t ch, uint8_t extended) {
+        nondisplay = (ch & 0x0C) == 0x0C;
+        high = (ch & 0x0C) == 0x08;
+        protect = (ch & 0x20) != 0;
+        eab = extended;
+    }
+    unsigned character_set(uint8_t extended) const {
+        return (extended & 7) ? (extended & 7) : (eab & 7);
+    }
 };
 
 uint8_t Board3483::Display::level(unsigned gun, unsigned index) const {
@@ -293,15 +303,12 @@ uint16_t Board3483::Display::cell_dots(uint8_t ch, uint8_t eab, FieldState& fiel
                                        unsigned& index, bool blink_off) const {
     index = 0;
     if ((ch & 0xC0) == 0xC0) {
-        field.nondisplay = (ch & 0x0C) == 0x0C;
-        field.high = (ch & 0x0C) == 0x08;
-        field.protect = (ch & 0x20) != 0;
-        field.eab = eab;
+        field.attribute(ch, eab);
         return 0;
     }
     if (field.nondisplay) return 0;
     index = cell_colour(ch, eab, field);
-    const unsigned cs = (eab & 7) ? (eab & 7) : (field.eab & 7);
+    const unsigned cs = field.character_set(eab);
     const unsigned set = cs == 1 ? 1 : 0;
     const uint32_t at = board_.layout_.sram + kCgSets[set] + uint32_t(ch) * 32 + y;
     // The dots of a cell: on the 3483 bits 6-0 of the main byte and bits
@@ -348,12 +355,11 @@ uint16_t Board3483::Display::dot_mask() const {
 // it (3270 fields wrap from the end of the buffer to its start).
 Board3483::Display::FieldState Board3483::Display::initial_field() const {
     FieldState f;
-    unsigned idx;
     for (unsigned r = 0; r < rows(); ++r) {
         const uint32_t start = row_address(r);
         for (unsigned c = 0; c < columns(); ++c) {
             const uint8_t ch = board_.bus_.peek8(start + 2 * c);
-            if ((ch & 0xC0) == 0xC0) cell_dots(ch, board_.bus_.peek8(start + 2 * c + 1), f, 0, 1, idx, false);
+            if ((ch & 0xC0) == 0xC0) f.attribute(ch, board_.bus_.peek8(start + 2 * c + 1));
         }
     }
     return f;
@@ -468,6 +474,40 @@ std::string Board3483::Display::describe() const {
                 c.visible ? "shown" : "hidden", c.block ? " block" : " underline", c.blink ? " blinking" : "");
     s += format("frame %llu, %s\n", (unsigned long long)board_.frame_count_, board_.in_vsync() ? "vsync" : "active");
     return s;
+}
+
+ScreenText Board3483::Display::screen_text() const {
+    // Same video enable, geometry and row addressing as draw(). Do not
+    // interpret reset/POST's arbitrary timings as a text screen.
+    if (!board_.coax_ || !(board_.coax_->reg(0x10) & 1)) return {};
+    const unsigned cols = (regs_[0] & 0xFF) + 1;
+    const unsigned nrows = (regs_[0x06 >> 1] & 0xFF) + 1;
+    if (!((cols == 80 && (nrows == 24 || nrows == 32 || nrows == 43)) ||
+          (cols == 132 && nrows == 27))) return {};
+    ScreenText out;
+    out.cols = int(cols);
+    out.rows = int(nrows);
+    out.raster_rows = int(nrows + 1);
+    out.encoding = ScreenTextEncoding::Cut3270;
+    out.cells.assign(size_t(cols) * nrows, 0x10); // CUT space
+    // The last field attribute applies at the beginning of the screen.
+    // Traverse every cell, even for a later rectangular selection, so a
+    // hidden field cannot become visible by selecting only part of it.
+    FieldState field = initial_field();
+    for (unsigned r = 0; r < nrows; ++r) {
+        const uint32_t start = row_address(r);
+        for (unsigned c = 0; c < cols; ++c) {
+            const uint8_t ch = board_.bus_.peek8(start + 2 * c);
+            const uint8_t eab = board_.bus_.peek8(start + 2 * c + 1);
+            if ((ch & 0xC0) == 0xC0) {
+                field.attribute(ch, eab);
+                continue;
+            }
+            if (field.nondisplay || field.character_set(eab) != 0) continue;
+            out.cells[size_t(r) * cols + c] = ch;
+        }
+    }
+    return out;
 }
 
 void Board3483::Display::render(Framebuffer& fb) {
