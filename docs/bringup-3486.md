@@ -295,8 +295,8 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   (observed).
 - **Printer conditions** (3487 image, LaserJet III, printer at address 1,
   local controller, the monitor's `printer` command; observed 2026-12-09).
-  The same as the 3477's (docs/bringup-3477.md, "Printer port"): out of
-  paper is end of forms, `12` idle, `02` and then `22` with a job
+  As on the 3477 (docs/bringup-3477.md, "Printer port"), out of paper is
+  end of forms, though the order of the poll byte 2 values differs: `12` idle, `02` and then `22` with a job
   waiting, `22` in the middle of one; off line and error set no bit, the job waits (`00`). Back to
   ready, the job goes on: 8000 numbered lines with a paper-out in the
   middle came out as PCL once each, and three jobs queued while the

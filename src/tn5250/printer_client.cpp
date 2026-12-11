@@ -130,7 +130,7 @@ void PrinterClient::complete() {
 // hardware failure (CPA5201) and ends the writer, where for 1005 0229 it
 // holds the file as invalid print data (CPF3475) and prints the next
 // [observed, docs/printing.md]. Cancel is 0811 0200, or 0811 0201 when the
-// printer was in an error state [doc FR 13, RFC 4777]; OS/400 holds the
+// printer was in an error state [doc FR 13; RFC 4777 lists only 0200]; OS/400 holds the
 // file (CPF3377) [observed].
 void PrinterClient::reject(PrintError why) {
     if (!outstanding_) return;

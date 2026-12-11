@@ -148,7 +148,8 @@ The controller (`wsc::PrinterStationPort`) works as a real one does:
   same way: the controller clears the printer, drops the rest of the file,
   and answers its last record (or the next one) with sense `08110200`, or
   `08110201` when the printer was in an error state (not ready, end of
-  forms, graphic check) [doc FR 13, table 13-26; RFC 4777 section 11].
+  forms, graphic check) [doc FR 13, table 13-26; RFC 4777 section 11
+  lists only `08110200`].
   OS/400 V5R2 takes either as the printer's Cancel key: CPF3377 "Writer
   ... stopped printing file ... Cancel on device", the file is held, the
   writer goes on (observed, 2026-12-09, bit `08` forced in a test build).
@@ -226,7 +227,8 @@ a print record with the error indicator.
   (invalid print parameter). The Functions Reference lists them as
   `10050228` "SCS command not valid" and `10050229` "SCS parameter not
   valid" [doc FR 13, table 13-26], where `0811 02xx` is the printer's
-  Cancel key; the RFC refers to the manual for these codes. OS/400 V5R2
+  Cancel key; the RFC refers to the manual for these codes [doc RFC 4777
+  section 11, note 3]. OS/400 V5R2
   over TN5250 (observed, 2026-12-09, invalid parameter forced in a test
   build):
   - `10050229`: CPF3475 "Writer ... encountered invalid print data", the
@@ -234,7 +236,8 @@ a print record with the error indicator.
   - `08110229`: CPA5201 "Hardware failure on device ...", device
     response code `08110229`; the writer ends abnormally, and a writer
     started later holds the unfinished file with CPF3475. CPA5201's list
-    of device response codes has neither code.
+    of device response codes has neither code (observed, V5R2 message
+    text).
   - An unknown code (`10050201`) ends the writer the same way.
 
   The bridge sends `1005 0228/0229`, and `0811 0200/0201` for Cancel.
