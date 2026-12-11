@@ -503,16 +503,23 @@ only:
 - the title bar dark (`DwmSetWindowAttribute`,
   `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 and 11; looked up at run
   time, so earlier Windows keeps its title bar);
-- the toolbar on the bars' dark grey (the parent's `WM_ERASEBKGND`), its
-  hot and pressed buttons and its text custom-drawn (`NM_CUSTOMDRAW`,
+- the toolbar on the bars' dark grey, its hot and pressed buttons and its
+  text custom-drawn (`NM_CUSTOMDRAW`: the background filled at
+  `CDDS_PREERASE` and `CDDS_PREPAINT`, the items with
   `TBCDRF_USECDCOLORS`), and the dark glyph strips
   (`res/toolbar<n>-dark.bmp`: light outlines; tools/gen_win32_assets.py
-  `for_dark`);
-- the status bar unthemed (`SetWindowTheme`, so `SB_SETBKCOLOR` applies),
-  its text parts owner-drawn in a light colour, and the dark lock glyphs
-  (`res/status<n>-dark.bmp`; the orbs are the same drawings). Owner-drawn,
-  the parts hold no text, so a screen reader does not find the profile
-  name or the printout note in them while dark (a known gap);
+  `for_dark`). The main window clips its children (`WS_CLIPCHILDREN`), so
+  its own `WM_ERASEBKGND` never paints under the bar: the toolbar's
+  background has to be filled in the toolbar's own drawing;
+- the status bar painted whole by em34xxw (a subclass, `SetWindowSubclass`,
+  takes `WM_PAINT` and `WM_ERASEBKGND` while dark): the dark background,
+  the parts' texts in a light colour, the dividers after the profile name
+  and the printout note, the dark lock glyphs (`res/status<n>-dark.bmp`;
+  the orbs are the same drawings) and a size grip of dots. The control
+  stays themed and keeps its texts (a screen reader finds them, light or
+  dark) and its size grip's hit test. Neither kind of status bar can be
+  made dark by its own means: a themed one ignores `SB_SETBKCOLOR`, and an
+  unthemed one draws its size grip on a light square;
 - the toolbar without its etched top line (`CCS_NODIVIDER`), which would
   draw light; and on a switch while shown, a frame change so the caption
   is drawn again.

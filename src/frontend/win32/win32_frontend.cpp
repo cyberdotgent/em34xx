@@ -19,7 +19,6 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
-#include <uxtheme.h>
 
 #include <algorithm>
 #include <atomic>
@@ -262,7 +261,9 @@ private:
     // Follow Windows' app colour (light or dark): the title bar, the bars and
     // their glyphs. At start (`always`), then only when it has changed.
     void apply_theme(bool always);
-    void set_status_part(int part, const std::string& text, UINT flags);
+    // The status bar while dark: painted here, whole (status_proc).
+    void paint_status_dark();
+    static LRESULT CALLBACK status_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref);
     void layout();
     RECT display_rect() const;
     void size_for_zoom(bool keep_position);
@@ -284,7 +285,7 @@ private:
     // session's) tray (docs/output-tray.md).
     void follow_tray();
     void update_ui_state();
-    void draw_status_part(const DRAWITEMSTRUCT& di);
+    void draw_status_icons(HDC dc);
     RECT session_icon_rect(unsigned session) const;
     // How many sessions the status bar shows: the profile's terminal's (or
     // the running terminal's when no profile is open).
@@ -448,6 +449,8 @@ constexpr COLORREF kDarkHot = RGB(60, 60, 60);
 constexpr COLORREF kDarkPressed = RGB(80, 80, 80);
 constexpr COLORREF kDarkText = RGB(240, 240, 240);
 constexpr COLORREF kDarkTextDisabled = RGB(130, 130, 130);
+constexpr COLORREF kDarkDivider = RGB(72, 72, 72);
+constexpr COLORREF kDarkGrip = RGB(120, 120, 120);
 
 void fill(HDC dc, const RECT& r, COLORREF c) {
     const COLORREF old = SetDCBrushColor(dc, c);
@@ -540,6 +543,7 @@ void Win32Frontend::create_bars() {
     SendMessageW(toolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_DOUBLEBUFFER);
     status_ = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr, WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, h,
                               nullptr, launch_.instance, nullptr);
+    SetWindowSubclass(status_, &Win32Frontend::status_proc, 1, reinterpret_cast<DWORD_PTR>(this));
     // One tooltip per session indicator (state, host, TLS).
     tips_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                             CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, h, nullptr, launch_.instance,
@@ -610,28 +614,92 @@ void Win32Frontend::apply_theme(bool always) {
     SetWindowLongPtrW(toolbar_, GWL_STYLE, dark_ ? style | CCS_NODIVIDER : style & ~LONG_PTR(CCS_NODIVIDER));
     SetWindowPos(toolbar_, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    // A themed status bar paints its own background and ignores
-    // SB_SETBKCOLOR: dark, it goes unthemed and its text parts are drawn
-    // here (draw_status_part). The toolbar is custom-drawn (WM_NOTIFY).
-    SetWindowTheme(status_, dark_ ? L"" : nullptr, dark_ ? L"" : nullptr);
-    SendMessageW(status_, SB_SETBKCOLOR, 0, dark_ ? LPARAM(kDarkBar) : LPARAM(CLR_DEFAULT));
+    // The toolbar is custom-drawn (WM_NOTIFY) and the status bar painted
+    // whole (status_proc) while dark; both stay themed controls.
     build_toolbar_images();
-    layout();   // sets the status parts again, owner-drawn or not
+    layout();
     RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
-// A status bar text part: the control's own text when light; when dark the
-// control draws text only in the system's colour, so the part is
-// owner-drawn from last_status_text_ (0) or tray_note_ (1).
-void Win32Frontend::set_status_part(int part, const std::string& text, UINT flags) {
-    if (!dark_) {
-        SendMessageW(status_, SB_SETTEXTW, WPARAM(part) | flags, reinterpret_cast<LPARAM>(widen(text).c_str()));
-        return;
+// The status bar while dark. The control, themed or not, has no dark
+// drawing of its own (a themed one ignores SB_SETBKCOLOR; an unthemed one
+// draws its size grip on a light square), so its whole client area is
+// painted here from what the control holds: the parts' rectangles and the
+// texts sent to it. The control keeps its texts and its size grip's hit
+// test.
+void Win32Frontend::paint_status_dark() {
+    PAINTSTRUCT ps;
+    HDC wdc = BeginPaint(status_, &ps);
+    RECT c;
+    GetClientRect(status_, &c);
+    HDC dc = wdc ? CreateCompatibleDC(wdc) : nullptr;
+    HBITMAP bmp = dc && c.right > 0 && c.bottom > 0 ? CreateCompatibleBitmap(wdc, c.right, c.bottom) : nullptr;
+    if (bmp) {
+        const HGDIOBJ old_bmp = SelectObject(dc, bmp);
+        fill(dc, c, kDarkBar);
+        RECT part[3] = {};
+        for (int i = 0; i < 3; ++i) SendMessageW(status_, SB_GETRECT, WPARAM(i), reinterpret_cast<LPARAM>(&part[i]));
+        const HGDIOBJ old_font =
+            SelectObject(dc, font_ ? static_cast<HGDIOBJ>(font_) : GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, kDarkText);
+        for (int i = 0; i < 2; ++i) {
+            // The control's own text for the part.
+            std::wstring text(LOWORD(SendMessageW(status_, SB_GETTEXTLENGTHW, WPARAM(i), 0)), L'\0');
+            if (!text.empty()) {
+                std::vector<wchar_t> buf(text.size() + 1);
+                SendMessageW(status_, SB_GETTEXTW, WPARAM(i), reinterpret_cast<LPARAM>(buf.data()));
+                text.assign(buf.data());
+            }
+            RECT r = part[i];
+            r.left += scale_px(4, dpi_);
+            r.right -= scale_px(4, dpi_);
+            if (text.empty() || r.right <= r.left) continue;
+            DrawTextW(dc, text.c_str(), int(text.size()), &r,
+                      DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+        SelectObject(dc, old_font);
+        // The dividers the light bar shows after the profile name and, when
+        // there is one, after the printout note.
+        const int inset = scale_px(3, dpi_);
+        const int line = std::max(1, scale_px(1, dpi_));
+        for (int i = 0; i < 2; ++i) {
+            if (i == 1 && tray_note_.empty()) continue;
+            fill(dc, RECT{part[i].right - line, c.top + inset, part[i].right, c.bottom - inset}, kDarkDivider);
+        }
+        draw_status_icons(dc);
+        // The size grip: three rows of dots in the corner; none on a
+        // maximised window, as on the light bar.
+        if (!IsZoomed(hwnd_.load())) {
+            const int dot = std::max(1, scale_px(2, dpi_));
+            const int step = 2 * dot;
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col <= row; ++col) {
+                    const int x = c.right - (col + 1) * step;
+                    const int y = c.bottom - (row - col + 1) * step;
+                    fill(dc, RECT{x, y, x + dot, y + dot}, kDarkGrip);
+                }
+        }
+        BitBlt(wdc, 0, 0, c.right, c.bottom, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, old_bmp);
+        DeleteObject(bmp);
     }
-    SendMessageW(status_, SB_SETTEXTW, WPARAM(part) | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
-    RECT r;
-    if (SendMessageW(status_, SB_GETRECT, WPARAM(part), reinterpret_cast<LPARAM>(&r)))
-        InvalidateRect(status_, &r, TRUE);
+    if (dc) DeleteDC(dc);
+    EndPaint(status_, &ps);
+}
+
+LRESULT CALLBACK Win32Frontend::status_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR ref) {
+    Win32Frontend* self = reinterpret_cast<Win32Frontend*>(ref);
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, &Win32Frontend::status_proc, id);
+    } else if (self && self->dark_ && hwnd == self->status_) {
+        if (msg == WM_ERASEBKGND) return 1;
+        if (msg == WM_PAINT && !wp) {
+            self->paint_status_dark();
+            return 0;
+        }
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
 }
 
 // Status bar: the profile name on the left; on the right, per session an
@@ -668,7 +736,8 @@ void Win32Frontend::layout() {
     const int right = std::max(1, w - icons);
     const int parts[3] = {std::max(1, right - note), right, -1};
     SendMessageW(status_, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
-    set_status_part(1, tray_note_, tray_note_.empty() ? SBT_NOBORDERS : 0);
+    SendMessageW(status_, SB_SETTEXTW, 1 | (tray_note_.empty() ? SBT_NOBORDERS : 0),
+                 reinterpret_cast<LPARAM>(widen(tray_note_).c_str()));
     SendMessageW(status_, SB_SETTEXTW, 2 | SBT_OWNERDRAW | SBT_NOBORDERS, 0);
     {
         TOOLINFOW ti;
@@ -688,9 +757,10 @@ void Win32Frontend::layout() {
         ti.rect = i < shown_sessions_ ? session_icon_rect(i) : RECT{0, 0, 0, 0};
         SendMessageW(tips_, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&ti));
     }
-    // The profile part again, as set_status_part sends it now (owner-drawn
-    // or not): its text survives the layout.
-    set_status_part(0, last_status_text_, 0);
+    last_status_text_.clear();
+    // Dark, the bar is painted whole here: all of it again, so the dividers
+    // and the size grip move with its edges.
+    if (dark_) InvalidateRect(status_, nullptr, FALSE);
     dirty_ = true;
     schedule_render();
 }
@@ -710,28 +780,12 @@ RECT Win32Frontend::session_icon_rect(unsigned session) const {
     return RECT{x0, y0, x0 + pair, y0 + status_icon_};
 }
 
-void Win32Frontend::draw_status_part(const DRAWITEMSTRUCT& di) {
-    if (dark_) {
-        fill(di.hDC, di.rcItem, kDarkBar);
-        if (di.itemID == 0 || di.itemID == 1) {
-            const std::wstring text = widen(di.itemID == 0 ? last_status_text_ : tray_note_);
-            RECT r = di.rcItem;
-            r.left += scale_px(4, dpi_);
-            const HGDIOBJ old =
-                SelectObject(di.hDC, font_ ? static_cast<HGDIOBJ>(font_) : GetStockObject(DEFAULT_GUI_FONT));
-            SetBkMode(di.hDC, TRANSPARENT);
-            SetTextColor(di.hDC, kDarkText);
-            DrawTextW(di.hDC, text.c_str(), int(text.size()), &r,
-                      DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
-            SelectObject(di.hDC, old);
-            return;
-        }
-    }
-    if (!status_images_ || di.itemID != 2) return;
+void Win32Frontend::draw_status_icons(HDC dc) {
+    if (!status_images_) return;
     for (unsigned i = 0; i < shown_sessions_; ++i) {
         const RECT r = session_icon_rect(i);
-        ImageList_Draw(status_images_, indicators_[i].orb, di.hDC, r.left, r.top, ILD_TRANSPARENT);
-        ImageList_Draw(status_images_, indicators_[i].lock, di.hDC, r.left + status_icon_ + status_gap(dpi_), r.top,
+        ImageList_Draw(status_images_, indicators_[i].orb, dc, r.left, r.top, ILD_TRANSPARENT);
+        ImageList_Draw(status_images_, indicators_[i].lock, dc, r.left + status_icon_ + status_gap(dpi_), r.top,
                        ILD_TRANSPARENT);
     }
 }
@@ -1037,7 +1091,7 @@ void Win32Frontend::update_status() {
     const std::string text = cur_.active ? "Profile: " + profile_display_name() : narrow(load_string(IDS_NO_PROFILE));
     if (text != last_status_text_) {
         last_status_text_ = text;
-        set_status_part(0, text, 0);
+        SendMessageW(status_, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(widen(text).c_str()));
     }
     {
         const std::shared_ptr<OutputTray> tray = app_->output_tray();
@@ -1776,11 +1830,19 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NOTIFY: {
         NMHDR* n = reinterpret_cast<NMHDR*>(lp);
         if (n->hwndFrom == toolbar_ && n->code == NM_CUSTOMDRAW) {
-            // Dark: the buttons' hot and pressed fills and their text in the
-            // bar's colours; the theme would draw them light.
+            // Dark: the bar's background, the buttons' hot and pressed
+            // fills and their text in the bar's colours; the theme would
+            // draw them light. The toolbar erases itself (this window
+            // clips its children, so its own WM_ERASEBKGND never reaches
+            // under the bar): the fill is made here, before the items.
             if (!dark_) return CDRF_DODEFAULT;
             NMTBCUSTOMDRAW* cd = reinterpret_cast<NMTBCUSTOMDRAW*>(lp);
-            if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->nmcd.dwDrawStage == CDDS_PREERASE || cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+                RECT tr;
+                GetClientRect(toolbar_, &tr);
+                fill(cd->nmcd.hdc, tr, kDarkBar);
+                return cd->nmcd.dwDrawStage == CDDS_PREERASE ? CDRF_SKIPDEFAULT : CDRF_NOTIFYITEMDRAW;
+            }
             if (cd->nmcd.dwDrawStage != CDDS_ITEMPREPAINT) return CDRF_DODEFAULT;
             const UINT state = cd->nmcd.uItemState;
             if (state & (CDIS_SELECTED | CDIS_CHECKED)) fill(cd->nmcd.hdc, cd->nmcd.rc, kDarkPressed);
@@ -1813,7 +1875,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DRAWITEM: {
         const DRAWITEMSTRUCT* di = reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
         if (di->hwndItem == status_) {
-            draw_status_part(*di);
+            if (di->itemID == 2) draw_status_icons(di->hDC);
             return TRUE;
         }
         break;
