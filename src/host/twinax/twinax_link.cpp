@@ -56,6 +56,12 @@ std::string Tn5250TwinaxHost::describe() const {
     return "twinax: tn5250 bridge (not linked in; configuration only)\n" + cfg_.describe();
 }
 
+namespace {
+RemoteTwinaxHostFactory g_remote_factory = nullptr;
+}
+
+void set_remote_twinax_host_factory(RemoteTwinaxHostFactory factory) { g_remote_factory = factory; }
+
 std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const TelnetConfig& tn5250,
                                              std::string& error, const Tn5250HostFactory& tn5250_factory,
                                              PrintJobEnd print_job_end) {
@@ -78,6 +84,10 @@ std::unique_ptr<TwinaxHost> make_twinax_host(const TwinaxConfig& twinax, const T
         return std::make_unique<Tn5250TwinaxHost>(tn5250);
     case TwinaxHostKind::Wsc:
         return wsc::make_local_controller(twinax, error, std::move(print_job_end));
+    case TwinaxHostKind::Remote:
+        if (g_remote_factory) return g_remote_factory(twinax, error);
+        error = "twinax host 'remote' is not linked in";
+        return nullptr;
     }
     error = "unknown twinax host kind";
     return nullptr;

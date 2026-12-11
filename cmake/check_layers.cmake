@@ -24,6 +24,8 @@ set(allowed_tn5250 ${emu} telnet ebcdic tn5250)
 set(allowed_tn3270 ${emu} telnet ebcdic tn3270)
 set(allowed_bridge ${emu} host telnet tn5250)
 set(allowed_coax ${emu} host telnet tn3270)
+# host/remote: a controller reached over TCP; built into em34xx_bridge.
+set(allowed_remotehost ${emu} host telnet)
 set(allowed_present ${emu} present)
 # The runtime: everything an end-user GUI build links. No monitor, no GDB.
 set(app_layer ${emu} input hw models host telnet ebcdic tn5250 tn3270 coax present pcl tray config app)
@@ -56,6 +58,9 @@ foreach(f IN LISTS sources)
   endif()
   if(f MATCHES "^host/coax/")
     set(dir coax)     # em34xx_coax: the CUT controller plus the TN3270 client
+  endif()
+  if(f MATCHES "^host/remote/")
+    set(dir remotehost)   # in em34xx_bridge: a controller reached over TCP
   endif()
   if(NOT DEFINED allowed_${dir})
     string(APPEND violations "  ${f}: directory '${dir}' has no layer in cmake/check_layers.cmake\n")

@@ -6,6 +6,7 @@
 
 #include "app/host_link.hpp"
 #include "app/host_printer.hpp"
+#include "host/remote/remote_host.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -333,6 +334,7 @@ bool Application::build_machine() {
     // The controller for the model's line.
     std::unique_ptr<LineHost> host;
     if (info.line == LineKind::Twinax) {
+        register_remote_twinax_host();
         host = make_twinax_host(local_controller_stations(cfg_.twinax, info), cfg_.tn5250, error, bridge, job_end);
         if (!host) return fail(error);
     } else if (info.line == LineKind::Coax && cfg_.twinax.host == TwinaxHostKind::Tn5250) {

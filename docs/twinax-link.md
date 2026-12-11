@@ -1,0 +1,178 @@
+# The Twinax line over TCP (TWX1)
+
+`--twinax-remote HOST:PORT` puts the emulated terminal on a controller that
+runs somewhere else, at the level of the cable: whole messages of 5250
+workstation frames go out and the station's answer comes back. Nothing of
+the 5250 data stream is interpreted on the way. It is meant for a
+workstation controller simulated in another program, so that a real
+controller's code can drive the terminal's real firmware.
+In a configuration file the same is `remote = "HOST:PORT"` in `[twinax]`.
+
+Status: prototype (`src/host/remote/`). Tested against a stand-in
+controller script and against a simulated 2661 workstation controller card
+running IBM's controller code (see "With a real controller's code" below). No released controller speaks TWX1 yet.
+
+## Protocol
+
+The controller listens; the terminal connects and reconnects once a second
+while the controller is away. Each side first sends the five bytes
+`TWX1\n`. After that the two alternate strictly:
+
+| direction | record |
+| --- | --- |
+| controller -> terminal | `M`, frame count (2 bytes, big-endian, 1..8192), then per frame the station address (0..7) and the data byte |
+| terminal -> controller | `R`, frame count (2 bytes, big-endian), then per frame the address and the data byte |
+
+- A message is everything the controller sends in one transmission: the
+  first frame carries the station's address, the last one address 7 when the
+  message has more than one frame.
+- Every `M` gets exactly one `R`. An `R` with no frames means that no
+  station answered within the turnaround time, or that the message takes no
+  answer (an Activate Write's data, a queued command).
+- The terminal answers when its own emulated line has carried the message
+  and the response, so the controller must wait for the `R`; the wait is
+  short in real time but not zero.
+- One connection is one cable. The terminal answers on the station
+  addresses its setup gives it and stays silent on the others.
+
+Timing is the terminal's: the controller does not learn how long a message
+took on the emulated line.
+
+## With a real controller's code
+
+Observed with the emulated 3487 linked to a simulated 2661 card that runs
+IBM's own controller code (station address 0):
+
+- The controller finds the station (power-on status), sends Set Mode and
+  identifies it: device ID `C2`, model `24`, and the terminal's own
+  "3487HA0". It then loads about 12 KiB into the terminal in 1 KiB Activate
+  Writes (the data contains printer escape sequences: a printer definition
+  table), identifies the station again, and paints the sign-on display as
+  two Activate Writes of 1024 and 976 bytes with the cursor at row 6,
+  column 53.
+- The sign-on display appears on the terminal, with the cursor in the User
+  field.
+- The 12 KiB the controller loads first is a firmware patch block: it
+  starts with a name ("Justification pbm fix") and holds 8086 code and jump
+  tables, goes to the terminal's patch area at `469E0` and satisfies the
+  firmware's check there (word sum `619A`). The terminal then restarts by
+  itself (it answers with power-on status) and the controller identifies it
+  a second time. No service-table entry points into RAM afterwards, so
+  whether and how this patch takes effect on this firmware level is not
+  known.
+- A terminal that runs unthrottled gets through many minutes of its own time
+  before the controller first writes to it, and its auto-dim blanks the
+  picture; a key (not a
+  shift key) brings it back. This looked like a failed screen write until
+  the session was replayed.
+
+## Capturing and replaying a session
+
+`EM34XX_TWX_CAPTURE=FILE` makes the remote host write every exchange that is
+not an idle poll, one line each: `M` and the frames sent (`address:data`,
+hexadecimal), `R` and the frames answered. A stand-in controller can replay
+such a file to the terminal without the real controller (polling by itself
+and waiting out "busy" after each command). Captures contain what the real
+controller sent, IBM's patch block included: they are research inputs and
+do not belong in the repository.
+
+What the real controller needed from the model:
+
+- **Poll status bit 5.** The engine alternated it on every poll response,
+  which the firmware's loop-back self-test requires. The controller's code
+  takes a changed status as news and identified the station over and over.
+  The bit now alternates in loop-back only (hypothesis).
+- **Busy seen by the next poll.** The controller polls right after a
+  command and expects "busy" until the terminal is done. Between two TCP
+  messages the terminal used to run on for milliseconds of its own time and
+  looked idle too soon, so after answering a command or a write the remote
+  host now waits up to 3 ms for the controller's next message.
+
+## Busy after an Activate Read
+
+The link engine used to leave the station busy after every Activate Read
+until the next command arrived. The firmware drops busy (control bit 7) once
+it has taken received data, but writes nothing after a read has been sent
+[observed], so busy must end with the transmission. The built-in controller
+and the TN5250 bridge never wait after a read and did not show this; the
+2661's code polls for not-busy before its next command and waited out its
+limit after each read [observed]. The engine now sets busy only for received
+data.
+
+## Pointer events on the cable (3487 firmware, observed)
+
+- The first button press after the screen is up sets outstanding status
+  (poll status bit 4). It stays set until the controller reads the feature
+  at device address 5 (`A8`, Read Data, then Activate Read).
+- That read returns 16 zero bytes and switches the firmware's pointer
+  reporting on; a read of device 4 (`98`) returns zeros as well.
+- Once enabled, later button events arrive like key strokes, in the second
+  frame of the poll response (a right press gave `68`).
+
+With the 2661's code on the other end [observed]: at the first press
+it reads `A8` and `98`, sends `05 20 92 62`, and a little later resets the
+station (`13 00 62`) and identifies and paints it again. A later right press
+arrives as `68` and is taken as a key the keyboard does not have: input
+inhibited, the operator-error X in the status line. Ordinary keys typed after
+that arrive once each. Whether a controller level that knows the pointer
+answers differently has not been tried.
+
+## A key byte goes out until it is acknowledged
+
+The firmware posts a key (or a pointer button code) by loading the response
+byte and writing control bit 4; the level flips at the next poll. It clears
+the byte itself only some 100 ms after the acknowledging poll [observed]. The
+2661's code takes every non-zero second byte its line device hands it as a
+keystroke, and its line device (as the simulated card models it) polls much faster than
+that: one key was taken some thirty times [observed]. The engine now sends
+the byte only until a poll with ACK that the station answered not busy; after
+that it answers 00 at the same level until the next byte is posted
+[hypothesis]. Loop-back is not
+affected.
+
+## Still open on the cable
+
+- The stall after the patch download. What is established [observed]:
+  - Before the download the terminal answers `AB 80` with `04 00 00 18 00 00
+    00`; after it has started over, with `04 00 00 18 00 00 08`, and the
+    controller then skips the download and goes on to Sign On. So the
+    terminal takes the patch, and the controller counts on a fresh
+    identification to see it.
+  - With the last block's status read the controller's code ends the
+    request (status 01, reply `91B3`), frees the session's blocks and goes
+    back to discovery polls (`70`). It sends no reset.
+  - The terminal stays in its session: it answers those polls with two
+    frames and no exception, and the controller starts nothing.
+  - The firmware starts its link over (one-frame answer, power-on exception)
+    only when it has not been polled for somewhere between 2 and 4 s.
+  - Paced to real time, the controller is never silent for even 0.5 s of
+    the terminal's time after the download (the link now logs such
+    pauses). A controller timer tick 2.6 times longer changed nothing.
+  - The unthrottled runs got through only because the terminal's clock ran
+    ahead of the controller's and the 4 s passed between two polls.
+  Not known: whether a real terminal starts over by itself once the patch is
+  in, whether the real controller's line hardware stops polling a station
+  whose session has just ended, or whether `91B3` reports a failure.
+- In the run paced to real time the first Sign On was painted (cursor at 6/53) but its
+  text was not visible until a later repaint; a replay of the same traffic
+  shows it.
+
+
+## Timing against a simulated controller
+
+The terminal keeps its own clock; the controller program keeps another. How
+the two relate decides two things, and in the runs of 9 December 2026 no
+pacing of the controller got both right [observed]:
+
+- With the controller free-running, keys typed 30 ms apart arrive. But its
+  quiet gap after the patch download is only about 1.3 s of the terminal's
+  time, under the 2 to 4 s after which the firmware starts its link over, so
+  a terminal restarted while the controller runs never gets its screen back.
+- With the controller paced to real time, a restarted terminal comes back (Sign On about 90 s after the restart).
+  But keys 0.2 s apart are lost: the controller polls with ACK too rarely,
+  and the firmware posts the next key over one that only `10` polls carried.
+
+Also seen with the 2661's code, and different from the TN5250 bridge:
+Erase Input (cable `67`) is ignored, and `6F 67` gives an error; a second
+Insert leaves insert mode on; Field Minus shows the operator-error X with no
+code. Whether these are the 2661's behaviour or the link's is not known.
