@@ -34,6 +34,7 @@ em34xx_emu        util, cpu, bus, rom, machine   (Machine, Emulator, Cpu, interf
   ^-- em34xx_host       host (minus the bridge)  Twinax hosts, workstation controller
   |     ^-- em34xx_telnet   telnet, ebcdic, tn5250, tn3270   every host session (below)
   |     ^-- em34xx_bridge   host/twinax/wsc/tn5250_bridge  controller + TN5250 sessions
+  |                         host/remote                    a controller reached over TCP (TWX1)
   |     ^-- em34xx_coax     host/coax            CUT controller + TN3270 session
   ^-- em34xx_present    present                  CRT rendering, display profiles
 em34xx_runtime    config, app                    Application, HostLink, printer  (-> machines, host, bridge, coax, present, pcl, tray)
