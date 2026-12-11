@@ -876,7 +876,7 @@ is the crystal and an 80-column cell is 16 dots, CRT register 00 = 67h
 
 Observed on Intel macOS, Cocoa, 3477-FC original firmware, US 122-key
 keyboard (BF BF, controller ID 02), single TN5250 connection to OS/400 V3R2.
-The experimental branch (6771a06) compared keyboard idle alone, acceptance
+An experimental build (not in this repository) compared keyboard idle alone, acceptance
 feedback with normal polling, and acceptance feedback with accelerated
 idle polling. The test string was 77 characters: uppercase alphabet,
 space, digits 0 through 9, space, lowercase alphabet, space, AAAABBBBCCCC.
@@ -911,8 +911,8 @@ is a separate investigation; these results concern letters, digits and spaces.
 
 ### Clipboard punctuation capture (2026-12-08)
 
-Observed with the same 3477-FC US 122-key setup using an isolated diagnostic
-branch (afe91e7). The 64-character string alternated a letter marker and
+Observed with the same 3477-FC US 122-key setup using a diagnostic build (not in
+this repository). The 64-character string alternated a letter marker and
 each of the 32 ASCII punctuation characters. Events 33 through 96 were
 all accepted, and paste completed. Interpreted as CCSID 37, 63 of 64
 characters matched the requested input, including 31 of 32 punctuation

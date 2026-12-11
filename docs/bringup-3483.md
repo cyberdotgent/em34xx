@@ -560,7 +560,7 @@ information area is excluded. Copy supports 24x80, 32x80, 43x80 and 27x132
 when the display is enabled. The paste scheduler is unchanged.
 
 Live validation of `081200a` on Ubuntu 24.04 / Qt, using original IBM
-3483-V and 3472-G firmware against the CHUNGUS TN3270E host (ISPF 6.3,
+3483-V and 3472-G firmware against a TN3270E host (ISPF 6.3,
 IBM-3278-2-E / 24x80):
 
 - Both models: copied the ISPF Primary Option Menu and a rectangular

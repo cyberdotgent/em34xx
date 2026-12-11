@@ -573,7 +573,9 @@ composite them. Observed (November 2026, wine 9.0, x86 and x64 builds):
 Not tested: the invalid-certificate prompt (built for x86 and x64, not yet
 run; its decision path is covered by `tests/test_tn5250_tls.cpp` and the
 SChannel classification by `tn5250-probe.exe` under wine), real Windows 7/10/11, `WM_DPICHANGED` between monitors, a
-non-ASCII user folder.
+non-ASCII user folder. Clipboard: Copy and Paste were tried by hand on
+Windows before paste pacing waited for the controller's acceptance and
+before copy from 3270 sessions; neither of those is tested here.
 
 ## Known gaps
 
