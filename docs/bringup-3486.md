@@ -293,11 +293,34 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   (observed, 2026-12-01, 3487 and 3486). The 3486 on `54G0011` prints the
   same jobs; how its output differs from the 3487's is in docs/printing.md
   (observed).
+- **Printer conditions** (3487 image, LaserJet III, printer at address 1,
+  local controller, the monitor's `printer` command; observed 2026-12-09).
+  The same as the 3477's (docs/bringup-3477.md, "Printer port"): out of
+  paper is end of forms, `12` idle, `02` and then `22` with a job
+  waiting, `22` in the middle of one; off line and error set no bit, the job waits (`00`). Back to
+  ready, the job goes on: 8000 numbered lines with a paper-out in the
+  middle came out as PCL once each, and three jobs queued while the
+  printer was out of paper, off line and in error printed complete. The
+  screen shows nothing for the printer. The 3486 has not been tried: the
+  complete `54G0011` image was not on the test machine, only the earlier
+  incomplete dump (roms/ROMS.md).
+- **Printer Emulation 3812-SCS** (F10, the fifth choice after the two
+  character sets and 5256, 4214; LaserJet III, observed 2026-12-09). The
+  printer station still answers with ID `2D` and the bridge's printer type
+  stays 5219. The printer conditions behave as with 5256 (the same
+  statuses, the same jobs complete), and the PCL is byte for byte the
+  same: for the local test jobs, and for `DSPLIB QGPL` from OS/400 V5R2
+  over TN5250, where the two printouts differ only in the time in the
+  page headings. What the choice changes, if anything, is not known: the
+  host's stream for these listings may use no command the emulations
+  treat differently [hypothesis].
 - Out of scope: em34xx attaches one printer, a LaserJet III (that also
   takes IBM Proprinter commands), so setup's other printer types are not
   supported; nor is the Two-Display-Printer mode. Graphics is planned for
   v0.6 (README.md, "Roadmap").
-- Not yet tried: the 3812-SCS emulation choice.
+- Not yet tried: the 4214 emulation choice; 3812-SCS with SCS that
+  selects fonts or page layout (for example a spooled file with
+  `CPI(15)` or `PAGRTT`).
 
 ## Display test
 

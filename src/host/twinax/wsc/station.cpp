@@ -307,10 +307,16 @@ void Station::handle_byte2(uint8_t level, uint8_t byte2) {
     if (id_.type == StationType::Printer && state_ == StationState::Online) {
         printer_status_ = byte2;
         // Invalid SCS stops the printer until a Clear or Reset [doc PAI
-        // 3.5.1.1.2.1]: drop what is not sent yet and clear it.
-        const bool error = (byte2 & (printer_status::InvalidCode | printer_status::InvalidParameter)) != 0;
+        // 3.5.1.1.2.1]: drop what is not sent yet and clear it. The
+        // printer's Cancel ends the job the same way [hypothesis: the 5494
+        // tells the host the job was cancelled, doc FR 13 table 13-26, so
+        // the rest of it is not printed].
+        const bool error = (byte2 & (printer_status::InvalidCode | printer_status::InvalidParameter |
+                                     printer_status::CancelRequest)) != 0;
         if (error && !print_error_) {
-            LOG_WARN("wsc", "station %u: the printer rejects the data (status %02X); clearing it", cfg_.address,
+            LOG_WARN("wsc", "station %u: the printer %s (status %02X); clearing it", cfg_.address,
+                     (byte2 & (printer_status::InvalidCode | printer_status::InvalidParameter)) ? "rejects the data"
+                                                                                                : "asks to cancel",
                      byte2);
             print_data_.clear();
             print_pos_ = 0;
@@ -571,7 +577,11 @@ void Station::plan_online_work(uint64_t now) {
         queue_step(std::move(clear));
         return;
     }
-    if (print_error_) return;
+    // Invalid SCS holds the printer until it reports otherwise. A Cancel
+    // ends with the Clear: a printer that went on showing it would
+    // otherwise stop taking data for good [hypothesis: no terminal has
+    // raised Cancel yet].
+    if (printer_status_ & (printer_status::InvalidCode | printer_status::InvalidParameter)) return;
     if (print_pos_ >= print_data_.size()) {
         print_data_.clear();
         print_pos_ = 0;

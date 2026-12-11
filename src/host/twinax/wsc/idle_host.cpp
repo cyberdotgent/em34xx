@@ -99,6 +99,7 @@ bool LocalPrinterPort::next_print_data(std::vector<uint8_t>& scs) {
     if (queue_.empty()) return false;
     scs = std::move(queue_.front());
     queue_.pop_front();
+    in_job_ = true;
     return true;
 }
 
@@ -106,6 +107,7 @@ void LocalPrinterPort::printer_status(uint8_t byte2) {
     if (int(byte2) != status_) LOG_INFO("wsc", "station %u: printer status %02X", address_, byte2);
     status_ = byte2;
     if (watch_.status(byte2)) {
+        in_job_ = false;
         LOG_INFO("wsc", "station %u: print job printed", address_);
         if (job_end_) job_end_(address_);
     }

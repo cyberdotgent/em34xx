@@ -175,7 +175,8 @@ public:
     // Everything next_print_data() gave has gone to the printer.
     virtual void data_delivered() {}
     // The printer rejected the data (invalid SCS: byte2 has InvalidCode or
-    // InvalidParameter). The controller has dropped what next_print_data()
+    // InvalidParameter), or its operator pressed Cancel (CancelRequest
+    // alone). The controller has dropped what next_print_data()
     // gave and it had not sent, and clears the printer; data_delivered()
     // does not follow for it.
     virtual void print_error(uint8_t byte2) { (void)byte2; }

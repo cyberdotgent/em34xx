@@ -53,13 +53,18 @@ public:
     LocalPrinterPort(unsigned address, PrintJobEnd job_end) : address_(address), job_end_(std::move(job_end)) {}
     void queue(std::vector<uint8_t> scs) { queue_.push_back(std::move(scs)); }
     void device_ready(const StationIdentity& id) override;
-    void device_lost() override { watch_.reset(); }
+    void device_lost() override {
+        watch_.reset();
+        in_job_ = false;
+    }
     bool next_print_data(std::vector<uint8_t>& scs) override;
     void data_delivered() override { watch_.delivered(); }
     void printer_status(uint8_t byte2) override;
     // The rest of the job is dropped; it ends when the cleared printer
-    // reports print complete.
-    void print_error(uint8_t) override { watch_.delivered(); }
+    // reports print complete. A Cancel between jobs ends none.
+    void print_error(uint8_t) override {
+        if (in_job_) watch_.delivered();
+    }
 
 private:
     unsigned address_;
@@ -67,6 +72,7 @@ private:
     std::deque<std::vector<uint8_t>> queue_;
     PrintCompleteWatch watch_;
     int status_ = -1;
+    bool in_job_ = false;   // a queued file has gone to the printer and is not printed yet
 };
 
 // LinkScheduler that owns a LocalDisplayPort for each display station and

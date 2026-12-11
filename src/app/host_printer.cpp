@@ -92,6 +92,9 @@ bool HostPrinter::capture_to(const std::string& path, std::string& error) {
 
 void HostPrinter::strobe(uint8_t data) {
     LOG_TRACE("printer", "byte %02X", data);
+    // Once per condition: a terminal that ignores BUSY would strobe on.
+    if (condition() != PrinterCondition::Ready && !strobe_warned_.exchange(true))
+        LOG_WARN("printer", "byte %02X strobed while the printer is %s", data, printer_condition_name(condition()));
     ++bytes_;
     if (capture_) std::fputc(data, capture_);
     if (recorder_) recorder_->byte(data);
@@ -111,11 +114,38 @@ void HostPrinter::init() {
     if (pages_) printer_.reset();
 }
 
+// The status lines of a parallel printer in each condition, as IEEE 1284
+// has them: a printer that cannot print holds BUSY and asserts nERROR; out
+// of paper it raises PE and, as a LaserJet does, goes off line (SELECT
+// low) [hypothesis: printers differ in SELECT here]; an error (a jam, the
+// cover open) keeps it selected.
 ParallelStatus HostPrinter::status() const {
     ParallelStatus s;
-    s.error = false;
-    s.selected = true;
+    switch (condition()) {
+    case PrinterCondition::Ready:
+        s.error = false;
+        s.selected = true;
+        break;
+    case PrinterCondition::PaperOut:
+        s.paper_end = true;
+        s.busy = true;
+        break;
+    case PrinterCondition::Offline:
+        s.busy = true;
+        break;
+    case PrinterCondition::Error:
+        s.busy = true;
+        s.selected = true;
+        break;
+    }
     return s;
+}
+
+bool HostPrinter::set_condition(PrinterCondition c) {
+    condition_.store(int(c));
+    strobe_warned_.store(false);
+    LOG_INFO("printer", "printer %s", printer_condition_name(c));
+    return true;
 }
 
 } // namespace em34xx

@@ -123,15 +123,44 @@ void PrinterClient::complete() {
 }
 
 // Print Complete with the error indicator (flags byte 7 bit 0, 80) and the
-// printer negative response as diagnostic information: invalid print
-// command 08 11 02 28, invalid print parameter 08 11 02 29 (RFC 4777
-// section 11).
+// printer negative response as diagnostic information. Invalid SCS command
+// and parameter are 1005 0228 and 1005 0229, as the 5494 Functions Reference
+// lists them [doc FR 13, table 13-26]; RFC 4777 section 11 gives 0811 0228
+// and 0811 0229 instead, which OS/400 V5R2 does not know: it reports a
+// hardware failure (CPA5201) and ends the writer, where for 1005 0229 it
+// holds the file as invalid print data (CPF3475) and prints the next
+// [observed, docs/printing.md]. Cancel is 0811 0200, or 0811 0201 when the
+// printer was in an error state [doc FR 13, RFC 4777]; OS/400 holds the
+// file (CPF3377) [observed].
 void PrinterClient::reject(PrintError why) {
     if (!outstanding_) return;
     outstanding_ = false;
-    const uint8_t code = why == PrintError::InvalidCommand ? 0x28 : 0x29;
-    LOG_INFO("tn5250", "printer session: print record rejected (sense 081102%02X)", code);
-    conn_.send_record({0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint, 0x08, 0x11, 0x02, code});
+    uint8_t category = 0x10, modifier = 0x05, code = 0x28;
+    switch (why) {
+    case PrintError::InvalidCommand: code = 0x28; break;
+    case PrintError::InvalidParameter: code = 0x29; break;
+    case PrintError::Cancel: category = 0x08, modifier = 0x11, code = 0x00; break;
+    case PrintError::CancelInError: category = 0x08, modifier = 0x11, code = 0x01; break;
+    }
+    LOG_INFO("tn5250", "printer session: print record rejected (sense %02X%02X02%02X)", category, modifier, code);
+    conn_.send_record({0x00, 0x0E, 0x12, 0xA0, 0x01, 0x02, 0x08, 0x80, 0x00, kOpPrint, category, modifier, 0x02, code});
+}
+
+// An unsolicited printer record: Intervention Required (flags byte 7 bit 1,
+// 40) with C9 00 03 02 xx, or Printer now ready (bit 2, 20) with C9 00 00 00
+// 02 (RFC 4777 section 11; the 5494's SIGNAL 000302xx and 00000002 [doc FR
+// 13, table 13-22]). Sent on its own, not answering a print record: SIGNAL
+// travels outside the normal flow [doc FR 13]. OS/400 V5R2 answers end of
+// forms with CPI4020 and holds back nothing; it sends the printer data on,
+// which the controller buffers until the printer is ready [observed].
+void PrinterClient::intervention(uint8_t code) {
+    if (code) {
+        LOG_INFO("tn5250", "printer session: intervention required (C9000302%02X)", code);
+        conn_.send_record({0x00, 0x0F, 0x12, 0xA0, 0x01, 0x02, 0x09, 0x40, 0x00, kOpPrint, 0xC9, 0x00, 0x03, 0x02, code});
+    } else {
+        LOG_INFO("tn5250", "printer session: printer ready again");
+        conn_.send_record({0x00, 0x0F, 0x12, 0xA0, 0x01, 0x02, 0x09, 0x20, 0x00, kOpPrint, 0xC9, 0x00, 0x00, 0x00, 0x02});
+    }
 }
 
 // Print Complete, good response: 000A 12A0 0102 04 00 00 01 (RFC 4777
