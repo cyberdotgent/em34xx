@@ -841,6 +841,10 @@ void Engine::cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i) {
                 if (nfcws > kMaxFcws) throw Error{kSenseFormatOverflow};
                 if (len < 1) throw Error{kSenseFieldLength};
             }
+            // RFC 1205 5.2: a Row 1/Column 1 input field has no attribute
+            // position, so it may not be nondisplay. The RFC names no sense
+            // code; the invalid-attribute one is used [design].
+            if (input && addr < 0 && attr_nondisplay(attr)) throw Error{kSenseFieldAttr};
             // A signed numeric field is at least 2 long (FR 15-20).
             if (input && ((ffw >> 8) & 0x07) == 7 && len < 2) throw Error{kSenseFieldLength};
             if (start + len > size()) throw Error{kSenseFieldPastEnd};
@@ -1098,12 +1102,15 @@ std::vector<uint8_t> Engine::query_reply() const {
     r.insert(r.end(), 2, 0x00);                         // reserved
     // Device capabilities, 22 bytes (FR 15-134 to 15-139). Byte 0: Read MDT
     // Alternate (0x20), PA1/PA2 (0x10), PA3 (0x08), MC/TD/transparent FCW
-    // (0x02), Read Modified Immediate Alternate (0x01); no row 1/column 1
-    // support is claimed (FR does not say what "limited" means). Byte 1:
+    // (0x02), Read Modified Immediate Alternate (0x01), and row 1/column 1
+    // fields (0x40): FR calls B'01' "limited support" without saying what
+    // the limit is, RFC 1205 section 5 calls the same value "Row 1/Col 1
+    // support" and section 5.2 defines the field, which is what the engine
+    // implements [observed: OS/400 V5R2 accepts the reply]. Byte 1:
     // 27x132 (0x20) when the type has it, 24x80 (0x10) always, colour
     // (0x01). Byte 4 bit 7: WRITE ERROR CODE TO WINDOW (0x01). Nothing else:
     // no extended attributes, enhanced interface, DBCS or graphics.
-    r.push_back(0x3B);
+    r.push_back(0x7B);
     r.push_back(uint8_t(0x10 | (opt_.wide ? 0x20 : 0) | (opt_.color ? 0x01 : 0)));
     r.insert(r.end(), {0x00, 0x00, 0x01});      // bytes 2, 3, 4
     r.insert(r.end(), 17, 0x00);
@@ -1860,8 +1867,9 @@ KeyResult Engine::key_aid(Aid aid) {
 KeyResult Engine::key_function(Key key) {
     // In hexadecimal entry only hex digits are valid (UG 0023). Error Reset
     // leaves the mode [design: FR does not say how to abandon an entry], and
-    // Attn is a signal key that touches no keyboard state (FR 16.2.2.1).
-    if (hex_ != 0 && key != Key::Attention) {
+    // Attn is a signal key that touches no keyboard state (FR 16.2.2.1), and
+    // Test Request is treated the same [design].
+    if (hex_ != 0 && key != Key::Attention && key != Key::TestRequest) {
         if (key != Key::Reset) return post_error(kErrHexEntry);
         hex_ = 0;
         changed();
@@ -1902,6 +1910,12 @@ KeyResult Engine::key_function(Key key) {
         }
         if (error_ != ErrorState::None || locked_) return KeyResult::Ignored;
         return aid_checks(Aid::Help);   // UG 0020 lists Help among the AID keys
+    case Key::TestRequest:
+        // RFC 1205 section 3: a header-only record with TRQ, the telnet
+        // form of the 5494's REQTEST (FR 13). Like Attention it works
+        // locked or unlocked.
+        send(kOpNoOp, kFlagTrq, {});
+        return KeyResult::Accepted;
     case Key::SysReq:
         // RFC 1205 4.3: a header-only record with SRQ; the host answers
         // with Cancel Invite / Save Screen / its menu.

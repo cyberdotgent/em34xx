@@ -34,7 +34,13 @@ telnet::TelnetSettings telnet_settings_for(const TelnetConfig& cfg) {
         env.erase(it);
         return v;
     };
-    if (!cfg.device_name.empty()) add("DEVNAME", cfg.device_name, true);
+    // RFC 2877 section 4: system object names go in upper case.
+    if (!cfg.device_name.empty()) {
+        std::string name = cfg.device_name;
+        for (char& c : name)
+            if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+        add("DEVNAME", name, true);
+    }
     env.erase("DEVNAME");
     const ebcdic::CodePage* cp = ebcdic::CodePage::find(cfg.codepage);
     const std::string kbd = take("KBDTYPE", cp ? cp->kbdtype() : "");
