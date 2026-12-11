@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config/config.hpp"
+#include "host/remote/remote_host.hpp"
 #include "host/twinax/twinax_link.hpp"
+#include "telnet/socket.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -168,4 +171,100 @@ TEST_CASE("station list from TOML") {
     REQUIRE(c2.twinax.stations.size() == 1);
     CHECK(c2.twinax.stations[0].address == 2);
     std::remove(path.string().c_str());
+}
+
+TEST_CASE("--twinax-remote and twinax.remote") {
+    const char* argv[] = {"em34xx", "--twinax-remote", "ctl.example:9720"};
+    AppConfig cfg;
+    std::string err;
+    REQUIRE(parse_command_line(3, const_cast<char**>(argv), cfg, err));
+    CHECK(cfg.twinax.host == TwinaxHostKind::Remote);
+    CHECK(cfg.twinax.remote_host == "ctl.example");
+    CHECK(cfg.twinax.remote_port == 9720);
+    CHECK(config_to_toml(cfg).find("ctl.example:9720") != std::string::npos);
+
+    for (const char* bad : {"ctl.example", ":9720", "ctl.example:0", "ctl.example:65536", "ctl.example:x"}) {
+        const char* b[] = {"em34xx", "--twinax-remote", bad};
+        AppConfig c;
+        CHECK_FALSE(parse_command_line(3, const_cast<char**>(b), c, err));
+    }
+
+    const auto path = std::filesystem::temp_directory_path() / "em34xx_test_remote.toml";
+    {
+        std::ofstream f(path);
+        f << "[twinax]\nremote = \"[::1]:9720\"\n";
+    }
+    AppConfig file;
+    REQUIRE(load_config_file(path.string(), file, err));
+    CHECK(file.twinax.host == TwinaxHostKind::Remote);
+    CHECK(file.twinax.remote_host == "[::1]");
+    std::remove(path.string().c_str());
+
+    TwinaxConfig none;
+    none.host = TwinaxHostKind::Remote;
+    CHECK(make_remote_twinax_host(none, err) == nullptr);
+}
+
+TEST_CASE("remote twinax host speaks TWX1") {
+    telnet::TcpSocket listener;
+    uint16_t port = 0;
+    std::string err;
+    for (uint16_t p = 47391; p < 47411 && !port; ++p)
+        if (listener.listen(p, true, err)) port = p;
+    REQUIRE(port != 0);
+
+    TwinaxConfig cfg;
+    cfg.host = TwinaxHostKind::Remote;
+    cfg.remote_host = "127.0.0.1";
+    cfg.remote_port = port;
+    auto host = make_remote_twinax_host(cfg, err);
+    REQUIRE(host);
+
+    TwinaxMessage msg;
+    CHECK_FALSE(host->to_station(msg));   // connects and greets; nothing to send yet
+    telnet::TcpSocket ctl = listener.accept(2000);
+    REQUIRE(ctl.valid());
+
+    auto recv_exact = [&](uint8_t* buf, size_t n) {
+        size_t got = 0;
+        for (int tries = 0; got < n && tries < 200; ++tries) {
+            const int r = ctl.recv(buf + got, n - got, 10);
+            REQUIRE(r >= 0);
+            got += size_t(r);
+        }
+        REQUIRE(got == n);
+    };
+    uint8_t greeting[5];
+    recv_exact(greeting, 5);
+    CHECK(std::memcmp(greeting, "TWX1\n", 5) == 0);
+
+    // A poll to station 0 with ACK, in one 'M' record after the greeting.
+    const uint8_t out[] = {'T', 'W', 'X', '1', '\n', 'M', 0, 1, 0, 0x30};
+    REQUIRE(ctl.send_all(out, sizeof out));
+    bool got = false;
+    for (int tries = 0; tries < 200 && !got; ++tries) got = host->to_station(msg);
+    REQUIRE(got);
+    REQUIRE(msg.size() == 1);
+    CHECK(msg[0].address == 0);
+    CHECK(msg[0].data == 0x30);
+    CHECK_FALSE(host->to_station(msg));   // strictly alternating: no second message before the answer
+
+    host->from_station({TwinaxFrame{0x00, 0}, TwinaxFrame{0x00, 7}});
+    uint8_t rec[7];
+    recv_exact(rec, 7);
+    const uint8_t want[] = {'R', 0, 2, 0, 0x00, 7, 0x00};
+    CHECK(std::memcmp(rec, want, 7) == 0);
+
+    // No answer: an empty 'R'.
+    const uint8_t poll[] = {'M', 0, 1, 1, 0x10};
+    REQUIRE(ctl.send_all(poll, sizeof poll));
+    got = false;
+    for (int tries = 0; tries < 200 && !got; ++tries) got = host->to_station(msg);
+    REQUIRE(got);
+    CHECK(msg[0].address == 1);
+    host->no_response();
+    recv_exact(rec, 3);
+    const uint8_t empty[] = {'R', 0, 0};
+    CHECK(std::memcmp(rec, empty, 3) == 0);
+    CHECK(host->describe().find("2 message(s), 1 response(s)") != std::string::npos);
 }

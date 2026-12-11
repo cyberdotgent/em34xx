@@ -21,6 +21,17 @@ bool parse_port(const std::string& text, uint16_t& out) {
     return true;
 }
 
+// "HOST:PORT" for TwinaxHostKind::Remote; selects that host kind.
+bool parse_twinax_remote(const std::string& text, TwinaxConfig& twinax) {
+    const size_t colon = text.rfind(':');
+    uint16_t port = 0;
+    if (colon == std::string::npos || colon == 0 || !parse_port(text.substr(colon + 1), port)) return false;
+    twinax.host = TwinaxHostKind::Remote;
+    twinax.remote_host = text.substr(0, colon);
+    twinax.remote_port = port;
+    return true;
+}
+
 bool parse_env(const std::string& text, TelnetConfig& tn, std::string& error) {
     const auto eq = text.find('=');
     if (eq == std::string::npos || eq == 0) {
@@ -125,7 +136,11 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
     }
     if (auto* t = root["twinax"].as_table()) {
         if (get(*t, "host", s) && !parse_twinax_host_kind(s, cfg.twinax.host)) {
-            error = path + ": twinax.host must be none, script, tn5250 or wsc";
+            error = path + ": twinax.host must be none, script, tn5250, wsc or remote";
+            return false;
+        }
+        if (get(*t, "remote", s) && !parse_twinax_remote(s, cfg.twinax)) {
+            error = path + ": twinax.remote must be HOST:PORT";
             return false;
         }
         if (get(*t, "station_address", i)) cfg.twinax.station_address = unsigned(i);
@@ -272,6 +287,10 @@ Debugging:
       --log-file FILE       also write log output to FILE
 
 Host link (configuration only; the TN5250 bridge is not implemented yet):
+      --twinax-remote HOST:PORT
+                            a controller elsewhere, reached at the cable
+                            level over TCP (docs/twinax-link.md); implies
+                            --twinax-host remote
       --twinax-host KIND    none (default), script, tn5250, wsc (controller
                             with a local screen, no TN5250 session)
       --station ADDR[:TYPE[:DEVNAME]]
@@ -428,7 +447,10 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
         else if (a == "--log-file") { if (!need(cfg.log_file)) return false; }
         else if (a == "--twinax-host") {
             if (!need(v)) return false;
-            if (!parse_twinax_host_kind(v, cfg.twinax.host)) { error = "--twinax-host must be none, script, tn5250 or wsc"; return false; }
+            if (!parse_twinax_host_kind(v, cfg.twinax.host)) { error = "--twinax-host must be none, script, tn5250, wsc or remote"; return false; }
+        } else if (a == "--twinax-remote") {
+            if (!need(v)) return false;
+            if (!parse_twinax_remote(v, cfg.twinax)) { error = "--twinax-remote wants HOST:PORT"; return false; }
         } else if (a == "--station-address") {
             if (!need(v)) return false;
             uint64_t n;
@@ -543,6 +565,8 @@ std::string config_to_toml(const AppConfig& cfg) {
         {"codepage", cfg.tn5250.codepage},
         {"env", env},
     });
+    if (cfg.twinax.host == TwinaxHostKind::Remote && cfg.twinax.remote_port)
+        root["twinax"].as_table()->insert("remote", format("%s:%u", cfg.twinax.remote_host.c_str(), cfg.twinax.remote_port));
     if (!cfg.twinax.stations.empty()) {
         toml::array stations;
         for (const StationConfig& sc : cfg.twinax.stations) {
