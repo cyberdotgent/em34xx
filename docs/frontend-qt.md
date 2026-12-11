@@ -47,6 +47,18 @@ application icon (16 to 64 px its own drawings, 96 to 512 px whole-number
 enlargements, so no size is smoothed), the toolbar and status glyphs at 16,
 24, 32 and 48 px, and the document icon.
 
+Each glyph but the session orbs also has a dark drawing,
+`glyphs/<name>-dark-<n>.png`: its neutral colours (outline, paper, grey
+fill) turned over in lightness, so the outlines are light; green, red, amber
+and blue stay. `glyph()` (`qt_util.cpp`) draws the dark one while the
+application palette's window colour is dark, choosing at each paint, so a
+desktop switched between light and dark while em34xx runs is followed; the
+status bar's glyphs are pixmaps, drawn again on the window's palette change.
+The orbs are lamps, one drawing on either background. em34xxw uses the same
+dark drawings in Windows' dark app mode (docs/frontend-win32.md, "Dark
+mode"); em34xx.app's are SF Symbols and system colours, which follow the
+appearance themselves.
+
 ## Start-up
 
 As em34xxw's ("Start-up" in [frontend-win32.md](frontend-win32.md)):
@@ -274,7 +286,7 @@ screenshot of each screen.
 | Scenario | What |
 | --- | --- |
 | `first-start` | no ROM images: the ROM dialog before any window says one model's images are needed; closed, the error box, exit code 1 |
-| `profiles` | Connect to Profile at start; New (name prompt, editor), Copy, Delete (asked); Connect (title, status bar, POST); Connection Settings marks the profile modified, Save clears it; Settings, Keymap and Key Mapping (Ctrl+F5 captured from a synthetic key event with its XKB keycode), About and its notices, ROM Images; the file association (desktop entry and file type written); Zoom; Disconnect turns the button into Reconnect; Exit writes the profile, NVRAM, keymap and window placement |
+| `profiles` | Connect to Profile at start; New (name prompt, editor), Copy, Delete (asked); Connect (title, status bar; the Save and lock glyphs light, dark under a dark palette, light again; POST); Connection Settings marks the profile modified, Save clears it; Settings, Keymap and Key Mapping (Ctrl+F5 captured from a synthetic key event with its XKB keycode), About and its notices, ROM Images; the file association (desktop entry and file type written); Zoom; Disconnect turns the button into Reconnect; Exit writes the profile, NVRAM, keymap and window placement |
 | `foreign` | a profile from outside the profiles folder: the question names the host and "TLS, certificate NOT VERIFIED", No is the default and leaves the terminal idle |
 | `trust` | two local `openssl s_server`s: a self-signed certificate brings Untrusted Certificate (the orb orange meanwhile), Trust Permanently pins it in the saved profile; an expired one brings Certificate Not Valid with Connect Anyway disabled, and Cancel holds the session (no second prompt). Skipped without the `openssl` command |
 | `placement` | a saved window exactly as wide as the screen's available area is restored at its size, at the screen's edge (an inverted `std::clamp` range aborted every start under `_GLIBCXX_ASSERTIONS`) |

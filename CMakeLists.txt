@@ -538,7 +538,16 @@ if(WIN32)
     ${PROJECT_BINARY_DIR}/generated/em34xx_version.h
     ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar16.bmp
     ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar24.bmp
-    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32.bmp)
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status16.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status24.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status32.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar16-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar24-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status16-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status24-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status32-dark.bmp)
 endif()
 
 # em34xx.app: the Cocoa GUI (APPLE only; docs/frontend-cocoa.md). Built as a

@@ -232,6 +232,11 @@ Commands are disabled while a sheet or dialog is up.
   configured; closed lock TLS, dimmed closed lock TLS without verification,
   open lock plain telnet). Left of them, "3 new printouts" (a link-coloured
   button, hidden when nothing is unread) opens the output tray.
+- **Light and dark**: the toolbar's SF Symbols are templates and the
+  status bar draws its orbs and locks in system colours at paint time
+  (`systemGreenColor`, `secondaryLabelColor`...), so both follow the
+  appearance, switched while running included, without glyphs of their
+  own (em34xxw and em34xx-qt have light and dark PNG/BMP glyphs).
 
 ## Output tray
 
