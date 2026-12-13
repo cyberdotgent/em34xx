@@ -366,24 +366,133 @@ TEST_CASE("keymap: Set3Keyboard applies the keymap") {
 }
 
 TEST_CASE("keymap files: built-ins written out match") {
-    const std::string dir = EM34XX_SOURCE_DIR "/keymaps/";
-    for (bool sf : {true, false}) {
-        Keymap file, builtin;
-        std::string error;
-        INFO(error);
-        REQUIRE(load_keymap(dir + "pcomm-like.toml", sf, file, error));
-        REQUIRE(builtin_keymap("pcomm", sf, builtin));
-        check_same_keymap(file, builtin);
-        Keymap tn_file, tn_builtin;
-        REQUIRE(load_keymap(dir + "tn5250.toml", sf, tn_file, error));
-        REQUIRE(builtin_keymap("tn5250", sf, tn_builtin));
-        check_same_keymap(tn_file, tn_builtin);
+    // Every template with a shipped file builds the same rules from it.
+    size_t files = 0;
+    for (const KeymapTemplate& t : keymap_templates()) {
+        if (!*t.file) continue;
+        ++files;
+        // keymaps/positional.toml spells out the Shift+F1..F12 rules itself.
+        const bool positional = std::string(t.id) == "positional";
+        for (bool sf : {true, false}) {
+            if (positional && !sf) continue;
+            Keymap file, builtin;
+            std::string error;
+            INFO(t.id << " shift_fkeys " << sf << ": " << error);
+            REQUIRE(load_keymap(std::string(EM34XX_SOURCE_DIR "/") + t.file, sf, file, error));
+            REQUIRE(builtin_keymap(t.id, sf, builtin));
+            check_same_keymap(file, builtin);
+        }
     }
-    Keymap file, builtin;
+    CHECK(files == 4);   // pcomm, unicomp, tn5250, positional
+}
+
+TEST_CASE("keymap templates: one list for --keymap, base and the front ends") {
+    const std::vector<KeymapTemplate>& all = keymap_templates();
+    REQUIRE_FALSE(all.empty());
+    CHECK(std::string(all.front().id) == "pcomm");   // the default, first
+    bool unlisted_seen = false;
+    std::vector<std::string> ids;
+    for (const KeymapTemplate& t : all) {
+        INFO(t.id);
+        // Listed ones first; ids unique and already in normalised form.
+        if (!t.listed) unlisted_seen = true;
+        else CHECK_FALSE(unlisted_seen);
+        CHECK(std::find(ids.begin(), ids.end(), t.id) == ids.end());
+        ids.push_back(t.id);
+        CHECK(find_keymap_template(t.id) == &t);
+        CHECK(*t.name);
+        CHECK(*t.label);
+        CHECK(*t.summary);
+        CHECK(*t.source);
+        // Each builds, by name, as a base and in its file form.
+        Keymap by_name, as_base, from_file;
+        std::string error;
+        REQUIRE(builtin_keymap(t.id, true, by_name));
+        REQUIRE(load_keymap(t.id, true, as_base, error));
+        check_same_keymap(as_base, by_name);
+        REQUIRE(parse_keymap(std::string("base = \"") + t.id + "\"\n", "k.toml", true, as_base, error));
+        check_same_keymap(as_base, by_name);
+        KeymapFile f;
+        REQUIRE(keymap_template_file(t.id, f));
+        REQUIRE(parse_keymap(keymap_file_to_toml(f), "k.toml", true, from_file, error));
+        check_same_keymap(from_file, by_name);
+        // The 3270 counterpart is a template that builds.
+        if (*t.map_3270) {
+            CHECK(keymap_for_3270(t.id) == t.map_3270);
+            REQUIRE(find_keymap_template(t.map_3270));
+        } else {
+            CHECK(keymap_for_3270(t.id) == t.id);
+        }
+        if (t.listed && std::string(t.id) != "positional")
+            CHECK(keymap_base_text(t.id).find(t.label) != std::string::npos);
+    }
+    CHECK(find_keymap_template("Unicomp")->id == std::string("unicomp"));
+    CHECK(find_keymap_template("PCOMM-3270")->id == std::string("pcomm3270"));
+    CHECK(find_keymap_template("qwerty") == nullptr);
+    KeymapFile f;
+    CHECK_FALSE(keymap_template_file("qwerty", f));
+
+    // Error messages list the listed templates.
+    Keymap km;
     std::string error;
-    REQUIRE(load_keymap(dir + "positional.toml", true, file, error));
-    REQUIRE(builtin_keymap("positional", true, builtin));
-    check_same_keymap(file, builtin);
+    CHECK_FALSE(load_keymap("/nonexistent/k.toml", true, km, error));
+    CHECK(error.find("\"unicomp\"") != std::string::npos);
+    CHECK_FALSE(parse_keymap("base = \"qwerty\"\n", "k.toml", true, km, error));
+    CHECK(error.find("\"none\"") != std::string::npos);
+    CHECK(error.find("pcomm3270") == std::string::npos);
+}
+
+TEST_CASE("unicomp keymap: PCOMM plus the Unicomp PC/5250 keys") {
+    constexpr uint32_t k3 = 0x20, k4 = 0x21;
+    // The file form adds four rules after the PCOMM ones and changes none.
+    KeymapFile uni, pc = pcomm_keymap_file();
+    REQUIRE(keymap_template_file("unicomp", uni));
+    REQUIRE(uni.entries.size() == pc.entries.size() + 4);
+    for (size_t i = 0; i < pc.entries.size(); ++i) CHECK(uni.entries[i] == pc.entries[i]);
+    CHECK(keymap_for_3270("unicomp") == "pcomm3270");
+
+    Rig r(KeyboardType::Terminal122, "unicomp");
+    // The New Line key: Shift+Right Ctrl -> New Line, terminal Shift released.
+    r.key(kLShift, true);
+    r.key(kRCtrl, true);
+    r.key(kRCtrl, false);
+    r.key(kLShift, false);
+    CHECK(r.take() == Ev{"+12", "-12", "+64", "-64", "+12", "-12"});
+    // Right Ctrl alone is still Enter.
+    r.tap(kRCtrl);
+    CHECK(r.take() == Ev{"+58", "-58"});
+    // Rule: Alt+Page Down -> the Rule key, terminal Alt released.
+    r.key(kLAlt, true);
+    r.tap(kPgDn);
+    r.key(kLAlt, false);
+    CHECK(r.take() == Ev{"+19", "-19", "+62", "-62", "+19", "-19"});
+    // Page Down alone is still Roll Up.
+    r.tap(kPgDn);
+    CHECK(r.take() == Ev{"+12", "+63", "-63", "-12"});
+    // R'crd and Play: Ctrl+Shift+3 / 4.
+    r.key(kLCtrl, true);
+    r.key(kLShift, true);
+    r.tap(k3);
+    r.tap(k4);
+    r.key(kLShift, false);
+    r.key(kLCtrl, false);   // used as a modifier: no Reset
+    CHECK(r.take() == Ev{"+12", "-12", "+09", "-09", "+12", "-12", "+0A", "-0A", "+12", "-12"});
+    // PCOMM's own New Line and Rule keys still work.
+    r.key(kRShift, true);
+    r.tap(kEnter);
+    r.key(kRShift, false);
+    CHECK(r.take() == Ev{"+59", "-59", "+64", "-64", "+59", "-59"});
+    r.key(kLCtrl, true);
+    r.tap(kHome);
+    r.key(kLCtrl, false);
+    CHECK(r.take() == Ev{"+62", "-62"});
+
+    // Enhanced keyboard: Rule is Alt+Page Down there too.
+    Rig e(KeyboardType::Enhanced, "unicomp");
+    e.key(kLAlt, true);
+    e.tap(kPgDn);
+    e.key(kLAlt, false);
+    CHECK(e.take() == Ev{"+19", "+6D", "-6D", "-19"});
 }
 
 TEST_CASE("tn5250 keymap: Return is Enter, functions on Ctrl and Alt chords") {
