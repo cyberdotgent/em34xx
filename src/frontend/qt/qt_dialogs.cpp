@@ -1271,6 +1271,17 @@ bool keymap_dialog(QWidget* owner, KeymapFile& file_in) {
     DialogPtr dlg(make_dialog(owner, "Keymap"));
     QDialog* self = dlg.get();
     auto* layout = new QVBoxLayout(self);
+    auto* layout_row = new QHBoxLayout;
+    auto* choice = new QComboBox(self);
+    auto* choice_label = plain_label(QStringLiteral("&Layout:"), self);
+    choice_label->setBuddy(choice);
+    layout_row->addWidget(choice_label);
+    layout_row->addWidget(choice, 1);
+    layout->addLayout(layout_row);
+    auto* base = plain_label(self);
+    base->setWordWrap(true);
+    layout->addWidget(base);
+    layout->addWidget(plain_label(QStringLiteral("Your changes:"), self));
     auto* row = new QHBoxLayout;
     auto* list = new QTreeWidget(self);
     list->setColumnCount(5);
@@ -1284,22 +1295,27 @@ bool keymap_dialog(QWidget* owner, KeymapFile& file_in) {
     auto* add = new QPushButton(QStringLiteral("&Add..."), self);
     auto* edit = new QPushButton(QStringLiteral("&Edit..."), self);
     auto* remove = new QPushButton(QStringLiteral("&Remove"), self);
-    auto* reset = new QPushButton(QStringLiteral("Reset to &Default (PCOMM)"), self);
-    auto* tn5250 = new QPushButton(QStringLiteral("Use &tn5250 Layout"), self);
+    auto* reset = new QPushButton(QStringLiteral("Restore &Defaults"), self);
     for (QPushButton* b : {add, edit, remove}) column->addWidget(b);
     column->addSpacing(12);
     column->addWidget(reset);
-    column->addWidget(tn5250);
     column->addStretch(1);
     row->addLayout(column);
     layout->addLayout(row);
-    auto* base = plain_label(self);
-    base->setWordWrap(true);
-    layout->addWidget(base);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, self);
     layout->addWidget(buttons);
 
+    std::vector<const KeymapTemplate*> choices;
     auto fill = [&](int select) {
+        choices = keymap_layout_choices(file.base);
+        {
+            const QSignalBlocker block(choice);
+            choice->clear();
+            for (size_t i = 0; i < choices.size(); ++i) {
+                choice->addItem(qs(choices[i]->name));
+                if (find_keymap_template(file.base) == choices[i]) choice->setCurrentIndex(int(i));
+            }
+        }
         list->clear();
         for (const KeymapEntry& e : file.entries) {
             std::string opt;
@@ -1345,16 +1361,16 @@ bool keymap_dialog(QWidget* owner, KeymapFile& file_in) {
         file.entries.erase(file.entries.begin() + sel);
         fill(sel);
     });
-    QObject::connect(reset, &QPushButton::clicked, self, [&] {
-        if (!ask_yes_no(self, "Replace the keymap with the default IBM Personal Communications (PCOMM) layout?"))
-            return;
-        file = pcomm_keymap_file();
-        fill(0);
+    QObject::connect(choice, QOverload<int>::of(&QComboBox::currentIndexChanged), self, [&](int i) {
+        if (i < 0 || size_t(i) >= choices.size()) return;
+        file.base = choices[size_t(i)]->id;
+        fill(current());
     });
-    QObject::connect(tn5250, &QPushButton::clicked, self, [&] {
-        if (!ask_yes_no(self, "Replace the keymap with the tn5250 layout?"))
+    QObject::connect(reset, &QPushButton::clicked, self, [&] {
+        if (!ask_yes_no(self, "Restore the default keymap? Your changes are removed and the layout becomes IBM "
+                              "Personal Communications."))
             return;
-        file = tn5250_keymap_file();
+        file = KeymapFile();   // base "pcomm", no changes
         fill(0);
     });
     QObject::connect(buttons, &QDialogButtonBox::accepted, self, &QDialog::accept);

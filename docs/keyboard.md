@@ -227,9 +227,12 @@ The built-in maps are one list in the code (`keymap_templates()` in
 `src/input/host_keymap.hpp`): each has an id, a name and one-line summary
 for the front ends, its source, its shipped file and its counterpart on the
 coax 3270 terminals (`pcomm3270` for all but `mac`, which has `mac3270`).
-`--keymap`, `base =` in keymap files and the error messages all take their
+`--keymap`, `base =` in keymap files, the error messages and the **Layout**
+choice of the GUIs' keymap editors (docs/frontend-win32.md) all take their
 names from it. Adding a map takes an entry there, its rules, and a file in
-`keymaps/`.
+`keymaps/`. The editors save the chosen layout as `base` and only the
+user's own rules as entries, so a change to a built-in map reaches keymaps
+saved before it.
 
 Engine behaviour:
 
