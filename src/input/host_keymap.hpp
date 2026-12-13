@@ -183,16 +183,18 @@ bool check_keymap_entry(const KeymapEntry& e, std::string& error);
 // ("positional" and "none": that base and no entries). Building it equals
 // builtin_keymap(name). False if the name is unknown.
 bool keymap_template_file(const std::string& name, KeymapFile& out);
-// The built-in "pcomm" map as a file: base "positional" plus the PCOMM
-// rules as entries (keymaps/pcomm-like.toml). Building it equals
-// builtin_keymap("pcomm").
-KeymapFile pcomm_keymap_file();
-// The built-in "mac" map as a file, likewise (the macOS front end's default).
-KeymapFile mac_keymap_file();
-// The built-in "tn5250" map as a file, likewise (keymaps/tn5250.toml).
-KeymapFile tn5250_keymap_file();
-// One sentence for a keymap editor: what the keys a file does not list do,
-// given its base.
+// The layouts a keymap editor offers: the listed built-in keymaps in order,
+// plus the one named `current` if it is unlisted ("none", a 3270 map), so
+// that a file using it keeps it.
+std::vector<const KeymapTemplate*> keymap_layout_choices(const std::string& current);
+// A file that spells out a built-in keymap in full (base "positional" and
+// that keymap's rules first, as keymap editors saved it before layouts)
+// becomes that keymap as its base plus the rules after them, which build
+// the same keymap. The longest match wins (unicomp before pcomm). False,
+// and the file unchanged, if no listed keymap's rules start it.
+bool simplify_keymap_file(KeymapFile& file);
+// For a keymap editor, under its layout choice: what the base does, and
+// that the file's own rules take precedence.
 std::string keymap_base_text(const std::string& base);
 // A host key's name as keymap files write it ("Escape", "F1", "a",
 // "KP_Enter"); "0xNN" for keys without a name.

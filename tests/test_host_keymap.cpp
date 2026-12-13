@@ -56,6 +56,12 @@ std::shared_ptr<Keymap> parse(const std::string& text) {
     return km;
 }
 
+KeymapFile template_file(const char* id) {
+    KeymapFile f;
+    REQUIRE(keymap_template_file(id, f));
+    return f;
+}
+
 bool same_rule(const KeymapRule& a, const KeymapRule& b) {
     if (a.hid != b.hid || a.shift != b.shift || a.ctrl != b.ctrl || a.alt != b.alt || a.tap != b.tap ||
         a.positional != b.positional || a.applies != b.applies)
@@ -423,8 +429,7 @@ TEST_CASE("keymap templates: one list for --keymap, base and the front ends") {
         } else {
             CHECK(keymap_for_3270(t.id) == t.id);
         }
-        if (t.listed && std::string(t.id) != "positional")
-            CHECK(keymap_base_text(t.id).find(t.label) != std::string::npos);
+        if (std::string(t.id) != "none") CHECK(keymap_base_text(t.id).find(t.summary) != std::string::npos);
     }
     CHECK(find_keymap_template("Unicomp")->id == std::string("unicomp"));
     CHECK(find_keymap_template("PCOMM-3270")->id == std::string("pcomm3270"));
@@ -442,10 +447,60 @@ TEST_CASE("keymap templates: one list for --keymap, base and the front ends") {
     CHECK(error.find("pcomm3270") == std::string::npos);
 }
 
+TEST_CASE("keymap layouts: editor choices and simplifying full copies") {
+    // Choices: the listed templates; an unlisted current base is kept.
+    std::vector<std::string> ids;
+    for (const KeymapTemplate* t : keymap_layout_choices("pcomm")) ids.push_back(t->id);
+    CHECK(ids == std::vector<std::string>{"pcomm", "mac", "unicomp", "tn5250", "positional"});
+    CHECK(keymap_layout_choices("none").back()->id == std::string("none"));
+    CHECK(keymap_layout_choices("my.toml").size() == 5);
+
+    // A full copy of each listed template, plus a user's own rule, becomes
+    // that template plus the rule, and still builds the same keymap.
+    KeymapEntry mine;
+    mine.host = "F1";
+    mine.mods = "ctrl";
+    mine.to = "help";
+    for (const char* id : {"pcomm", "mac", "unicomp", "tn5250"}) {
+        INFO(id);
+        KeymapFile full;
+        REQUIRE(keymap_template_file(id, full));
+        full.entries.push_back(mine);
+        KeymapFile simple = full;
+        REQUIRE(simplify_keymap_file(simple));
+        CHECK(simple.base == id);
+        REQUIRE(simple.entries.size() == 1);
+        CHECK(simple.entries[0] == mine);
+        Keymap a, b;
+        std::string error;
+        INFO(error);
+        REQUIRE(parse_keymap(keymap_file_to_toml(full), "full.toml", true, a, error));
+        REQUIRE(parse_keymap(keymap_file_to_toml(simple), "simple.toml", true, b, error));
+        check_same_keymap(a, b);
+    }
+    // A bare PCOMM copy has no changes left.
+    KeymapFile pc = template_file("pcomm");
+    REQUIRE(simplify_keymap_file(pc));
+    CHECK(pc.base == "pcomm");
+    CHECK(pc.entries.empty());
+    // Not a copy (an edited rule in the middle, or another base): unchanged.
+    KeymapFile edited = template_file("pcomm");
+    edited.entries[1].to = "attn";
+    const KeymapFile before = edited;
+    CHECK_FALSE(simplify_keymap_file(edited));
+    CHECK(edited.base == before.base);
+    CHECK(edited.entries.size() == before.entries.size());
+    KeymapFile based;
+    based.base = "pcomm";
+    based.entries.push_back(mine);
+    CHECK_FALSE(simplify_keymap_file(based));
+    CHECK(based.base == "pcomm");
+}
+
 TEST_CASE("unicomp keymap: PCOMM plus the Unicomp PC/5250 keys") {
     constexpr uint32_t k3 = 0x20, k4 = 0x21;
     // The file form adds four rules after the PCOMM ones and changes none.
-    KeymapFile uni, pc = pcomm_keymap_file();
+    KeymapFile uni, pc = template_file("pcomm");
     REQUIRE(keymap_template_file("unicomp", uni));
     REQUIRE(uni.entries.size() == pc.entries.size() + 4);
     for (size_t i = 0; i < pc.entries.size(); ++i) CHECK(uni.entries[i] == pc.entries[i]);
@@ -624,7 +679,7 @@ TEST_CASE("tn5250 keymap: Return is Enter, functions on Ctrl and Alt chords") {
     Keymap from_text, builtin, km;
     std::string error;
     INFO(error);
-    REQUIRE(parse_keymap(keymap_file_to_toml(tn5250_keymap_file()), "tn5250.toml", true, from_text, error));
+    REQUIRE(parse_keymap(keymap_file_to_toml(template_file("tn5250")), "tn5250.toml", true, from_text, error));
     REQUIRE(builtin_keymap("tn5250", true, builtin));
     check_same_keymap(from_text, builtin);
     CHECK(load_keymap("tn5250", true, km, error));
@@ -708,7 +763,7 @@ TEST_CASE("keymap files: errors name the line") {
 
 TEST_CASE("mac keymap: PCOMM with Return as Enter, keypad Enter as Field Exit") {
     // The file form builds the built-in map.
-    const KeymapFile mac = mac_keymap_file();
+    const KeymapFile mac = template_file("mac");
     Keymap from_text, builtin;
     std::string error;
     INFO(error);
@@ -717,7 +772,7 @@ TEST_CASE("mac keymap: PCOMM with Return as Enter, keypad Enter as Field Exit") 
     check_same_keymap(from_text, builtin);
 
     // It differs from PCOMM in the plain Return rule only, in place.
-    const KeymapFile pc = pcomm_keymap_file();
+    const KeymapFile pc = template_file("pcomm");
     REQUIRE(mac.entries.size() == pc.entries.size());
     size_t differ = 0;
     for (size_t i = 0; i < pc.entries.size(); ++i) {
@@ -741,7 +796,7 @@ TEST_CASE("mac keymap: PCOMM with Return as Enter, keypad Enter as Field Exit") 
 
 TEST_CASE("keymap files as text: round trip, PCOMM default, names") {
     // The PCOMM map as a file builds the built-in map, also after a round trip.
-    const KeymapFile pc = pcomm_keymap_file();
+    const KeymapFile pc = template_file("pcomm");
     CHECK(pc.base == "positional");
     REQUIRE_FALSE(pc.entries.empty());
     const std::string text = keymap_file_to_toml(pc, "em34xx keymap\nline two");

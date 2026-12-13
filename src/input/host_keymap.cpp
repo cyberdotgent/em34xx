@@ -1065,18 +1065,39 @@ bool keymap_template_file(const std::string& name, KeymapFile& out) {
     return true;
 }
 
-KeymapFile pcomm_keymap_file() { return builtin_keymap_file("pcomm"); }
-KeymapFile mac_keymap_file() { return builtin_keymap_file("mac"); }
-KeymapFile tn5250_keymap_file() { return builtin_keymap_file("tn5250"); }
+std::vector<const KeymapTemplate*> keymap_layout_choices(const std::string& current) {
+    std::vector<const KeymapTemplate*> out;
+    for (const KeymapTemplate& t : keymap_templates())
+        if (t.listed) out.push_back(&t);
+    const KeymapTemplate* cur = find_keymap_template(current);
+    if (cur && !cur->listed) out.push_back(cur);
+    return out;
+}
+
+bool simplify_keymap_file(KeymapFile& file) {
+    if (normalise(file.base) != "positional") return false;
+    const KeymapTemplate* best = nullptr;
+    size_t best_n = 0;
+    for (const KeymapTemplate& t : keymap_templates()) {
+        const std::string id = t.id;
+        if (!t.listed || id == "positional") continue;
+        const KeymapFile f = builtin_keymap_file(id);
+        if (f.entries.size() <= best_n || f.entries.size() > file.entries.size()) continue;
+        if (std::equal(f.entries.begin(), f.entries.end(), file.entries.begin())) {
+            best = &t;
+            best_n = f.entries.size();
+        }
+    }
+    if (!best) return false;
+    file.base = best->id;
+    file.entries.erase(file.entries.begin(), file.entries.begin() + std::ptrdiff_t(best_n));
+    return true;
+}
 
 std::string keymap_base_text(const std::string& base) {
     const KeymapTemplate* t = find_keymap_template(base);
-    if (t && std::string(t->id) == "positional")
-        return "Keys not listed press the terminal key at the same position; Shift+F1..F12 enter F13..F24 on the "
-               "122-key keyboard.";
-    if (t && std::string(t->id) != "none")
-        return std::string("Keys not listed follow the built-in ") + t->label + " layout (base \"" + t->id + "\").";
-    return "Keys not listed press the terminal key at the same position.";
+    if (!t || std::string(t->id) == "none") return "Keys without a rule here press the terminal key at the same position.";
+    return std::string(t->summary) + ". The rules listed here are added to it and take precedence.";
 }
 
 // --- Engine ------------------------------------------------------------------
