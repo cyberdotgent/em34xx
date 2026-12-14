@@ -473,7 +473,83 @@ their extension byte, and a non-display cell has attribute bit 5 set
   (documented for the 3489). The checksummed block at `469E0` (length word,
   data, sum `619A`) is the 3486's patch area (observed: the patch code
   validates it, refills it from the `60000` option ROM or a default record,
-  and applies it; see "Where the missing half comes from").
+  and applies it; see "Where the missing half comes from" and "ROS patches
+  and the Twinax download" below).
+
+## ROS patches and the Twinax download
+
+Static analysis of `54g0010` (the 3487's image); addresses are segment:offset
+in that image. Everything here is **observed** in the code unless marked
+otherwise; none of it has been exercised in the model yet.
+
+### The patch area at `469E0`
+
+- Layout: a length word (bytes that follow, at most `6000`), a header of
+  `22h` bytes (offset `+2` the patch level, `+4` a 32-character EBCDIC
+  description), a record count at `+24`, the records from `+25`, and a
+  trailing check word that makes the word sum of the whole block `619A`.
+- Services (installed by D000's list): **6** = seal (F000:DA12, recompute
+  the check word), **49h** = validate (F000:DA36: length 0 or over `6000`,
+  or a bad sum, replaces the block with a built-in empty record, "NO PATCH
+  DATA AVAILABLE", and seals it). A000:AD50 walks the record chain and
+  checks it ends exactly at the length.
+- A record: size word, patch number, firmware-level byte, disabled flag
+  (must be 0 to apply), a reserved byte, a count of sub-records. Sub-record
+  type 0 copies a range from any far address into RAM, rewrites service-table
+  entries, then pokes bytes into the copy; type 1 rewrites service-table
+  entries and pokes bytes at absolute far addresses. A record applies only
+  when its level byte equals the ROM's level (the byte at F000:FFA1, `00` in
+  `54g0010`), plus `80h` when a full feature ROM is fitted (below).
+- When (D000:1346, in system start-up, before the per-tube service list):
+  install the base service table, validate the patch area, then, if strap
+  bit 6 says the `60000` ROM is present and it carries `3487` at `6000:0000`
+  and sums to `619A`: type `00` at `6000:0002` is a patch carrier (records
+  indexed at `6000:0080` by ROM level; one is copied into the patch area only
+  if its patch level is higher than the installed one), type `01` is a
+  feature ROM that installs its own service list and sets bit 4 of state
+  byte `0503`. Then every enabled matching record is applied (F000:DAE0).
+  Patches therefore take effect at the next power-on, not when written.
+
+### Writing it over the cable
+
+The 3487 accepts the patch area from the controller (observed in the code;
+the exact frame sequence is a **hypothesis** until it is run):
+
+- Command `09` (not in the 1989 PAI's list) takes a function byte (`00` to
+  `0D`, dispatched through E000:6BFE). Function `09` sets the station's
+  transfer mode `[138A]` to 1-5; mode 1 is set at power-on (E000:2620).
+  Function `08` returns 16 status bytes (`[138B]`); function `0A` sets a
+  download ID `[13A3]` for mode 2.
+- **Write Data to device 101** (command byte `BE`) arms the receiver
+  (service 4Fh, D000:FA1C) to put the following data in the station's
+  1 KiB staging buffer `[1580]`, then hands each block to the mode's handler
+  (service 51h, D000:FBB7, from the Twinax interrupt handlers at E000:1786
+  and E000:1899 for the two stations).
+- Mode 1 (D000:F7B2): the first block's first word is the total length
+  (at most `5FFE`; a lone zero word erases the patch area to the empty
+  record); blocks are appended at `469E:0002` until the length is reached,
+  then the block is sealed, the record chain checked (wiped on failure) and
+  a completion code recorded: 1 = complete, 2 = overflow, 3 = bad length
+  (service 4Ch).
+- Read Info variant (E000:5216, device 101): replies with the ROM level and
+  the installed patch level, so a controller can decide whether to send a
+  newer patch.
+- Mode 2 uses the same scheme for an 8 KiB checksummed buffer per station
+  (`3F080` and `41082`), consumed by B000:0BB8 when its ID matches `[13A3]`.
+  What it holds is not known (**hypothesis**: the downloadable table behind
+  Setup's "Program Download ID" option). Modes 4 and 5 are not yet traced.
+
+This is a device-command (link-level) function: the controller has to
+generate it. The 5250 data stream that TN5250 carries (RFC 1205/2877, FR
+ch. 15) has no order that reaches it, so an IBM i host on TN5250 cannot send
+a patch through the bridge. Which IBM controllers used it, and where they
+took patch files from, is undocumented here.
+
+The test-mode menu's **PATCH** panel (module at D000:E800) shows the
+installed description and level and can add a record (only if its level is
+newer), delete, enable or disable records, re-sealing the area each time.
+It stages records in the two stations' receive buffers; where the staged
+record comes from on that path is not traced.
 
 ## Where the missing half comes from
 
