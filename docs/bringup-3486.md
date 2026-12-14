@@ -545,6 +545,93 @@ ch. 15) has no order that reaches it, so an IBM i host on TN5250 cannot send
 a patch through the bridge. Which IBM controllers used it, and where they
 took patch files from, is undocumented here.
 
+### Writing a patch image
+
+The format as the 3487's code reads it (observed in F000:DA12-DBC3,
+A000:AD52 and D000:F7B2; not yet run). All words little-endian.
+
+```
++0      word   L       bytes that follow, header and records (0x23 + sum of record sizes)
++2      byte           patch level (compared only when a newer patch may replace this one)
++3      byte           0
++4      32 bytes       description, EBCDIC, blank-padded (shown by the PATCH panel)
++24     byte   N       number of records
++25     N records
++2+2*ceil(L/2)  word   check: 619A minus the word sum of everything after the length word
+```
+
+A record (`2 + size` bytes):
+
+```
+word  size      bytes after this word
+byte  number    patch number; records are kept in ascending order, numbers unique
+byte  level     must equal the ROM level byte at F000:FFA1 (00 in 54g0010),
+                + 80h when a type 01 feature ROM is fitted at 60000
+byte  disabled  0 = apply
+byte  0
+byte  M         number of sub-records
+M sub-records
+```
+
+Sub-records:
+
+- **Type 0** (copy, hook, fix up): `00`, destination offset and segment,
+  length, source offset and segment (copy `length` bytes from any address
+  into RAM); a hook list; then a fix-up list (count byte, then per entry
+  offset word, length word and the bytes), written in the **destination
+  segment** at that offset.
+- **Type 1** (hook, poke): `01`; a hook list; a poke list (count byte, then
+  per entry offset word, segment word, length word, bytes) written
+  anywhere.
+- Hook list: count byte, then per entry a service number (word) and a far
+  pointer; it stores that pointer in entry *n* of the service table
+  (`3800:2F7C + 4n`). A count of 0 is allowed.
+
+Limits and traps (observed):
+
+- At boot the area is accepted with 1 <= L <= `6000`; over the cable
+  L <= `5FFE`. With the 23h-byte header that leaves at most 24,539 bytes of
+  records. The area then ends by `4C9E4`.
+- Counts are bytes: at most 255 records, 255 sub-records each, 255 hooks or
+  pokes a list. A type 1 poke count of **0** is a fault: the loop runs 65,536
+  times. A type other than 0 or 1 is not skipped and leaves the parser
+  misaligned. Only the download path checks the chain of record sizes;
+  nothing checks the inside of a record.
+- Records apply once per power-on, in order, after the base service list
+  and the `60000` ROM and **before** the per-tube list (service 5), which
+  then rewrites services `17D`-`188`. A hook on those has to hook service 5
+  too and apply itself again after the original. No other code that
+  rewrites the table was found.
+- Writing into the patch area at run time breaks its check word, and the
+  next start-up then replaces it with the empty record. So code may run
+  from the area, and data in it must stay read-only (or be re-sealed with
+  service 6). The original pointer of a hooked service is fixed for the
+  ROM level the record is locked to, so it can be written into the patch
+  itself.
+- A record that crashes the terminal at start-up does so on every start,
+  because the area survives. In the model, edit or delete the `--nvram`
+  image: on the 3486 family it is RAM from address 0, so the area is at
+  file offset `469E0`.
+
+What a record can and cannot do:
+
+- It can replace any of the services called through the table (791 in the
+  base list): the Twinax device-command handlers (dispatched by service
+  number from tables in E000; the normal table sends unused codes `0E`,
+  `10`, `1B` and `1F` to service `34E`, so a hook there can add commands),
+  keyboard, screen, printer port, setup and VPD replies. It can poke any
+  RAM, the interrupt vectors included, but start-up code that runs later
+  may set those again (**hypothesis**: not checked vector by vector).
+- It cannot change the ROM, calls and jumps inside a module that do not go
+  through the table, or anything that runs before D000:1346 (reset, the ROM
+  checksum, early POST, strap decoding). It does nothing until the next
+  power-on. It applies only to the ROM level it names, and real hardware
+  keeps it only if `469E0` is battery-backed (**hypothesis**: required for a
+  cable download to be useful, since the records are only applied at
+  start-up).
+- There is no signature, only the sum: whatever drives the cable can install
+  code.
+
 The test-mode menu's **PATCH** panel (module at D000:E800) shows the
 installed description and level and can add a record (only if its level is
 newer), delete, enable or disable records, re-sealing the area each time.
