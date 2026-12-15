@@ -419,8 +419,8 @@ int main(int argc, char** argv) {
     std::function<void()> after;   // checks once the program has ended
 
     if (scenario == "first-start") {
-        // No ROM images: the ROM manager opens before any window and says one
-        // model's images are needed; closing it with none ends the program.
+        // No ROM images: the ROM manager opens before any window and says
+        // none were found; closing it with none ends the program.
         want_exit = 1;
         steps = {
             {"ROM dialog at first start",
@@ -429,8 +429,8 @@ int main(int argc, char** argv) {
                  if (!d) return false;
                  bool says = false;
                  for (QLabel* l : d->findChildren<QLabel*>())
-                     says = says || l->text().contains(QStringLiteral("No terminal can run yet"));
-                 if (!says) fail("the first-start ROM dialog does not ask for one model's images");
+                     says = says || l->text().contains(QStringLiteral("No ROM images found"));
+                 if (!says) fail("the first-start ROM dialog does not say that no ROM images were found");
                  shot(d, "first-start-roms");
                  return click(d, "Close");
              }},
