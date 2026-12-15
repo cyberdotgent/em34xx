@@ -165,7 +165,7 @@ void adjust_copy(std::vector<uint8_t>& v, uint8_t fill) {
 // (FR 15-14). Claiming them needs READ SCREEN WITH EXTENDED ATTRIBUTES too.
 constexpr bool kExtendedAttributes = false;
 
-constexpr uint8_t kImageVersion = 3;
+constexpr uint8_t kImageVersion = 4;
 // Largest save image Save Screen returns: with its 04 13 LL prefix it must
 // fit a logical record, and its own length field is 16 bits.
 constexpr size_t kMaxImageSize = kMaxRecordData - 4;
@@ -384,7 +384,7 @@ void Engine::receive(const Record& rec) {
         break;
     case kOpCancelInvite:
         // RFC 1205 4.2: acknowledge, and stop being invited.
-        read_cmd_ = 0;
+        clear_read();
         send(kOpCancelInvite, 0, {});
         break;
     default: break;
@@ -583,7 +583,7 @@ void Engine::cmd_clear_unit(int r, int c) {
     saved_error_line_.clear();
     fer_wait_ = false;
     active_field_ = -1;   // "resets any keystroke processing state" (FR 15.3)
-    read_cmd_ = 0;
+    clear_read();
     pending_aid_ = 0;
     // A normal (non-blink, non-reverse, normal intensity) attribute at row
     // 1, column 2 (FR 15-4). FR also has the cursor blinking and 1,1 taken
@@ -606,7 +606,7 @@ void Engine::cmd_clear_format_table() {
     error_row_header_ = 0;
     pf_no_data_ = 0;
     lock_keyboard();
-    read_cmd_ = 0;
+    clear_read();
     pending_aid_ = 0;
     fer_wait_ = false;
     changed();
@@ -969,12 +969,24 @@ void Engine::cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1) {
         count_reply();
         answer_read(kOpPutGet, cmd, pending_aid_, false);
         pending_aid_ = 0;
-        read_cmd_ = 0;
+        clear_read();
+        apply_cc0(cc0);
+        apply_cc1(cc1, -1);
     } else {
+        // No AID yet: the read waits for one, and its control characters
+        // wait with it (send_aid applies them). Applied now, a CC0 that
+        // locks the keyboard (SST's Hardware Service Manager sends 20 00)
+        // would lock out the AID the read needs [observed: issue #25].
         read_cmd_ = cmd;
+        read_cc0_ = cc0;
+        read_cc1_ = cc1;
     }
-    apply_cc0(cc0);
-    apply_cc1(cc1, -1);
+}
+
+void Engine::clear_read() {
+    read_cmd_ = 0;
+    read_cc0_ = 0;
+    read_cc1_ = 0;
 }
 
 void Engine::cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom) {
@@ -1237,7 +1249,8 @@ bool Engine::build_read_reply(uint8_t cmd, uint8_t aid, bool immediate, std::vec
 //   rows cols(2) cursor(2) ic(2, FFFF none)
 //   locked insert blink error error_code(2) locked_before_error unlock_after_reset
 //   unlock_after_reset_move active_error_row(FF none) host_error_col(FF none)
-//   soh_flags resequence error_row pf_no_data(3) read_cmd pending_aid aid_cursor(2)
+//   soh_flags resequence error_row pf_no_data(3) read_cmd read_cc0 read_cc1
+//   pending_aid aid_cursor(2)
 //   active_field(2, FFFF none) fer_wait
 //   field count(2) { start(2) length(2) ffw(2) attr fcw_count fcw(2)... }
 //   RLE(ch plane) RLE(ext primary) RLE(ext colour)
@@ -1268,6 +1281,8 @@ std::vector<uint8_t> Engine::save_image() const {
     v.push_back(uint8_t(pf_no_data_ >> 8));
     v.push_back(uint8_t(pf_no_data_));
     v.push_back(read_cmd_);
+    v.push_back(read_cc0_);
+    v.push_back(read_cc1_);
     v.push_back(pending_aid_);
     put16(v, unsigned(pending_aid_cursor_));
     put16(v, active_field_ < 0 ? 0xFFFFu : unsigned(active_field_));
@@ -1329,6 +1344,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_ru
     pf |= uint32_t(rd.u8()) << 8;
     pf |= rd.u8();
     const uint8_t rcmd = rd.u8();
+    const uint8_t rcc0 = rd.u8();
+    const uint8_t rcc1 = rd.u8();
     const uint8_t paid = rd.u8();
     const int pcur = int(rd.u16());
     const unsigned active = rd.u16();
@@ -1391,6 +1408,8 @@ bool Engine::restore_image(const uint8_t* p, size_t n, size_t& used, bool dry_ru
     error_row_header_ = erow;
     pf_no_data_ = pf;
     read_cmd_ = rcmd;
+    read_cc0_ = rcmd ? rcc0 : 0;
+    read_cc1_ = rcmd ? rcc1 : 0;
     pending_aid_ = paid;
     pending_aid_cursor_ = pcur;
     fields_ = std::move(fields);
@@ -1832,15 +1851,23 @@ KeyResult Engine::field_exit(Key how) {
 
 KeyResult Engine::send_aid(Aid aid) {
     const uint8_t a = uint8_t(aid);
-    if (read_cmd_) {
+    const bool serviced = read_cmd_ != 0;
+    const uint8_t cc0 = read_cc0_, cc1 = read_cc1_;
+    if (serviced) {
         answer_read(kOpPutGet, read_cmd_, a, false);
-        read_cmd_ = 0;
+        clear_read();
     } else {
         pending_aid_ = a;
         pending_aid_cursor_ = cursor_;
     }
     lock_keyboard();
     fer_wait_ = false;
+    if (serviced) {
+        // The read is serviced: now its control characters act (FR 15-105,
+        // 15-106), after the AID's lock, as when a held AID answers a read.
+        apply_cc0(cc0);
+        apply_cc1(cc1, -1);
+    }
     changed();
     return KeyResult::Accepted;
 }
