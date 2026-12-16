@@ -573,8 +573,14 @@ int main(int argc, char** argv) {
              [] {
                  QWidget* d = window_titled("Keymap");
                  if (!d) return false;
+                 // A new keymap is the default layout with no changes of its own.
+                 auto* layout = d->findChild<QComboBox*>();
+                 if (!layout || layout->count() < 5) fail("the layout choice lists too few keymaps");
+                 else if (layout->currentText() != QStringLiteral("IBM Personal Communications"))
+                     fail("the layout is not PCOMM: " + layout->currentText().toStdString());
                  auto* list = d->findChild<QTreeWidget*>();
-                 if (!list || list->topLevelItemCount() < 10) fail("the keymap lists too few entries");
+                 if (!list) fail("no list of changes");
+                 else if (list->topLevelItemCount() != 0) fail("a new keymap lists changes of its own");
                  shot(d, "keymap");
                  return click(d, "Add...");
              }},
@@ -685,6 +691,8 @@ int main(int argc, char** argv) {
                 fail("the desktop entry does not open profiles with this executable:\n" + desktop);
             if (!fs::exists(user / "xdg-data" / "mime" / "packages" / "em34xx.xml")) fail("no file type written");
             if (!fs::exists(user / "keymap.toml")) fail("no keymap.toml written");
+            else if (read_file(user / "keymap.toml").find("base = \"pcomm\"") == std::string::npos)
+                fail("keymap.toml is not based on pcomm:\n" + read_file(user / "keymap.toml"));
             if (read_file(user / "settings.toml").find("[window]") == std::string::npos)
                 fail("settings.toml has no window placement");
         };
