@@ -500,9 +500,11 @@ Personal Communications, no changes; after a question). OK writes
 (`Machine::set_keymap()`).
 
 A `keymap.toml` that spells out a built-in keymap in full, as the editor
-wrote it before layouts (base `positional` and every rule of the map), is
-shown as that layout plus the rules after them (`simplify_keymap_file()`);
-the keymap it builds is the same, and OK writes it in the short form.
+wrote it before layouts (base `positional` and every rule of the map,
+perhaps with some edited, added or removed), is shown as that layout plus
+the rules that differ from it (`simplify_keymap_file()`). It is converted
+only where every key does the same as before, and only if fewer rules are
+left; OK writes it in the short form.
 
 ## DPI
 

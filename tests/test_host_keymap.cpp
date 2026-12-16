@@ -483,13 +483,67 @@ TEST_CASE("keymap layouts: editor choices and simplifying full copies") {
     REQUIRE(simplify_keymap_file(pc));
     CHECK(pc.base == "pcomm");
     CHECK(pc.entries.empty());
-    // Not a copy (an edited rule in the middle, or another base): unchanged.
+    // A copy with a rule edited in the middle: PCOMM plus the edited rule,
+    // which still builds a keymap that does the same.
+    auto same_keys = [](const KeymapFile& x, const KeymapFile& y) {
+        Keymap a, b;
+        std::string error;
+        REQUIRE(parse_keymap(keymap_file_to_toml(x), "x.toml", true, a, error));
+        REQUIRE(parse_keymap(keymap_file_to_toml(y), "y.toml", true, b, error));
+        for (KeyboardType type : {KeyboardType::Terminal122, KeyboardType::Enhanced})
+            for (const KeymapRule& r : a.rules())
+                for (unsigned mods = 0; mods < 0x40; ++mods) {
+                    const KeymapRule* ra = a.find(type, r.hid, uint8_t(mods));
+                    const KeymapRule* rb = b.find(type, r.hid, uint8_t(mods));
+                    const size_t ti = type == KeyboardType::Enhanced ? 1 : 0;
+                    INFO(r.source << " mods " << mods);
+                    CHECK((!ra || ra->positional) == (!rb || rb->positional));
+                    CHECK((ra && ra->tap) == (rb && rb->tap));
+                    if (ra && rb && !ra->positional && !rb->positional) CHECK(ra->to[ti] == rb->to[ti]);
+                }
+    };
     KeymapFile edited = template_file("pcomm");
     edited.entries[1].to = "attn";
-    const KeymapFile before = edited;
-    CHECK_FALSE(simplify_keymap_file(edited));
-    CHECK(edited.base == before.base);
-    CHECK(edited.entries.size() == before.entries.size());
+    KeymapFile e2 = edited;
+    REQUIRE(simplify_keymap_file(e2));
+    CHECK(e2.base == "pcomm");
+    REQUIRE(e2.entries.size() == 1);
+    CHECK(e2.entries[0] == edited.entries[1]);
+    same_keys(edited, e2);
+    same_keys(e2, edited);
+    // Edited, and the user's rule added at the end: both are changes.
+    edited.entries.push_back(mine);
+    e2 = edited;
+    REQUIRE(simplify_keymap_file(e2));
+    CHECK(e2.base == "pcomm");
+    CHECK(e2.entries.size() == 2);
+    same_keys(edited, e2);
+    // A rule removed: PCOMM plus that key back at its position.
+    KeymapFile removed = template_file("pcomm");
+    const KeymapEntry gone = removed.entries[1];
+    removed.entries.erase(removed.entries.begin() + 1);
+    KeymapFile r2 = removed;
+    REQUIRE(simplify_keymap_file(r2));
+    CHECK(r2.base == "pcomm");
+    REQUIRE(r2.entries.size() == 1);
+    CHECK(r2.entries[0].host == gone.host);
+    CHECK(r2.entries[0].mods == gone.mods);
+    CHECK(r2.entries[0].to == "positional");
+    same_keys(removed, r2);
+    same_keys(r2, removed);
+    // A Unicomp copy with an edited rule is still Unicomp, not PCOMM.
+    KeymapFile uni = template_file("unicomp");
+    uni.entries.back().to = "help";
+    REQUIRE(simplify_keymap_file(uni));
+    CHECK(uni.base == "unicomp");
+    CHECK(uni.entries.size() == 1);
+    // A positional file with a rule of its own is not a copy: unchanged.
+    KeymapFile own;
+    own.base = "positional";
+    own.entries.push_back(mine);
+    CHECK_FALSE(simplify_keymap_file(own));
+    CHECK(own.base == "positional");
+    CHECK(own.entries.size() == 1);
     KeymapFile based;
     based.base = "pcomm";
     based.entries.push_back(mine);

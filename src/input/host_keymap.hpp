@@ -188,10 +188,14 @@ bool keymap_template_file(const std::string& name, KeymapFile& out);
 // that a file using it keeps it.
 std::vector<const KeymapTemplate*> keymap_layout_choices(const std::string& current);
 // A file that spells out a built-in keymap in full (base "positional" and
-// that keymap's rules first, as keymap editors saved it before layouts)
-// becomes that keymap as its base plus the rules after them, which build
-// the same keymap. The longest match wins (unicomp before pcomm). False,
-// and the file unchanged, if no listed keymap's rules start it.
+// that keymap's rules, as keymap editors saved it before layouts, perhaps
+// with rules edited, added, moved or removed) becomes that keymap as its
+// base plus the file's own changes: its rules that are not the keymap's, in
+// order, and for rules it removed, rules that give those keys back to the
+// key at the same position. Taken only where the result does what the file
+// does for every key and modifier state, on both keyboard types; of those,
+// the one with the fewest rules, and only if fewer than the file has. False,
+// and the file unchanged, otherwise.
 bool simplify_keymap_file(KeymapFile& file);
 // For a keymap editor, under its layout choice: what the base does, and
 // that the file's own rules take precedence.

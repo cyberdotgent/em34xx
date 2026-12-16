@@ -1074,23 +1074,108 @@ std::vector<const KeymapTemplate*> keymap_layout_choices(const std::string& curr
     return out;
 }
 
+namespace {
+// What every key does under two keymaps is the same: for each keyboard type,
+// host key named by a rule and host modifier state, the rule found presses
+// the same stroke (or the key at the same position: no rule and a
+// "positional" rule do that alike) and is a tap key or not alike.
+bool same_behaviour(const Keymap& a, const Keymap& b) {
+    std::vector<uint32_t> hids;
+    for (const Keymap* km : {&a, &b})
+        for (const KeymapRule& r : km->rules()) hids.push_back(r.hid);
+    std::sort(hids.begin(), hids.end());
+    hids.erase(std::unique(hids.begin(), hids.end()), hids.end());
+    for (KeyboardType type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        const size_t ti = size_t(type_index(type));
+        for (uint32_t hid : hids)
+            for (unsigned mods = 0; mods < 0x40; ++mods) {
+                const KeymapRule* ra = a.find(type, hid, uint8_t(mods));
+                const KeymapRule* rb = b.find(type, hid, uint8_t(mods));
+                const bool pa = !ra || ra->positional, pb = !rb || rb->positional;
+                if (pa != pb || (ra && ra->tap) != (rb && rb->tap)) return false;
+                if (!pa && ra->to[ti] != rb->to[ti]) return false;
+            }
+    }
+    return true;
+}
+
+bool same_behaviour(const KeymapFile& a, const KeymapFile& b) {
+    for (bool shift_fkeys : {true, false}) {
+        Keymap ka, kb;
+        std::string error;
+        if (!parse_keymap(keymap_file_to_toml(a), "a", shift_fkeys, ka, error)) return false;
+        if (!parse_keymap(keymap_file_to_toml(b), "b", shift_fkeys, kb, error)) return false;
+        if (!same_behaviour(ka, kb)) return false;
+    }
+    return true;
+}
+
+// Which entries of `file` are in a longest common subsequence with `base`
+// (in order), and which of base's are not.
+void common_entries(const std::vector<KeymapEntry>& file, const std::vector<KeymapEntry>& base,
+                    std::vector<bool>& file_common, std::vector<bool>& base_common) {
+    const size_t n = file.size(), m = base.size();
+    std::vector<std::vector<uint16_t>> len(n + 1, std::vector<uint16_t>(m + 1, 0));
+    for (size_t i = n; i-- > 0;)
+        for (size_t j = m; j-- > 0;)
+            len[i][j] = file[i] == base[j] ? uint16_t(len[i + 1][j + 1] + 1)
+                                           : std::max(len[i + 1][j], len[i][j + 1]);
+    file_common.assign(n, false);
+    base_common.assign(m, false);
+    for (size_t i = 0, j = 0; i < n && j < m;) {
+        if (file[i] == base[j]) {
+            file_common[i++] = base_common[j++] = true;
+        } else if (len[i + 1][j] >= len[i][j + 1]) {
+            ++i;
+        } else {
+            ++j;
+        }
+    }
+}
+} // namespace
+
 bool simplify_keymap_file(KeymapFile& file) {
     if (normalise(file.base) != "positional") return false;
-    const KeymapTemplate* best = nullptr;
-    size_t best_n = 0;
+    // Only a shorter file is simpler: a positional file with a rule or two
+    // stays as it is, not a layout and every one of its rules removed.
+    KeymapFile best = file;
+    bool found = false;
     for (const KeymapTemplate& t : keymap_templates()) {
         const std::string id = t.id;
         if (!t.listed || id == "positional") continue;
-        const KeymapFile f = builtin_keymap_file(id);
-        if (f.entries.size() <= best_n || f.entries.size() > file.entries.size()) continue;
-        if (std::equal(f.entries.begin(), f.entries.end(), file.entries.begin())) {
-            best = &t;
-            best_n = f.entries.size();
+        const KeymapFile tf = builtin_keymap_file(id);
+        std::vector<bool> file_common, base_common;
+        common_entries(file.entries, tf.entries, file_common, base_common);
+        // The template's rules the file has, with the file's other rules
+        // (edited, added or moved ones) after them as its own changes.
+        KeymapFile c;
+        c.base = id;
+        for (size_t i = 0; i < file.entries.size(); ++i)
+            if (!file_common[i]) c.entries.push_back(file.entries[i]);
+        std::vector<KeymapFile> candidates{c};
+        // Rules of the template the file removed: their keys go back to
+        // the key at the same position, if that is what the file does.
+        bool removed = false;
+        for (size_t j = 0; j < tf.entries.size(); ++j) {
+            if (base_common[j]) continue;
+            KeymapEntry e = tf.entries[j];
+            e.to = "positional";
+            e.shift.clear();
+            e.alt.clear();
+            e.tap = false;
+            c.entries.push_back(e);
+            removed = true;
+        }
+        if (removed) candidates.push_back(c);
+        for (const KeymapFile& cand : candidates) {
+            if (cand.entries.size() >= best.entries.size()) continue;
+            if (!same_behaviour(cand, file)) continue;
+            best = cand;
+            found = true;
         }
     }
-    if (!best) return false;
-    file.base = best->id;
-    file.entries.erase(file.entries.begin(), file.entries.begin() + std::ptrdiff_t(best_n));
+    if (!found) return false;
+    file = best;
     return true;
 }
 
