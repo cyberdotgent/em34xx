@@ -773,6 +773,29 @@ void Win32Frontend::paint() {
     for (RECT& r : parts)
         if (r.right > r.left && r.bottom > r.top) FillRect(dc, &r, black);
     if (img_w_ > 0 && img_h_ > 0 && image_.size() >= size_t(img_w_) * size_t(img_h_)) {
+        // The selection is a translucent blue over the text, as in the Qt
+        // and Cocoa front ends: inverting it made a one-cell selection look
+        // like the terminal's cursor.
+        const std::vector<uint32_t>* pixels = &image_;
+        std::vector<uint32_t> shaded;
+        if (selection_.active()) {
+            const auto a = selection_.highlight(selection_area());
+            const int x0 = std::max(0, int(a.x) - int(img_rect_.left));
+            const int y0 = std::max(0, int(a.y) - int(img_rect_.top));
+            const int x1 = std::min(img_w_, int(a.x + a.w + 0.5) - int(img_rect_.left));
+            const int y1 = std::min(img_h_, int(a.y + a.h + 0.5) - int(img_rect_.top));
+            shaded = image_;
+            constexpr unsigned kAlpha = 95, kR = 100, kG = 170, kB = 255;   // of 255
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t& p = shaded[size_t(y) * size_t(img_w_) + size_t(x)];
+                    const auto mix = [](unsigned under, unsigned over) {
+                        return (under * (255 - kAlpha) + over * kAlpha + 127) / 255;
+                    };
+                    p = (mix((p >> 16) & 0xFF, kR) << 16) | (mix((p >> 8) & 0xFF, kG) << 8) | mix(p & 0xFF, kB);
+                }
+            pixels = &shaded;
+        }
         BITMAPINFO bi;
         ZeroMemory(&bi, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -782,14 +805,9 @@ void Win32Frontend::paint() {
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
         SetDIBitsToDevice(dc, img_rect_.left, img_rect_.top, DWORD(img_w_), DWORD(img_h_), 0, 0, 0, UINT(img_h_),
-                          image_.data(), &bi, DIB_RGB_COLORS);
+                          pixels->data(), &bi, DIB_RGB_COLORS);
     } else {
         FillRect(dc, &d, black);
-    }
-    if (selection_.active()) {
-        const auto a = selection_.highlight(selection_area());
-        RECT sel{LONG(a.x), LONG(a.y), LONG(a.x + a.w + 0.5), LONG(a.y + a.h + 0.5)};
-        InvertRect(dc, &sel);
     }
     EndPaint(h, &ps);
 }
