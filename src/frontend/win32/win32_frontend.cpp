@@ -34,6 +34,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <initializer_list>
 #include <iterator>
 #include <mutex>
 #include <optional>
@@ -690,6 +691,10 @@ void Win32Frontend::apply_theme(bool always) {
     SetWindowLongPtrW(toolbar_, GWL_STYLE, dark_ ? style | CCS_NODIVIDER : style & ~LONG_PTR(CCS_NODIVIDER));
     SetWindowPos(toolbar_, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    // Tooltips (the toolbar's and the status bar's): Windows' own dark
+    // tooltips are the DarkMode_Explorer theme; nullptr, the class's default.
+    for (HWND tip : {reinterpret_cast<HWND>(SendMessageW(toolbar_, TB_GETTOOLTIPS, 0, 0)), tips_})
+        if (tip) SetWindowTheme(tip, dark_ ? L"DarkMode_Explorer" : nullptr, nullptr);
     // The toolbar is custom-drawn (WM_NOTIFY) and the status bar painted
     // whole (status_proc) while dark; both stay themed controls.
     build_toolbar_images();
