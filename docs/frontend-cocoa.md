@@ -397,6 +397,40 @@ SIGTERM ends the app as a quit without questions. A terminal that asks to
 end (the emulator's quit request) closes its window without questions,
 once any sheet or dialog on it has gone.
 
+## Mouse (experimental)
+
+A connection profile can plug a PS/2 mouse into a 3486/3487's
+pointing-device port: Connection Settings, "Enable mouse support"
+(`pointing_device = "mouse"` in the profile; docs/bringup-3486.md).
+Only a terminal type that has the port offers it. Plugging the mouse in or
+out restarts the terminal, as another terminal type does (Connection
+Settings asks first), and its sessions reconnect. A profile that names a
+mouse for a model without the port is refused (`Profile::validate`).
+
+Without the mouse, the host's mouse selects text and the right button opens
+the Copy and Paste menu. With it, the buttons are the
+terminal's: Shift+drag selects text and Shift+right click opens the menu
+(the 5494's own shifted button events, copy and paste, are not
+implemented). The terminal view forwards the host's
+mouse to the terminal's. While the host's pointer is over the picture (the
+raster, not the tube's border or the black around it) the terminal's
+pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
+emulated mouse still sends only relative movement, worked out from where
+the terminal's pointer is). When the host's pointer leaves the picture the
+terminal's is parked in the bottom right cell of the main window, and
+comes straight back from there (docs/bringup-3486.md). Left, right and
+middle are passed on; a press outside the picture is not, a release always
+is. A double click goes on as two presses: the terminal times its own. The
+host's pointer is neither hidden nor confined.
+
+Cocoa specifics: event locations are converted to view points and mapped
+through the picture's rectangle (`_imgRect`, y up), so window size and
+Retina scaling follow; a tracking area reports movement and leaving the
+view (in the key window only); the middle button is `otherMouseDown` with
+button number 2. A click still makes the view first responder.
+
+Not yet tried: any of it on macOS (written on Linux, not compiled there).
+
 ## Not done / known gaps
 
 - Written without a Mac, compiled by CI only, and not yet run by hand:

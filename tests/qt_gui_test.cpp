@@ -538,6 +538,12 @@ int main(int argc, char** argv) {
                      fail("no session 2 tab");
                      return true;
                  }
+                 // The 3477 has no pointing-device port: no mouse to plug in.
+                 QCheckBox* mouse = nullptr;
+                 for (QCheckBox* b : d->findChildren<QCheckBox*>())
+                     if (b->text().contains(QStringLiteral("mouse support"))) mouse = b;
+                 if (!mouse) fail("no mouse box");
+                 else if (mouse->isEnabled() || mouse->isChecked()) fail("the 3477 offers a mouse");
                  tabs->setCurrentIndex(1);
                  e[0]->setText(QStringLiteral("127.0.0.2"));   // session 2 host
                  tabs->setCurrentIndex(0);                       // stored on leaving the tab

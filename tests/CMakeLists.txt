@@ -145,6 +145,7 @@ add_executable(em34xx_tn5250_tests
   test_tn5250_fr15.cpp
   test_tn5250_fr13.cpp
   test_tn5250_fr16.cpp
+  test_tn5250_pointer.cpp
   test_tn5250_tls.cpp
   test_bridge.cpp
   fake_station.cpp

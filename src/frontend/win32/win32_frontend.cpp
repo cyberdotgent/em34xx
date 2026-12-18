@@ -22,6 +22,7 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <atomic>
@@ -274,6 +275,19 @@ private:
 
     void key(UINT msg, WPARAM wp, LPARAM lp);
     void release_keys();
+    // The mouse selects text, unless the profile plugs a mouse into the
+    // terminal (Profile::pointing_device; docs/frontend-win32.md, "Mouse").
+    // Then the host's mouse is that mouse, Shift+drag selects text and
+    // Shift+right click opens the menu. The terminal's pointer follows the host's while that is over the picture
+    // (PointerSink::pointer_at; the mouse still sends relative movement),
+    // and is parked when the host's leaves it. A press outside the picture
+    // is not passed on; a release always is. Double clicks arrive as two
+    // presses (no CS_DBLCLKS): the terminal times its own.
+    void mouse_move(LPARAM lp);
+    void mouse_button(unsigned bit, bool down, LPARAM lp);
+    void mouse_left();
+    bool raster_point(int x, int y, double& fx, double& fy) const;
+    bool terminal_mouse();
     void paste_clipboard();
     void copy_screen(bool entire);
     // The picture as drawn (status row and cursor included, no selection) as a bitmap.
@@ -311,6 +325,8 @@ private:
     enum class ModelSwitch { Same, Switched, Failed };
     // Restart the emulator as the profile's model when it is another one.
     ModelSwitch switch_model(const Profile& p);
+    // The running terminal's pointing device as a profile names it ("" = none).
+    std::string pointing_device();
     // Apply the profile's terminal settings, then connect: after a power
     // cycle (as switching the terminal on) or, with power_cycle false, by
     // plugging the controller in with the terminal running.
@@ -365,6 +381,9 @@ private:
     std::vector<uint32_t> image_;
     int img_w_ = 0, img_h_ = 0;
     RECT img_rect_{};     // where the image is in the client area
+    unsigned mouse_buttons_ = 0;     // 1 left, 2 right, 4 middle, as sent
+    bool over_picture_ = false;      // the host's pointer, as last seen
+    bool tracking_leave_ = false;    // TrackMouseEvent(TME_LEAVE) armed
     int base_w_ = 640, base_h_ = 480;   // presented frame size (aspect-corrected)
     bool dirty_ = true;
     bool raster_timer_ = false;
@@ -815,6 +834,72 @@ void Win32Frontend::paint() {
 }
 
 // ---------------------------------------------------------------------------
+// Mouse
+
+bool Win32Frontend::terminal_mouse() {
+    return emu_->with_machine([](Machine& m) { return m.pointer() != nullptr; });
+}
+
+// A client-area point as fractions of the display raster: the picture is
+// drawn at img_rect_ (img_w_ x img_h_ pixels), the raster inside the tube's
+// border (Framebuffer::border_x/y). False outside the raster.
+bool Win32Frontend::raster_point(int x, int y, double& fx, double& fy) const {
+    if (img_w_ <= 0 || img_h_ <= 0 || fb_.width <= 0 || fb_.height <= 0) return false;
+    const double ox = double(x - img_rect_.left) / img_w_;
+    const double oy = double(y - img_rect_.top) / img_h_;
+    fx = (ox - fb_.border_x) / (1.0 - 2.0 * fb_.border_x);
+    fy = (oy - fb_.border_y) / (1.0 - 2.0 * fb_.border_y);
+    return fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0;
+}
+
+void Win32Frontend::mouse_left() {
+    if (!over_picture_) return;
+    over_picture_ = false;
+    emu_->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_left();
+    });
+}
+
+void Win32Frontend::mouse_move(LPARAM lp) {
+    if (!tracking_leave_) {
+        TRACKMOUSEEVENT t{};
+        t.cbSize = sizeof t;
+        t.dwFlags = TME_LEAVE;
+        t.hwndTrack = hwnd_.load();
+        tracking_leave_ = TrackMouseEvent(&t) != FALSE;
+    }
+    double fx = 0.0, fy = 0.0;
+    if (!raster_point(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), fx, fy)) {
+        mouse_left();   // onto the border, the toolbar or the status bar
+        return;
+    }
+    over_picture_ = true;
+    const unsigned buttons = mouse_buttons_;
+    emu_->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+    });
+}
+
+void Win32Frontend::mouse_button(unsigned bit, bool down, LPARAM lp) {
+    double fx = 0.0, fy = 0.0;
+    const bool inside = raster_point(GET_X_LPARAM(lp), GET_Y_LPARAM(lp), fx, fy);
+    if (down && !inside) return;
+    if (!down && !(mouse_buttons_ & bit)) return;
+    if (down) mouse_buttons_ |= bit;
+    else mouse_buttons_ &= ~bit;
+    // Keep the release coming to this window if the pointer leaves it.
+    if (down && GetCapture() != hwnd_.load()) SetCapture(hwnd_.load());
+    if (!mouse_buttons_ && GetCapture() == hwnd_.load()) ReleaseCapture();
+    const unsigned buttons = mouse_buttons_;
+    emu_->with_machine([&](Machine& m) {
+        PointerSink* p = m.pointer();
+        if (!p) return;
+        if (inside) p->pointer_at(fx, fy, buttons);
+        else p->pointer_event(0, 0, buttons);
+    });
+}
+
+// ---------------------------------------------------------------------------
 // Keyboard
 
 void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
@@ -1187,12 +1272,20 @@ const Model* Win32Frontend::profile_model(const Profile& p, const std::string& w
     return ensure_model_roms(h, dirs(), *model, what, &model->variant_named(p.variant)) ? model : nullptr;
 }
 
+std::string Win32Frontend::pointing_device() {
+    const std::string d = emu_->with_machine([](Machine& m) { return m.options().pointing_device; });
+    return d == "none" ? std::string() : d;
+}
+
 Win32Frontend::ModelSwitch Win32Frontend::switch_model(const Profile& p) {
     // The same unit: the model and its variant (a profile that names none
     // means the model's first).
+    // A mouse is plugged in or out with the terminal off: that is a
+    // restart too.
     Profile want = p;
     want.normalize();
-    if (want.model == model_name_ && want.variant == app_->variant().id) return ModelSwitch::Same;
+    if (want.model == model_name_ && want.variant == app_->variant().id && want.pointing_device == pointing_device())
+        return ModelSwitch::Same;
     HWND h = hwnd_.load();
     const Model* model = profile_model(p, "This connection");
     if (!model) return ModelSwitch::Failed;
@@ -1201,6 +1294,7 @@ Win32Frontend::ModelSwitch Win32Frontend::switch_model(const Profile& p) {
     TerminalOptions options = emu_->with_machine([](Machine& m) { return m.options(); });
     options.variant = want.variant;
     options.phosphor = want.phosphor;
+    options.pointing_device = want.pointing_device.empty() ? "none" : want.pointing_device;
     // A variant with its own firmware keeps its own (Model::storage_name).
     const std::string stored_as = model->storage_name(model->variant_named(want.variant));
     options.nvram_path = runtime_path(dirs().nvram_file(stored_as));
@@ -1336,13 +1430,19 @@ void Win32Frontend::edit_connection() {
     p.normalize();
     // Another terminal type (model or variant): it needs its ROM images and
     // a restart; refused or not possible, the terminal stays and the other
-    // changes apply. The CRT type of a monochrome unit changes at once.
-    if ((p.model != model_name_ || p.variant != app_->variant().id) &&
-        (!profile_model(p, "This connection") ||
-         message_box(h, string_with(IDS_MODEL_RESET_CONFIRM, p.variant), MB_YESNO | MB_ICONQUESTION) != IDYES)) {
+    // changes apply. The CRT type of a monochrome unit changes at once. A
+    // mouse plugged in or out restarts the terminal too.
+    const bool new_type = p.model != model_name_ || p.variant != app_->variant().id;
+    const bool new_pointer = p.pointing_device != pointing_device();
+    const std::string ask = new_type               ? string_with(IDS_MODEL_RESET_CONFIRM, p.variant)
+                            : p.pointing_device.empty() ? narrow(load_string(IDS_MOUSE_UNPLUG_CONFIRM))
+                                                        : narrow(load_string(IDS_MOUSE_PLUG_CONFIRM));
+    if ((new_type || new_pointer) &&
+        (!profile_model(p, "This connection") || message_box(h, ask, MB_YESNO | MB_ICONQUESTION) != IDYES)) {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
         p.normalize();
     }
     Profile same_terminal = old;
@@ -1350,6 +1450,7 @@ void Win32Frontend::edit_connection() {
     same_terminal.variant = p.variant;
     same_terminal.phosphor = p.phosphor;
     same_terminal.crt = p.crt;
+    same_terminal.pointing_device = p.pointing_device;
     // Printer settings only change how the output tray shows printouts.
     bool printer_changed = false;
     for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
@@ -1363,6 +1464,7 @@ void Win32Frontend::edit_connection() {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
     }
     bool rebuilt = false;
     if (!apply_terminal_settings(p, rebuilt)) p.phosphor = app_->config().terminal.phosphor;
@@ -1824,6 +1926,10 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDOWN: {
         SetFocus(hwnd);
+        if (terminal_mouse() && !(wp & MK_SHIFT)) {
+            mouse_button(1u, true, lp);
+            return 0;
+        }
         release_keys();
         const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
         if (selection_.begin(snapshot, selection_area(), short(LOWORD(lp)), short(HIWORD(lp))))
@@ -1837,7 +1943,9 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             selection_.drag(selection_area(), short(LOWORD(lp)), short(HIWORD(lp)));
             RECT d = display_rect();
             InvalidateRect(hwnd, &d, FALSE);
+            return 0;
         }
+        mouse_move(lp);
         return 0;
     case WM_LBUTTONUP:
         if (selection_.dragging()) {
@@ -1845,11 +1953,39 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             selection_.finish();
             RECT d = display_rect();
             InvalidateRect(hwnd, &d, FALSE);
+            if (GetCapture() == hwnd && !mouse_buttons_) ReleaseCapture();
+            return 0;
         }
-        if (GetCapture() == hwnd) ReleaseCapture();
+        mouse_button(1u, false, lp);
+        return 0;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP: {
+        const bool down = msg == WM_RBUTTONDOWN;
+        if (down ? terminal_mouse() && !(wp & MK_SHIFT) : (mouse_buttons_ & 2u) != 0) {
+            mouse_button(2u, down, lp);
+            return 0;
+        }
+        break;   // DefWindowProc: WM_CONTEXTMENU on the release
+    }
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+        if (msg == WM_MBUTTONDOWN && !terminal_mouse()) return 0;
+        mouse_button(4u, msg == WM_MBUTTONDOWN, lp);
+        return 0;
+    case WM_MOUSELEAVE:
+        tracking_leave_ = false;
+        mouse_left();
         return 0;
     case WM_CAPTURECHANGED:
         selection_.finish();
+        // Capture taken away with buttons still down (a dialog, Alt+Tab):
+        // the terminal must not keep them pressed.
+        if (mouse_buttons_ && reinterpret_cast<HWND>(lp) != hwnd_.load()) {
+            mouse_buttons_ = 0;
+            emu_->with_machine([&](Machine& m) {
+                if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
+            });
+        }
         return 0;
     case WM_CONTEXTMENU: {
         // Only the terminal display, not its toolbar or status bar.

@@ -51,9 +51,10 @@ enlargements, so no size is smoothed), the toolbar and status glyphs at 16,
 
 As em34xxw's ("Start-up" in [frontend-win32.md](frontend-win32.md)):
 
-1. The command line: `em34xx-qt [PROFILE.em34xx]`, plus `--help` and
-   `--version` (the emulator's own options are not taken: they belong to
-   the developer build, `em34xx`). Anything else is an error, exit code 2.
+1. The command line: `em34xx-qt [PROFILE.em34xx]`, plus `--help`,
+   `--version`; the
+   emulator's other options are not taken: they belong to the developer
+   build, `em34xx`. Anything else is an error, exit code 2.
    Qt gets the program name only: its own options (`-platform`, `-style`)
    are set through the environment (`QT_QPA_PLATFORM`, `QT_STYLE_OVERRIDE`).
 2. **The display.** Without a usable platform plugin (a display that
@@ -317,6 +318,40 @@ Facts and their standing:
 - open: the compositor keeps its own shortcuts (Super, Alt+Tab, Alt+F4...).
   Whether Qt can ask a Wayland compositor to give them up has not been
   established.
+
+## Mouse (experimental)
+
+A connection profile can plug a PS/2 mouse into a 3486/3487's
+pointing-device port: Connection Settings, "Enable mouse support"
+(`pointing_device = "mouse"` in the profile; docs/bringup-3486.md).
+Only a terminal type that has the port offers it. Plugging the mouse in or
+out restarts the terminal, as another terminal type does (Connection
+Settings asks first), and its sessions reconnect. A profile that names a
+mouse for a model without the port is refused (`Profile::validate`).
+
+Without the mouse, the host's mouse selects text and the right button opens
+the Copy and Paste menu. With it, the buttons are the
+terminal's: Shift+drag selects text and Shift+right click opens the menu
+(the 5494's own shifted button events, copy and paste, are not
+implemented). The screen forwards the host's mouse to
+the terminal's. While the host's pointer is over the picture (the
+raster, not the tube's border or the black around it) the terminal's
+pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
+emulated mouse still sends only relative movement, worked out from where
+the terminal's pointer is). When the host's pointer leaves the picture
+(onto the border, or out of the window) the terminal's is parked in the
+bottom right cell of the main window, and comes straight back from there:
+the firmware always draws it, so it cannot be hidden. The mapping goes
+through the letterboxing, the device pixel ratio and the tube's border, so
+it is meant to hold at any window size, zoom and scale factor. The left,
+right and middle buttons are passed on; a press
+outside the picture is not, a release always is. A double click is passed
+on as two presses: the terminal times its own double click. The host's
+pointer is neither hidden nor confined.
+
+Not yet tried: touch screens and tablets (Qt turns a touch into mouse
+events, so they should take the same path), HiDPI scale factors other
+than 1.
 
 ## Known gaps
 

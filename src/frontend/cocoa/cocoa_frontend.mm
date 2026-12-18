@@ -368,6 +368,16 @@ private:
 - (void)keyEvent:(NSEvent*)e down:(bool)down;
 - (void)flagsEvent:(NSEvent*)e;
 - (void)releaseKeys;
+// The terminal's own pointing device (Profile::pointing_device), from the
+// view's mouse events.
+- (void)mouseMovedTo:(NSEvent*)e;
+- (void)mouseButton:(NSEvent*)e bit:(unsigned)bit down:(bool)down;
+- (void)mouseLeft;
+// Whether the host's mouse is the terminal's (a mouse is plugged in), a
+// text selection is being dragged, and the terminal's buttons held down.
+- (bool)terminalMouse;
+- (bool)selecting;
+- (unsigned)mouseButtons;
 - (void)pasteClipboard;
 - (void)copyScreen:(bool)entire;
 - (void)copyImage;
@@ -433,9 +443,28 @@ private:
     [super viewDidChangeBackingProperties];
     [self.controller viewResized];
 }
+// The mouse selects text, unless the profile plugs a mouse into the
+// terminal (Profile::pointing_device; docs/frontend-cocoa.md, "Mouse").
+// Then the host's mouse is that mouse: its pointer follows the host's over
+// the picture and the buttons go to it (a double click arrives as two
+// presses, as the terminal times its own); Shift+drag selects text and
+// Shift+right click opens the menu.
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    for (NSTrackingArea* a in self.trackingAreas) [self removeTrackingArea:a];
+    [self addTrackingArea:[[NSTrackingArea alloc]
+                              initWithRect:NSZeroRect
+                                   options:NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                           NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+                                     owner:self
+                                  userInfo:nil]];
+}
+- (bool)buttonsToTerminal:(NSEvent*)e {
+    return [self.controller terminalMouse] && !(e.modifierFlags & NSEventModifierFlagShift);
+}
 // AppKit opens this native contextual menu on a secondary click.
 - (NSMenu*)menuForEvent:(NSEvent*)event {
-    (void)event;
+    if ([self buttonsToTerminal:event]) return nil;
     [self.window makeFirstResponder:self];
     [self.controller releaseKeys];
     NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
@@ -452,15 +481,50 @@ private:
     add(@"Select All", @selector(selectAll:));
     return menu;
 }
+- (void)mouseMoved:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)rightMouseDragged:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)otherMouseDragged:(NSEvent*)e {
+    [self.controller mouseMovedTo:e];
+}
+- (void)mouseExited:(NSEvent*)e {
+    (void)e;
+    [self.controller mouseLeft];
+}
 - (void)mouseDown:(NSEvent*)e {
     [self.window makeFirstResponder:self];
-    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:0];
+    if ([self buttonsToTerminal:e]) [self.controller mouseButton:e bit:1 down:true];
+    else [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:0];
 }
 - (void)mouseDragged:(NSEvent*)e {
-    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:1];
+    if ([self.controller selecting])
+        [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:1];
+    else
+        [self.controller mouseMovedTo:e];
 }
 - (void)mouseUp:(NSEvent*)e {
-    [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:2];
+    if ([self.controller selecting])
+        [self.controller selectMouse:[self convertPoint:e.locationInWindow fromView:nil] phase:2];
+    else
+        [self.controller mouseButton:e bit:1 down:false];
+}
+- (void)rightMouseDown:(NSEvent*)e {
+    [self.window makeFirstResponder:self];
+    if ([self buttonsToTerminal:e]) [self.controller mouseButton:e bit:2 down:true];
+    else [super rightMouseDown:e];   // the menu (menuForEvent:)
+}
+- (void)rightMouseUp:(NSEvent*)e {
+    if ([self.controller mouseButtons] & 2) [self.controller mouseButton:e bit:2 down:false];
+    else [super rightMouseUp:e];
+}
+- (void)otherMouseDown:(NSEvent*)e {
+    if (e.buttonNumber == 2 && [self.controller terminalMouse]) [self.controller mouseButton:e bit:4 down:true];
+}
+- (void)otherMouseUp:(NSEvent*)e {
+    if (e.buttonNumber == 2) [self.controller mouseButton:e bit:4 down:false];
 }
 @end
 
@@ -508,6 +572,8 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     std::shared_ptr<std::atomic<bool>> _displayPending;
 
     std::set<uint32_t> _held;
+    unsigned _mouseButtons;   // 1 left, 2 right, 4 middle, as sent
+    bool _overPicture;        // the host's pointer, as last seen
     std::shared_ptr<TrustQueue> _trust;
     bool _showingTrust;
     unsigned _trustStation;
@@ -967,8 +1033,81 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     });
 }
 
+// A view point as fractions of the display raster: the picture is drawn in
+// _imgRect (view points, y up), the raster inside the tube's border
+// (Framebuffer::border_x/y). False outside the raster.
+- (bool)rasterPoint:(NSEvent*)e fx:(double*)fx fy:(double*)fy {
+    if (_imgRect.size.width <= 0 || _imgRect.size.height <= 0 || _fb.width <= 0 || _fb.height <= 0) return false;
+    const NSPoint p = [_view convertPoint:e.locationInWindow fromView:nil];
+    const double ox = (p.x - _imgRect.origin.x) / _imgRect.size.width;
+    const double oy = (NSMaxY(_imgRect) - p.y) / _imgRect.size.height;   // from the top
+    *fx = (ox - _fb.border_x) / (1.0 - 2.0 * _fb.border_x);
+    *fy = (oy - _fb.border_y) / (1.0 - 2.0 * _fb.border_y);
+    return *fx >= 0.0 && *fx < 1.0 && *fy >= 0.0 && *fy < 1.0;
+}
+
+- (bool)terminalMouse {
+    return _emu && _emu->with_machine([](Machine& m) { return m.pointer() != nullptr; });
+}
+
+- (bool)selecting {
+    return _selection.dragging();
+}
+
+- (unsigned)mouseButtons {
+    return _mouseButtons;
+}
+
+- (void)mouseLeft {
+    if (!_overPicture || !_emu) return;
+    _overPicture = false;
+    _emu->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_left();
+    });
+}
+
+- (void)mouseMovedTo:(NSEvent*)e {
+    if (!_emu) return;
+    double fx = 0.0, fy = 0.0;
+    if (![self rasterPoint:e fx:&fx fy:&fy]) {
+        [self mouseLeft];   // onto the border, or past the picture's edge
+        return;
+    }
+    _overPicture = true;
+    const unsigned buttons = _mouseButtons;
+    _emu->with_machine([&](Machine& m) {
+        if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
+    });
+}
+
+// A press outside the picture is not passed on; a release always is.
+- (void)mouseButton:(NSEvent*)e bit:(unsigned)bit down:(bool)down {
+    if (!_emu) return;
+    double fx = 0.0, fy = 0.0;
+    const bool inside = [self rasterPoint:e fx:&fx fy:&fy];
+    if (down && !inside) return;
+    if (!down && !(_mouseButtons & bit)) return;
+    if (down) _mouseButtons |= bit;
+    else _mouseButtons &= ~bit;
+    const unsigned buttons = _mouseButtons;
+    _emu->with_machine([&](Machine& m) {
+        PointerSink* p = m.pointer();
+        if (!p) return;
+        if (inside) p->pointer_at(fx, fy, buttons);
+        else p->pointer_event(0, 0, buttons);
+    });
+}
+
 - (void)releaseKeys {
     [self cancelPaste];
+    if (_mouseButtons && _emu) {
+        // The view lost the focus with buttons down: they must not stay
+        // pressed in the terminal.
+        _mouseButtons = 0;
+        _emu->with_machine([&](Machine& m) {
+            if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
+        });
+    }
     if (_held.empty() || !_emu) return;
     const std::set<uint32_t> held = _held;
     _held.clear();
@@ -1397,14 +1536,24 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     return ensure_model_roms(_win, [self dirs], *model, what, &model->variant_named(p.variant)) ? model : nullptr;
 }
 
+// The running terminal's pointing device as a profile names it ("" = none).
+- (std::string)pointingDevice {
+    const std::string d = _emu->with_machine([](Machine& m) { return m.options().pointing_device; });
+    return d == "none" ? std::string() : d;
+}
+
 // Restart the emulator as the profile's model when it is another one:
 // 0 = the same model, 1 = switched, -1 = not possible (after an alert).
 - (int)switchModel:(const Profile&)p {
     // The same unit: the model and its variant (a profile that names none
     // means the model's first).
+    // A mouse is plugged in or out with the terminal off: that is a
+    // restart too.
     Profile want = p;
     want.normalize();
-    if (want.model == _modelName && want.variant == _app->variant().id) return 0;
+    if (want.model == _modelName && want.variant == _app->variant().id &&
+        want.pointing_device == [self pointingDevice])
+        return 0;
     const Model* model = [self profileModel:p what:"This connection"];
     if (!model) return -1;
     // The new terminal as the profile describes it, with its own
@@ -1412,6 +1561,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     TerminalOptions options = _emu->with_machine([](Machine& m) { return m.options(); });
     options.variant = want.variant;
     options.phosphor = want.phosphor;
+    options.pointing_device = want.pointing_device.empty() ? "none" : want.pointing_device;
     // A variant with its own firmware keeps its own (Model::storage_name).
     const std::string stored_as = model->storage_name(model->variant_named(want.variant));
     options.nvram_path = [self dirs].nvram_file(stored_as);
@@ -1523,15 +1673,23 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         // Another terminal type (model or variant): it needs its ROM images
         // and a restart; refused or not possible, the terminal stays and
         // the other changes apply. The CRT type of a monochrome unit
-        // changes at once.
-        if ((p.model != _modelName || p.variant != _app->variant().id) &&
+        // changes at once. A mouse plugged in or out restarts it too.
+        const bool newType = p.model != _modelName || p.variant != _app->variant().id;
+        const bool newPointer = p.pointing_device != [self pointingDevice];
+        if ((newType || newPointer) &&
             (![self profileModel:p what:"This connection"] ||
-             !ask(_win, "Change the terminal type to IBM " + p.variant + "?",
-                  "The terminal restarts and reconnects.", "Restart",
-                  "Keep the IBM " + _app->variant().id, NSAlertStyleWarning))) {
+             !(newType ? ask(_win, "Change the terminal type to IBM " + p.variant + "?",
+                             "The terminal restarts and reconnects.", "Restart",
+                             "Keep the IBM " + _app->variant().id, NSAlertStyleWarning)
+                       : ask(_win,
+                             p.pointing_device.empty() ? "Unplug the terminal's mouse?"
+                                                       : "Plug a mouse into the terminal?",
+                             "The terminal restarts and reconnects.", "Restart", "Cancel",
+                             NSAlertStyleWarning)))) {
             p.model = old.model;
             p.variant = old.variant;
             p.phosphor = old.phosphor;
+            p.pointing_device = old.pointing_device;
             p.normalize();
         }
         Profile same_terminal = old;
@@ -1539,6 +1697,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         same_terminal.variant = p.variant;
         same_terminal.phosphor = p.phosphor;
         same_terminal.crt = p.crt;
+        same_terminal.pointing_device = p.pointing_device;
         // Printer settings only change how the output tray shows printouts.
         bool printer_changed = false;
         for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
@@ -1552,6 +1711,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             p.model = old.model;
             p.variant = old.variant;
             p.phosphor = old.phosphor;
+            p.pointing_device = old.pointing_device;
         }
         bool rebuilt = false;
         if (![self applyTerminalSettings:p rebuilt:rebuilt]) p.phosphor = _app->config().terminal.phosphor;
