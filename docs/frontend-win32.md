@@ -514,8 +514,9 @@ at start and when it changes (`WM_SETTINGCHANGE` "ImmersiveColorSet",
 the dialogs' part are in `win32_dark.*`. Dark, with documented calls:
 
 - the title bar dark (`DwmSetWindowAttribute`,
-  `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 and 11; looked up at run
-  time, so earlier Windows keeps its title bar);
+  `DWMWA_USE_IMMERSIVE_DARK_MODE`, 20 from Windows 10 20H1; looked up at
+  run time; on 1809 to 1909, which refuse 20, the same switch is the
+  undocumented attribute 19);
 - the toolbar on the bars' dark grey, its hot and pressed buttons and its
   text custom-drawn (`NM_CUSTOMDRAW`: the background filled at
   `CDDS_PREERASE` and `CDDS_PREPAINT`, the items with
@@ -558,12 +559,16 @@ where it exists, so that a Windows without it is left as it was:
   procedure), and a dialog inside one (the profile editor's session page):
   the dark title bar; the background and the fields' colours from
   `WM_CTLCOLOR*`; push buttons, list boxes and list views with the
-  `DarkMode_Explorer` theme, edit and combo boxes with `DarkMode_CFD`, a
-  list view's header with `DarkMode_ItemsView`. What those themes leave
+  `DarkMode_Explorer` theme, edit and combo boxes with `DarkMode_CFD` (a
+  combo box's drop-down list, a window of the desktop rather than of the
+  dialog, found through `GetComboBoxInfo`, with `DarkMode_Explorer`), a
+  list view's header with `DarkMode_ItemsView` and its text made light
+  through the header's `NM_CUSTOMDRAW`. What those themes leave
   light is drawn by em34xxw: check boxes, radio buttons and group boxes
   (subclassed; a themed button draws its text black whatever
   `WM_CTLCOLORSTATIC` says), the tab control (subclassed; no dark theme
-  has tabs), a disabled push button (`NM_CUSTOMDRAW`: the theme dims its
+  has tabs; these and the check boxes drawn in a buffer, `BeginBufferedPaint`,
+  and again only when their state changes), a disabled push button (`NM_CUSTOMDRAW`: the theme dims its
   text so little that it reads as enabled), the sunken border of a list
   box or list view (after `WM_NCPAINT`), and the owner-drawn terminal
   list of the profile editor. A tab's page loses the tab texture
@@ -572,10 +577,13 @@ where it exists, so that a Windows without it is left as it was:
 
 Message boxes, tooltips, the system's own dialogs (open file, print) and
 the output tray's preview of the paper stay light. High contrast is
-never dark here: its own colours apply. Before Windows 10 1607 (build
-14393), which brought the app mode, em34xxw does not read the setting at
-all (`VerifyVersionInfoW`; the manifest declares Windows 10, so the real
-version is seen) and stays light, whatever the registry holds.
+never dark here: its own colours apply. Before Windows 10 1809 (build
+17763) em34xxw does not read the setting at all: 1607 brought the app mode,
+but the controls' dark themes and the menus' ordinals came with 1809, and
+dark bars and dialogs among light buttons, menus and title bar would be a
+patchwork. It stays light there (`VerifyVersionInfoW`; the manifest
+declares Windows 10, so the real version is seen), whatever the registry
+holds.
 
 ## File association
 

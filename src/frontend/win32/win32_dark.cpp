@@ -31,9 +31,12 @@ bool windows10_build_at_least(DWORD build) {
     return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_BUILDNUMBER, mask) != FALSE;
 }
 
-// Windows 10 1607 (build 14393) and later. The manifest declares Windows 10,
-// so VerifyVersionInfo sees the real version.
-bool dark_mode_supported() { return windows10_build_at_least(14393); }
+// Windows 10 1809 (build 17763) and later: the app mode came with 1607,
+// but the dark themes of the controls (DarkMode_*) and the menus' ordinals
+// came with 1809; dark before it would be a patchwork of dark bars and
+// light buttons, menus and title bar. The manifest declares Windows 10, so
+// VerifyVersionInfo sees the real version.
+bool dark_mode_supported() { return windows10_build_at_least(17763); }
 
 bool dark_mode_enabled() {
     HIGHCONTRASTW hc;
@@ -48,8 +51,9 @@ bool dark_mode_enabled() {
     return light == 0;
 }
 
-// DWMWA_USE_IMMERSIVE_DARK_MODE is 20. Looked up at run time: dwmapi is not
-// linked, and earlier Windows refuses the attribute.
+// DWMWA_USE_IMMERSIVE_DARK_MODE is 20 from Windows 10 20H1 (build 19041);
+// 1809 to 1909 know the same switch as attribute 19 (undocumented), tried
+// when 20 is refused. Looked up at run time: dwmapi is not linked.
 void dark_title_bar(HWND h, bool dark) {
     using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     static const Fn set = [] {
@@ -59,7 +63,7 @@ void dark_title_bar(HWND h, bool dark) {
     }();
     if (!set) return;
     const BOOL on = dark ? TRUE : FALSE;
-    set(h, 20, &on, sizeof on);
+    if (FAILED(set(h, 20, &on, sizeof on))) set(h, 19, &on, sizeof on);
 }
 
 // Windows documents no way to make a pop-up menu dark; its own programs,
@@ -79,6 +83,10 @@ void dark_menus(bool dark) {
         reinterpret_cast<SetMode>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(135))));
     static const auto flush = reinterpret_cast<Flush>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(136))));
     if (!set_mode || !flush) return;
+    // Never called while the app mode has only been light: nothing to undo.
+    static bool used = false;
+    if (!dark && !used) return;
+    used = true;
     set_mode(dark ? 2 : 0);   // ForceDark : Default
     flush();
 }
@@ -308,21 +316,43 @@ LRESULT CALLBACK dark_control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
     case WM_PRINTCLIENT: {
         PAINTSTRUCT ps;
         HDC dc = msg == WM_PAINT ? BeginPaint(h, &ps) : reinterpret_cast<HDC>(wp);
-        if (tabs) paint_tabs(h, dc);
-        else if (button_type(h) == BS_GROUPBOX) paint_group(h, dc);
-        else paint_check(h, dc);
+        const bool group = !tabs && button_type(h) == BS_GROUPBOX;
+        // Check boxes, radio buttons and tabs fill their whole client area:
+        // drawn in a buffer, so a repaint does not flicker. A group box
+        // leaves its inside alone and is drawn straight.
+        static const HRESULT buffers = BufferedPaintInit();
+        HDC mem = nullptr;
+        HPAINTBUFFER buf = nullptr;
+        if (!group && SUCCEEDED(buffers)) {
+            RECT c;
+            GetClientRect(h, &c);
+            buf = BeginBufferedPaint(dc, &c, BPBF_COMPATIBLEBITMAP, nullptr, &mem);
+        }
+        HDC target = buf ? mem : dc;
+        if (tabs) paint_tabs(h, target);
+        else if (group) paint_group(h, target);
+        else paint_check(h, target);
+        if (buf) EndBufferedPaint(buf, TRUE);
         if (msg == WM_PAINT) EndPaint(h, &ps);
         return 0;
+    }
+    case WM_MOUSEMOVE:
+    case WM_MOUSELEAVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP: {
+        // Drawn again only when what is drawn changes (hot, pushed,
+        // checked); the tabs draw no hot state.
+        if (tabs) return DefSubclassProc(h, msg, wp, lp);
+        const LRESULT before = SendMessageW(h, BM_GETSTATE, 0, 0);
+        const LRESULT r = DefSubclassProc(h, msg, wp, lp);
+        if (SendMessageW(h, BM_GETSTATE, 0, 0) != before) InvalidateRect(h, nullptr, FALSE);
+        return r;
     }
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
     case WM_ENABLE:
     case WM_SETTEXT:
     case WM_UPDATEUISTATE:
-    case WM_MOUSEMOVE:
-    case WM_MOUSELEAVE:
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
     case BM_SETCHECK:
     case BM_SETSTATE:
     case TCM_SETCURSEL: {
@@ -334,15 +364,32 @@ LRESULT CALLBACK dark_control_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_
     }
 }
 
-// The sunken border of a list box or list view is drawn light whatever
-// its theme: painted over in the divider colour after Windows draws it.
-LRESULT CALLBACK dark_border_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
+bool has_border(HWND h) {
+    return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) || (GetWindowLongPtrW(h, GWL_STYLE) & WS_BORDER);
+}
+
+// A list box or list view while dark: its sunken border is drawn light
+// whatever its theme, painted over in the divider colour after Windows
+// draws it; and a list view's header, under DarkMode_ItemsView, has a dark
+// background but black text, given the light text through the header's
+// NM_CUSTOMDRAW (which the header sends to the list view).
+LRESULT CALLBACK dark_list_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR) {
     if (msg == WM_NCDESTROY) {
-        RemoveWindowSubclass(h, dark_border_proc, id);
+        RemoveWindowSubclass(h, dark_list_proc, id);
         return DefSubclassProc(h, msg, wp, lp);
     }
+    if (msg == WM_NOTIFY && dialog_is_dark(h)) {
+        NMCUSTOMDRAW* cd = reinterpret_cast<NMCUSTOMDRAW*>(lp);
+        if (cd && cd->hdr.code == NM_CUSTOMDRAW && class_is(cd->hdr.hwndFrom, WC_HEADERW)) {
+            if (cd->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (cd->dwDrawStage == CDDS_ITEMPREPAINT) {
+                SetTextColor(cd->hdc, kDarkText);
+                return CDRF_DODEFAULT;
+            }
+        }
+    }
     const LRESULT r = DefSubclassProc(h, msg, wp, lp);
-    if (msg == WM_NCPAINT && dialog_is_dark(h)) {
+    if (msg == WM_NCPAINT && dialog_is_dark(h) && has_border(h)) {
         const LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
         const int edge = (ex & WS_EX_CLIENTEDGE) ? GetSystemMetrics(SM_CXEDGE) : 1;
         RECT w;
@@ -361,10 +408,6 @@ LRESULT CALLBACK dark_border_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_P
         }
     }
     return r;
-}
-
-bool has_border(HWND h) {
-    return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_CLIENTEDGE) || (GetWindowLongPtrW(h, GWL_STYLE) & WS_BORDER);
 }
 
 // A disabled push button: Windows' dark theme dims its text so little that
@@ -396,14 +439,23 @@ void style_control(HWND h, bool dark) {
         } else if (type != BS_OWNERDRAW) {
             SetWindowTheme(h, dark ? L"DarkMode_Explorer" : light, nullptr);
         }
-    } else if (class_is(h, L"Edit") || class_is(h, L"ComboBox")) {
+    } else if (class_is(h, L"Edit")) {
         SetWindowTheme(h, dark ? L"DarkMode_CFD" : light, nullptr);
-    } else if (class_is(h, L"ListBox") || class_is(h, L"ComboLBox")) {
+    } else if (class_is(h, L"ComboBox")) {
+        SetWindowTheme(h, dark ? L"DarkMode_CFD" : light, nullptr);
+        // Its drop-down list is a window of the desktop, not of the dialog:
+        // found through the combo box (its colours come with
+        // WM_CTLCOLORLISTBOX to the dialog; its scroll bar needs the theme).
+        COMBOBOXINFO ci;
+        ZeroMemory(&ci, sizeof ci);
+        ci.cbSize = sizeof ci;
+        if (GetComboBoxInfo(h, &ci) && ci.hwndList) SetWindowTheme(ci.hwndList, dark ? L"DarkMode_Explorer" : light, nullptr);
+    } else if (class_is(h, L"ListBox")) {
         SetWindowTheme(h, dark ? L"DarkMode_Explorer" : light, nullptr);
-        if (has_border(h)) SetWindowSubclass(h, dark_border_proc, kSubclassId, 0);
+        if (has_border(h)) SetWindowSubclass(h, dark_list_proc, kSubclassId, 0);
     } else if (class_is(h, WC_LISTVIEWW)) {
         SetWindowTheme(h, dark ? L"DarkMode_Explorer" : light, nullptr);
-        if (has_border(h)) SetWindowSubclass(h, dark_border_proc, kSubclassId, 0);
+        SetWindowSubclass(h, dark_list_proc, kSubclassId, 0);
         const COLORREF back = dark ? kDarkField : GetSysColor(COLOR_WINDOW);
         ListView_SetBkColor(h, back);
         ListView_SetTextBkColor(h, back);

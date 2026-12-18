@@ -30,7 +30,8 @@ void fill(HDC dc, const RECT& r, COLORREF c);
 
 // Whether this Windows is build `build` of Windows 10 or later.
 bool windows10_build_at_least(DWORD build);
-// Whether this Windows has an app mode: Windows 10 1607 and later.
+// Whether em34xxw follows the app mode on this Windows: Windows 10 1809
+// and later (the app mode is older, the controls' dark themes are not).
 bool dark_mode_supported();
 // Whether Windows runs apps dark (Settings > Personalization > Colors);
 // never in high contrast.
@@ -38,8 +39,8 @@ bool dark_mode_enabled();
 // Both: what em34xxw follows.
 inline bool dark_now() { return dark_mode_supported() && dark_mode_enabled(); }
 
-// The title bar dark or light (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 10
-// 20H1 and 11; refused, and nothing changes, before).
+// The title bar dark or light (DWMWA_USE_IMMERSIVE_DARK_MODE: 20 from
+// Windows 10 20H1, 19 on 1809 to 1909).
 void dark_title_bar(HWND h, bool dark);
 // The pop-up menus of the process dark or light (Windows 10 1809 and later).
 void dark_menus(bool dark);
