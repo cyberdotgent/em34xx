@@ -8,6 +8,9 @@
 #include "frontend/win32/win32_dialogs.hpp"
 #include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
+#include "machine/clipboard_paste.hpp"
+#include "frontend/screen_copy.hpp"
+#include <cstring>
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -51,6 +54,7 @@ constexpr UINT WM_DPICHANGED = 0x02E0;
 
 constexpr UINT_PTR kTimerRaster = 1;
 constexpr UINT_PTR kTimerStatus = 2;
+constexpr UINT_PTR kTimerPaste = 3;
 constexpr auto kMinRasterInterval = std::chrono::milliseconds(15);
 
 const wchar_t kWindowClass[] = L"em34xxw.Terminal";
@@ -271,8 +275,10 @@ private:
 
     void key(UINT msg, WPARAM wp, LPARAM lp);
     void release_keys();
-    // The terminal's own pointing device, when one is plugged in (--mouse):
-    // its pointer follows the host's while that is over the picture
+    // The mouse selects text, unless the profile plugs a mouse into the
+    // terminal (Profile::pointing_device; docs/frontend-win32.md, "Mouse").
+    // Then the host's mouse is that mouse, Shift+drag selects text and
+    // Shift+right click opens the menu. The terminal's pointer follows the host's while that is over the picture
     // (PointerSink::pointer_at; the mouse still sends relative movement),
     // and is parked when the host's leaves it. A press outside the picture
     // is not passed on; a release always is. Double clicks arrive as two
@@ -281,6 +287,14 @@ private:
     void mouse_button(unsigned bit, bool down, LPARAM lp);
     void mouse_left();
     bool raster_point(int x, int y, double& fx, double& fy) const;
+    bool terminal_mouse();
+    void paste_clipboard();
+    void copy_screen(bool entire);
+    void select_all_text();
+    ScreenArea selection_area() const;
+    void clear_selection();
+    void cancel_paste();
+    void paste_next();
     void terminal_key(const char* function);
 
     void command(int id);
@@ -349,6 +363,7 @@ private:
     UINT dpi_ = 96;
 
     Framebuffer fb_;
+    ScreenSelection selection_;
     CrtRenderer crt_;
     // Screen burn-in: the one tube of the application (present/burn_in.hpp).
     TubeWear tube_;
@@ -373,6 +388,7 @@ private:
     std::atomic<bool> quit_{false};
 
     std::set<uint32_t> held_;   // HID usages held, sent to the terminal
+    bool paste_active_ = false;
 
     std::mutex text_mu_;
     std::string title_, status_note_;
@@ -732,7 +748,10 @@ void Win32Frontend::render_now() {
     HWND h = hwnd_.load();
     dirty_ = false;
     last_raster_ = steady::now();
-    emu_->with_machine([&](Machine& m) { render_presented(m, fb_); });
+    emu_->with_machine([&](Machine& m) {
+        render_presented(m, fb_);
+        if (selection_.active() && !selection_.matches(m.screen_text())) clear_selection();
+    });
     const RECT d = display_rect();
     const int dw = std::max(1, int(d.right - d.left)), dh = std::max(1, int(d.bottom - d.top));
     int out_w = 1, out_h = 1;
@@ -784,11 +803,20 @@ void Win32Frontend::paint() {
     } else {
         FillRect(dc, &d, black);
     }
+    if (selection_.active()) {
+        const auto a = selection_.highlight(selection_area());
+        RECT sel{LONG(a.x), LONG(a.y), LONG(a.x + a.w + 0.5), LONG(a.y + a.h + 0.5)};
+        InvertRect(dc, &sel);
+    }
     EndPaint(h, &ps);
 }
 
 // ---------------------------------------------------------------------------
 // Mouse
+
+bool Win32Frontend::terminal_mouse() {
+    return emu_->with_machine([](Machine& m) { return m.pointer() != nullptr; });
+}
 
 // A client-area point as fractions of the display raster: the picture is
 // drawn at img_rect_ (img_w_ x img_h_ pixels), the raster inside the tube's
@@ -855,6 +883,19 @@ void Win32Frontend::mouse_button(unsigned bit, bool down, LPARAM lp) {
 void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     if (down && (lp & (LPARAM(1) << 30))) return;   // host auto-repeat: the terminal does its own
+    // Handle Paste here, not in the accelerator table: only the terminal
+    // receives it, and the auto-repeat check above prevents restarting paste.
+    if (down && (wp == 'C' || wp == 'A') && GetKeyState(VK_CONTROL) < 0 &&
+        GetKeyState(VK_SHIFT) < 0 && GetKeyState(VK_MENU) >= 0) {
+        if (wp == 'C') copy_screen(false);
+        else select_all_text();
+        return;
+    }
+    if (down && wp == 'V' && GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_SHIFT) < 0 &&
+        GetKeyState(VK_MENU) >= 0) {
+        paste_clipboard();
+        return;
+    }
     // AltGr arrives as a fake Left Ctrl followed by Right Alt with the same
     // time stamp: drop the fake Ctrl.
     if (down && wp == VK_CONTROL && !(lp & (LPARAM(1) << 24))) {
@@ -866,6 +907,8 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
     const uint32_t hid = hid_from_key_message(wp, lp);
     if (!hid) return;
     if (down) {
+        cancel_paste();
+        if (!host_modifier_bit(hid)) clear_selection();
         if (!held_.insert(hid).second) return;
     } else if (!held_.erase(hid)) {
         return;   // never sent down (AltGr's fake Ctrl, a key pressed before focus)
@@ -878,6 +921,7 @@ void Win32Frontend::key(UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 void Win32Frontend::release_keys() {
+    cancel_paste();
     if (held_.empty()) return;
     const std::set<uint32_t> held = held_;
     held_.clear();
@@ -886,10 +930,122 @@ void Win32Frontend::release_keys() {
             HostKeyEvent ev;
             ev.hid_usage = hid;
             ev.pressed = false;
+            ev.cancel_tap = true;
             ev.name = host_key_name(hid);
             m.key_event(ev);
         }
     });
+}
+
+// Copy bounded UTF-16 data while the clipboard is open. Release both
+// handles before starting the timer or presenting an error.
+static std::optional<std::wstring> clipboard_text(HWND owner) {
+    if (!OpenClipboard(owner)) return std::nullopt;
+    struct ClipboardAccess {
+        HANDLE locked = nullptr;
+        ~ClipboardAccess() {
+            if (locked) GlobalUnlock(locked);
+            CloseClipboard();
+        }
+    } access;
+    HANDLE data = GetClipboardData(CF_UNICODETEXT);
+    if (!data) return std::nullopt;
+    const auto* chars = static_cast<const wchar_t*>(GlobalLock(data));
+    if (!chars) return std::nullopt;
+    access.locked = data;
+    const auto count = GlobalSize(data) / sizeof(wchar_t);
+    const auto* end = std::find(chars, chars + count, L'\0');
+    if (end == chars + count) return std::nullopt;
+    return std::wstring(chars, end);
+}
+
+ScreenArea Win32Frontend::selection_area() const {
+    return text_area(fb_, {double(img_rect_.left), double(img_rect_.top),
+                           double(img_rect_.right - img_rect_.left), double(img_rect_.bottom - img_rect_.top)});
+}
+
+void Win32Frontend::clear_selection() {
+    if (!selection_.active()) return;
+    selection_.clear();
+    RECT d = display_rect();
+    InvalidateRect(hwnd_.load(), &d, FALSE);
+}
+
+void Win32Frontend::select_all_text() {
+    release_keys();
+    const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+    const bool ok = selection_.select_all(snapshot);
+    RECT d = display_rect();
+    InvalidateRect(hwnd_.load(), &d, FALSE);
+    if (!ok) error_box(hwnd_.load(), "Screen text is unavailable.");
+}
+
+void Win32Frontend::copy_screen(bool entire) {
+    release_keys();
+    const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+    const auto text = screen_copy_text(snapshot, entire ? nullptr : &selection_);
+    HWND h = hwnd_.load();
+    if (!text) { error_box(h, "Screen text is unavailable."); return; }
+    // CF_UNICODETEXT uses CRLF and a NUL terminator.
+    std::string lines;
+    for (char c : *text) {
+        if (c == '\n') lines += '\r';
+        lines += c;
+    }
+    const auto wide = widen(lines);
+    const size_t bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!data) { error_box(h, "Cannot allocate clipboard text."); return; }
+    void* dest = GlobalLock(data);
+    if (!dest) { GlobalFree(data); error_box(h, "Cannot lock clipboard text."); return; }
+    std::memcpy(dest, wide.c_str(), bytes);
+    GlobalUnlock(data);
+    if (!OpenClipboard(h)) { GlobalFree(data); error_box(h, "Cannot open clipboard."); return; }
+    const bool ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, data);
+    CloseClipboard();
+    if (!ok) { GlobalFree(data); error_box(h, "Cannot copy screen text."); }
+}
+
+void Win32Frontend::paste_clipboard() {
+    clear_selection();
+    release_keys();
+    HWND h = hwnd_.load();
+    const auto text = clipboard_text(h);
+    if (!text) return;
+    ClipboardPaste queue;
+    if (!queue.start(std::wstring_view(*text))) {
+        error_box(h, kClipboardPasteError);
+        return;
+    }
+    SetFocus(h);
+    if (queue.empty()) return;
+    if (!emu_->with_machine([&](Machine& m) { return m.start_paste(std::move(queue)); })) {
+        error_box(h, kClipboardPasteStopped);
+        return;
+    }
+    paste_active_ = true;
+    if (!SetTimer(h, kTimerPaste, kClipboardPasteIntervalMs, nullptr)) {
+        cancel_paste();
+        error_box(h, "Cannot start the clipboard paste status timer.");
+    }
+}
+
+void Win32Frontend::cancel_paste() {
+    if (HWND h = hwnd_.load()) KillTimer(h, kTimerPaste);
+    if (paste_active_ && emu_) emu_->with_machine([](Machine& m) { m.cancel_paste(); });
+    paste_active_ = false;
+}
+
+void Win32Frontend::paste_next() {
+    if (GetFocus() != hwnd_.load() || GetForegroundWindow() != hwnd_.load()) {
+        cancel_paste();
+        return;
+    }
+    const auto status = emu_->with_machine([](Machine& m) { return m.paste_status(); });
+    if (status == PasteStatus::Running) return;
+    if (HWND h = hwnd_.load()) KillTimer(h, kTimerPaste);
+    paste_active_ = false;
+    if (status == PasteStatus::Failed) error_box(hwnd_.load(), kClipboardPasteStopped);
 }
 
 void Win32Frontend::terminal_key(const char* function) {
@@ -1530,6 +1686,7 @@ void Win32Frontend::replace_tube() {
 }
 
 void Win32Frontend::command(int id) {
+    cancel_paste();
     HWND h = hwnd_.load();
     switch (id) {
     case ID_FILE_PROFILES: {
@@ -1544,6 +1701,10 @@ void Win32Frontend::command(int id) {
     case ID_FILE_SAVE_AS: save_current(true); break;
     case ID_FILE_DISCONNECT: toggle_connection(); break;
     case ID_FILE_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
+    case ID_EDIT_COPY: copy_screen(false); break;
+    case ID_EDIT_COPY_SCREEN: copy_screen(true); break;
+    case ID_EDIT_SELECT_ALL: select_all_text(); break;
+    case ID_EDIT_PASTE: paste_clipboard(); break;
     case ID_EDIT_KEYMAP: edit_keymap(); break;
     case ID_EDIT_SETTINGS: edit_settings(); break;
     case ID_VIEW_ZOOM_100:
@@ -1639,7 +1800,9 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         schedule_render();
         return 0;
     case WM_TIMER:
-        if (wp == kTimerRaster) {
+        if (wp == kTimerPaste) {
+            paste_next();
+        } else if (wp == kTimerRaster) {
             KillTimer(hwnd, kTimerRaster);
             raster_timer_ = false;
             schedule_render();
@@ -1686,6 +1849,92 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         cur_.modified = false;   // asked to end: no questions
         DestroyWindow(hwnd);
         return 0;
+    case WM_LBUTTONDOWN: {
+        SetFocus(hwnd);
+        if (terminal_mouse() && !(wp & MK_SHIFT)) {
+            mouse_button(1u, true, lp);
+            return 0;
+        }
+        release_keys();
+        const auto snapshot = emu_->with_machine([](Machine& m) { return m.screen_text(); });
+        if (selection_.begin(snapshot, selection_area(), short(LOWORD(lp)), short(HIWORD(lp))))
+            SetCapture(hwnd);
+        RECT d = display_rect();
+        InvalidateRect(hwnd, &d, FALSE);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (selection_.dragging()) {
+            selection_.drag(selection_area(), short(LOWORD(lp)), short(HIWORD(lp)));
+            RECT d = display_rect();
+            InvalidateRect(hwnd, &d, FALSE);
+            return 0;
+        }
+        mouse_move(lp);
+        return 0;
+    case WM_LBUTTONUP:
+        if (selection_.dragging()) {
+            selection_.drag(selection_area(), short(LOWORD(lp)), short(HIWORD(lp)));
+            selection_.finish();
+            RECT d = display_rect();
+            InvalidateRect(hwnd, &d, FALSE);
+            if (GetCapture() == hwnd && !mouse_buttons_) ReleaseCapture();
+            return 0;
+        }
+        mouse_button(1u, false, lp);
+        return 0;
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP: {
+        const bool down = msg == WM_RBUTTONDOWN;
+        if (down ? terminal_mouse() && !(wp & MK_SHIFT) : (mouse_buttons_ & 2u) != 0) {
+            mouse_button(2u, down, lp);
+            return 0;
+        }
+        break;   // DefWindowProc: WM_CONTEXTMENU on the release
+    }
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+        if (msg == WM_MBUTTONDOWN && !terminal_mouse()) return 0;
+        mouse_button(4u, msg == WM_MBUTTONDOWN, lp);
+        return 0;
+    case WM_MOUSELEAVE:
+        tracking_leave_ = false;
+        mouse_left();
+        return 0;
+    case WM_CAPTURECHANGED:
+        selection_.finish();
+        // Capture taken away with buttons still down (a dialog, Alt+Tab):
+        // the terminal must not keep them pressed.
+        if (mouse_buttons_ && reinterpret_cast<HWND>(lp) != hwnd_.load()) {
+            mouse_buttons_ = 0;
+            emu_->with_machine([&](Machine& m) {
+                if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
+            });
+        }
+        return 0;
+    case WM_CONTEXTMENU: {
+        // Only the terminal display, not its toolbar or status bar.
+        // Keyboard context-menu keys belong to the emulated terminal.
+        if (reinterpret_cast<HWND>(wp) != hwnd || lp == LPARAM(-1)) break;
+        POINT at{short(LOWORD(lp)), short(HIWORD(lp))};
+        POINT client = at;
+        ScreenToClient(hwnd, &client);
+        const RECT d = display_rect();
+        if (!PtInRect(&d, client)) break;
+        release_keys();
+        HMENU popup = CreatePopupMenu();
+        if (!popup) return 0;
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY, L"&Copy\tCtrl+Shift+C");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_PASTE, L"&Paste\tCtrl+Shift+V");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_SCREEN, L"Copy &Screen");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_SELECT_ALL, L"Select &All\tCtrl+Shift+A");
+        const UINT chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                                           at.x, at.y, 0, hwnd, nullptr);
+        DestroyMenu(popup);
+        if (chosen) command(int(chosen));
+        return 0;
+    }
     case WM_KEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYDOWN:
@@ -1705,35 +1954,6 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_KILLFOCUS:
         release_keys();
-        return 0;
-    case WM_MOUSEMOVE:
-        mouse_move(lp);
-        return 0;
-    case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP:
-        mouse_button(1u, msg == WM_LBUTTONDOWN, lp);
-        return 0;
-    case WM_RBUTTONDOWN:
-    case WM_RBUTTONUP:
-        mouse_button(2u, msg == WM_RBUTTONDOWN, lp);
-        return 0;
-    case WM_MBUTTONDOWN:
-    case WM_MBUTTONUP:
-        mouse_button(4u, msg == WM_MBUTTONDOWN, lp);
-        return 0;
-    case WM_MOUSELEAVE:
-        tracking_leave_ = false;
-        mouse_left();
-        return 0;
-    case WM_CAPTURECHANGED:
-        // Capture taken away with buttons still down (a dialog, Alt+Tab):
-        // the terminal must not keep them pressed.
-        if (mouse_buttons_ && reinterpret_cast<HWND>(lp) != hwnd_.load()) {
-            mouse_buttons_ = 0;
-            emu_->with_machine([&](Machine& m) {
-                if (PointerSink* p = m.pointer()) p->pointer_event(0, 0, 0);
-            });
-        }
         return 0;
     case WM_ACTIVATE:
         if (LOWORD(wp) == WA_INACTIVE) release_keys();
@@ -1773,6 +1993,9 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     }
+    case WM_ENTERMENULOOP:
+        cancel_paste();
+        return 0;
     case WM_INITMENUPOPUP: {
         HMENU m = reinterpret_cast<HMENU>(wp);
         const UINT active = cur_.active ? MF_ENABLED : MF_GRAYED;
@@ -1824,6 +2047,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         trust_->close();
         KillTimer(hwnd, kTimerStatus);
         KillTimer(hwnd, kTimerRaster);
+        cancel_paste();
         hwnd_.store(nullptr);
         PostQuitMessage(0);
         return 0;

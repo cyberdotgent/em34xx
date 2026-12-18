@@ -1022,7 +1022,7 @@ void HostKeymapEngine::release_stroke(const TerminalStroke& s, bool pass_mod, co
     sync_mods(emit);
 }
 
-bool HostKeymapEngine::host_key(KeyboardType type, uint32_t hid, bool pressed, const Emit& emit) {
+bool HostKeymapEngine::host_key(KeyboardType type, uint32_t hid, bool pressed, const Emit& emit, bool cancel_tap) {
     const uint8_t bit = host_modifier_bit(hid);
     if (!pressed) {
         host_mods_ = uint8_t(host_mods_ & ~bit);
@@ -1033,8 +1033,8 @@ bool HostKeymapEngine::host_key(KeyboardType type, uint32_t hid, bool pressed, c
         if (d.stroke.code == 0) return true;
         if (d.tap) {
             TN_LOG("input", Debug, "keymap: HID %02X up, tap %s", hid,
-                   d.consumed ? "cancelled (another key was pressed meanwhile)" : "-> sending set-3 key");
-            if (!d.consumed) {
+                   (d.consumed || cancel_tap) ? "cancelled" : "-> sending set-3 key");
+            if (!d.consumed && !cancel_tap) {
                 press_stroke(d.stroke, false, emit);
                 release_stroke(d.stroke, false, emit);
             }

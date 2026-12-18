@@ -419,8 +419,8 @@ int main(int argc, char** argv) {
     std::function<void()> after;   // checks once the program has ended
 
     if (scenario == "first-start") {
-        // No ROM images: the ROM manager opens before any window and says one
-        // model's images are needed; closing it with none ends the program.
+        // No ROM images: the ROM manager opens before any window and says
+        // none were found; closing it with none ends the program.
         want_exit = 1;
         steps = {
             {"ROM dialog at first start",
@@ -429,8 +429,8 @@ int main(int argc, char** argv) {
                  if (!d) return false;
                  bool says = false;
                  for (QLabel* l : d->findChildren<QLabel*>())
-                     says = says || l->text().contains(QStringLiteral("No terminal can run yet"));
-                 if (!says) fail("the first-start ROM dialog does not ask for one model's images");
+                     says = says || l->text().contains(QStringLiteral("No ROM images found"));
+                 if (!says) fail("the first-start ROM dialog does not say that no ROM images were found");
                  shot(d, "first-start-roms");
                  return click(d, "Close");
              }},
@@ -832,6 +832,14 @@ int main(int argc, char** argv) {
                      if (list->item(i)->text() == QStringLiteral("Mainframe")) list->setCurrentRow(i);
                  return click(d, "Connect");
              }},
+            // A first boot with an empty battery-backed RAM: POST stops at its
+            // setup check (test 10) until Reset (docs/bringup-3483.md).
+            {"POST reaches its setup check", wait_ms(15000), 30000},
+            {"Reset continues",
+             [] {
+                 shot(main_window(), "tn3270-post");
+                 return toolbar("Reset");
+             }},
             {"one session, connected, plain telnet",
              [connected] {
                  if (!connected()) return false;
@@ -842,14 +850,6 @@ int main(int argc, char** argv) {
              },
              90000},
             {"the host's screen is written", [] { return host.connections() == 1 && host.received(1, {0xFF, 0xFA, 24, 0}); }},
-            // A first boot with an empty battery-backed RAM: POST stops at its
-            // setup check (test 10) until Reset (docs/bringup-3483.md).
-            {"POST reaches its setup check", wait_ms(15000), 30000},
-            {"Reset continues",
-             [] {
-                 shot(main_window(), "tn3270-post");
-                 return toolbar("Reset");
-             }},
             {"the controller writes the host's screen", wait_ms(20000), 40000},
             {"the screen before typing",
              [] {

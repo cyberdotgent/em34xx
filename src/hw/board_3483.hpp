@@ -147,6 +147,7 @@ public:
     std::string describe() const override;
 
     void render(Framebuffer& fb) override;
+    ScreenText screen_text() const override;
     void draw(Framebuffer& fb);   // the raster at one pixel per dot
     uint64_t animation_phase() const override { return board_.frame_count_ / 32; }
 

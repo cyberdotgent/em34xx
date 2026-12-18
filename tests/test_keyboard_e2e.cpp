@@ -10,6 +10,8 @@
 #include "host/twinax/wsc/keyboard_map.hpp"
 #include "input/host_keymap.hpp"
 #include "input/set3_keyboard.hpp"
+#include "machine/clipboard_paste.hpp"
+#include "ebcdic/codepage.hpp"
 
 #include <doctest/doctest.h>
 
@@ -273,4 +275,42 @@ TEST_CASE("122-key end to end: Esc is Attn, Shift+Esc Sys Req, also under Caps L
     CHECK_FALSE(c.km.caps_lock());
     a = c.one({"Escape"});
     CHECK(a.kind == AK::Attn);
+}
+
+// The terminal stand-in above uses the documented/observed cable codes;
+// the December 8 live 3477-FC capture independently confirmed the
+// punctuation positions, shift states, and controller EBCDIC values.
+// This is not a ROM execution test and does not test display glyph decoding.
+TEST_CASE("122-key paste: supported characters reach the controller as CCSID 37") {
+    Chain c;
+    const auto* cp = ebcdic::CodePage::find("37");
+    REQUIRE(cp != nullptr);
+    std::string text;
+    for (unsigned ch = 0x20; ch <= 0x7e; ++ch)
+        if (ch != '^') text += char(ch);
+    text += "if [ x != y ]";
+    ClipboardPaste queue;
+    REQUIRE(queue.start(std::string_view(text)));
+    for (unsigned char ch : text) {
+        CAPTURE(ch);
+        auto stroke = queue.next();
+        REQUIRE(stroke.has_value());
+        REQUIRE(c.kbd.paste_key(stroke->hid, stroke->shift));
+        while (c.kbd.has_output()) c.term.byte(c.kbd.read_output());
+        std::vector<OperatorAction> actions;
+        for (uint8_t scan : c.term.cable) {
+            OperatorAction a;
+            if (c.km.translate(scan, a)) actions.push_back(a);
+        }
+        c.term.cable.clear();
+        REQUIRE(actions.size() == 1);
+        CHECK(actions[0].kind == AK::Character);
+        uint8_t expected = 0;
+        REQUIRE(cp->from_unicode(ch, expected));
+        CHECK(actions[0].ebcdic == expected);
+        CHECK_FALSE(c.km.shift());
+    }
+    CHECK(queue.empty());
+    CHECK_FALSE(queue.start(std::string_view("ABC^DEF")));
+    CHECK(queue.empty());
 }

@@ -112,6 +112,7 @@ trigger a watchpoint on the mirror.
 | `twinax send dd/a ...` | Queue a message of frames (`data/address`, hex/decimal). Needs `--twinax-host script`. |
 | `twinax recv` | Show messages the terminal sent. |
 | `twinax print ADDR FILE` | Queue the SCS data in FILE for the printer station at ADDR of the local controller (`--twinax-host wsc --station ADDR:printer`). The terminal prints it on its parallel port (`--printer-pages`, docs/printing.md). |
+| `printer [ready\|paper-out\|offline\|error]` | Show or set the condition of the printer on the parallel port (`--printer-pages`, `--printer-tray`, `--printer-capture`). Not ready, it holds BUSY and asserts nERROR; out of paper it raises PE and goes off line; in error it stays selected. What the terminal makes of each is in docs/printing.md. |
 
 ## Scripting
 

@@ -6,6 +6,8 @@
 #include "hw/i80186_peripherals.hpp"
 #include "hw/terminal_colours.hpp"
 #include "machine/peripherals.hpp"
+#include "frontend/screen_copy.hpp"
+#include "tn3270/display_code.hpp"
 
 #include <doctest/doctest.h>
 
@@ -305,4 +307,73 @@ TEST_CASE("system sense: monitor sense lines on the 3483, a display ID on the 34
     CHECK((v3472 & 0x00E0) == 0x0040);   // 01x: display type 2
     CHECK((v3472 & 0x0F00) == 0);
     CHECK((v3472 & 0x0003) == 0x0003);
+}
+
+TEST_CASE("3270 clipboard uses CUT display codes, not EBCDIC") {
+    Rig r;
+    CHECK_FALSE(r.display.screen_text().valid());
+    r.mode_24x80();
+    const std::string expected = "Aa0 ![]^|{}\\;*";
+    for (unsigned c = 0; c < expected.size(); ++c) {
+        uint8_t code = 0;
+        REQUIRE(tn3270::display_code_for(uint8_t(expected[c]), code));
+        r.cell(0, c, code, 0);
+    }
+    r.bus.poke8(0x0A00, 0xB9); // status Z, never part of text
+    const auto s = r.display.screen_text();
+    REQUIRE(s.valid());
+    CHECK(s.cols == 80);
+    CHECK(s.rows == 24);
+    CHECK(s.raster_rows == 25);
+    CHECK(s.encoding == ScreenTextEncoding::Cut3270);
+    const auto copied = screen_copy_text(s);
+    REQUIRE(copied.has_value());
+    CHECK(copied->substr(0, expected.size()) == expected);
+    CHECK(copied->size() == 24 * 80 + 23);
+    CHECK(copied->find('Z') == std::string::npos);
+    r.w16(0x58110, 0);
+    CHECK_FALSE(r.display.screen_text().valid());
+}
+
+TEST_CASE("3270 clipboard masks wrapped nondisplay fields and inherited graphics") {
+    Rig r;
+    r.mode_24x80();
+    r.cell(23, 79, 0xCC, 0); // hidden field wraps to row zero
+    r.cell(0, 0, 0xA0, 0); // A: hidden
+    r.cell(0, 1, 0xA1, 0); // B: hidden
+    r.cell(0, 2, 0xE0, 0); // protected, visible field
+    r.cell(0, 3, 0xA2, 0); // C: visible
+    r.cell(0, 4, 0xC0, 1); // inherited GE set
+    r.cell(0, 5, 0xA3, 0); // D: graphics, not text
+    r.cell(0, 6, 0xC0, 0);
+    r.cell(0, 7, 0xA4, 1); // E: explicitly GE
+    r.cell(0, 8, 0xA5, 0); // F: visible
+    const auto s = r.display.screen_text();
+    const auto copied = screen_copy_text(s);
+    REQUIRE(copied.has_value());
+    CHECK(copied->substr(0, 9) == "   C    F");
+    ScreenSelection sel;
+    REQUIRE(sel.begin(s, ScreenArea{0, 0, 80, 25}, 0.5, 0.5));
+    sel.drag(ScreenArea{0, 0, 80, 25}, 1.5, 0.5);
+    sel.finish();
+    CHECK(screen_copy_text(s, &sel) == std::optional<std::string>("  "));
+}
+
+TEST_CASE("3270 clipboard follows non-linear screen row addresses") {
+    Rig r;
+    r.mode_24x80();
+    // Use the row list: row 0 at entry 36, row 1 at 61.
+    for (unsigned e = 0; e < 62; ++e)
+        r.bus.poke8(0x50108 + 4 * e, 0x80); // continue
+    r.bus.poke8(0x50108 + 4 * 36, 0x10);
+    r.bus.poke8(0x50508 + 4 * 36, 0); // 0x2000
+    r.bus.poke8(0x50108 + 4 * 61, 0x18);
+    r.bus.poke8(0x50508 + 4 * 61, 0); // 0x3000
+    r.bus.poke8(0x2000, 0xA0);
+    r.bus.poke8(0x3000, 0xA1);
+    r.w16(0x5801A, 0);
+    auto text = screen_copy_text(r.display.screen_text());
+    REQUIRE(text.has_value());
+    CHECK((*text)[0] == 'A');
+    CHECK((*text)[81] == 'B');
 }

@@ -122,6 +122,7 @@ private:
     bool cmd_screenshot(const std::vector<std::string>& a);
     bool cmd_burnin(const std::vector<std::string>& a);
     bool cmd_twinax(const std::vector<std::string>& a);
+    bool cmd_printer(const std::vector<std::string>& a);
     bool cmd_connect(const std::vector<std::string>& a);
     bool cmd_disconnect(const std::vector<std::string>& a);
     bool cmd_key(const std::vector<std::string>& a);

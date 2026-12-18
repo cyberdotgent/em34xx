@@ -9,6 +9,8 @@
 #include "frontend/qt/qt_output_tray.hpp"
 #include "frontend/qt/qt_keys.hpp"
 #include "frontend/qt/qt_util.hpp"
+#include "machine/clipboard_paste.hpp"
+#include "frontend/screen_copy.hpp"
 #include "input/host_keymap.hpp"
 #include "machine/emulator.hpp"
 #include "models/model.hpp"
@@ -23,6 +25,8 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QCloseEvent>
+#include <QClipboard>
+#include <QContextMenuEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -244,6 +248,7 @@ class ScreenWidget : public QWidget {
 public:
     // Ctrl+Shift chords that belong to the window's menus.
     std::function<bool(const QKeySequence&)> is_shortcut;
+    std::function<void()> paste_stopped;
 
     ScreenWidget(Emulator& emu, const CrtParams& crt, QWidget* parent)
         : QWidget(parent), emu_(emu), crt_params_(crt) {
@@ -253,6 +258,8 @@ public:
         setMinimumSize(320, 240);
         raster_timer_.setSingleShot(true);
         QObject::connect(&raster_timer_, &QTimer::timeout, this, [this] { fetch(); });
+        paste_timer_.setInterval(kClipboardPasteIntervalMs);
+        QObject::connect(&paste_timer_, &QTimer::timeout, this, [this] { paste_next(); });
         fetch_raster();
     }
 
@@ -301,6 +308,7 @@ public:
     // Release every host key that is down: the window lost the focus, or a
     // menu or dialog is about to take the keyboard.
     void release_keys() {
+        cancel_paste();
         if (pressed_.empty()) return;
         const std::set<uint32_t> held = pressed_;
         pressed_.clear();
@@ -309,10 +317,41 @@ public:
                 HostKeyEvent ev;
                 ev.hid_usage = hid;
                 ev.pressed = false;
+                ev.cancel_tap = true;
                 ev.name = host_key_name(hid);
                 m.key_event(ev);
             }
         });
+    }
+
+    bool copy_text(bool entire = false) {
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        const auto text = screen_copy_text(snapshot, entire ? nullptr : &selection_);
+        if (!text) return false;
+        QApplication::clipboard()->setText(QString::fromUtf8(text->data(), qsizetype(text->size())));
+        return true;
+    }
+
+    bool select_all_text() {
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        const bool ok = selection_.select_all(snapshot);
+        update();
+        return ok;
+    }
+
+    bool paste_text(const QString& text) {
+        selection_.clear();
+        update();
+        cancel_paste();
+        ClipboardPaste queue;
+        if (!queue.start(std::u16string_view(text.toStdU16String()))) return false;
+        if (queue.empty()) return true;
+        if (!emu_.with_machine([&](Machine& m) { return m.start_paste(std::move(queue)); })) {
+            if (paste_stopped) paste_stopped();
+            return true;
+        }
+        paste_timer_.start();
+        return true;
     }
 
 protected:
@@ -333,6 +372,14 @@ protected:
             key(static_cast<QKeyEvent*>(e));
             e->accept();
             return true;
+        case QEvent::ContextMenu:
+            // The right button is the terminal's mouse button: Shift+right
+            // click opens the menu.
+            if (terminal_mouse() && !(static_cast<QContextMenuEvent*>(e)->modifiers() & Qt::ShiftModifier)) {
+                e->accept();
+                return true;
+            }
+            return QWidget::event(e);
         default:
             return QWidget::event(e);
         }
@@ -341,12 +388,31 @@ protected:
         release_keys();
         QWidget::focusOutEvent(e);
     }
-    // The terminal's own pointing device, when one is plugged in (--mouse).
-    // Its pointer follows the host's while the host's is over the picture
-    // (PointerSink::pointer_at; the mouse still sends relative movement), and
-    // stays where it is otherwise. A press outside the picture is not passed
-    // on; a release always is.
+    // The mouse selects text, unless the profile plugs a mouse into the
+    // terminal (Profile::pointing_device, docs/frontend-qt.md, "Mouse").
+    // Then the host's mouse is that mouse and Shift+drag selects text: the
+    // terminal's pointer follows the host's while the host's is over the
+    // picture (PointerSink::pointer_at; the mouse still sends relative
+    // movement), and stays where it is otherwise. A press outside the
+    // picture is not passed on; a release always is.
+    void mousePressEvent(QMouseEvent* e) override {
+        if (terminal_mouse() && !(e->modifiers() & Qt::ShiftModifier)) {
+            mouse_button(e, true);
+            return;
+        }
+        if (e->button() != Qt::LeftButton) return;
+        setFocus();
+        release_keys();
+        const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
+        selection_.begin(snapshot, selection_area(), e->position().x(), e->position().y());
+        update();
+    }
     void mouseMoveEvent(QMouseEvent* e) override {
+        if (selection_.dragging()) {
+            selection_.drag(selection_area(), e->position().x(), e->position().y());
+            update();
+            return;
+        }
         double fx = 0.0, fy = 0.0;
         if (!raster_point(e->position(), fx, fy)) {
             if (over_picture_) pointer_left();   // onto the border: as leaving
@@ -358,13 +424,23 @@ protected:
             if (PointerSink* p = m.pointer()) p->pointer_at(fx, fy, buttons);
         });
     }
-    void mousePressEvent(QMouseEvent* e) override { mouse_button(e, true); }
-    void mouseReleaseEvent(QMouseEvent* e) override { mouse_button(e, false); }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::LeftButton && selection_.dragging()) {
+            selection_.drag(selection_area(), e->position().x(), e->position().y());
+            selection_.finish();
+            update();
+            return;
+        }
+        mouse_button(e, false);
+    }
     // A double click arrives as press, release, double-click, release: the
     // terminal times its own double click, so the second press is a press.
-    void mouseDoubleClickEvent(QMouseEvent* e) override { mouse_button(e, true); }
-    // The terminal's pointer goes to the text cursor (one cursor shows) and
-    // is homed again when the host's comes back.
+    void mouseDoubleClickEvent(QMouseEvent* e) override {
+        if (terminal_mouse() && !(e->modifiers() & Qt::ShiftModifier)) mouse_button(e, true);
+        else QWidget::mouseDoubleClickEvent(e);
+    }
+    // The terminal's pointer is parked and homed again when the host's
+    // comes back.
     void leaveEvent(QEvent* e) override {
         pointer_left();
         QWidget::leaveEvent(e);
@@ -380,6 +456,10 @@ protected:
         img.setDevicePixelRatio(dpr);
         // 1:1 in device pixels, centred (letterboxed).
         p.drawImage(QPointF(qreal((px_w_ - out_w_) / 2) / dpr, qreal((px_h_ - out_h_) / 2) / dpr), img);
+        if (selection_.active()) {
+            const auto h = selection_.highlight(selection_area());
+            p.fillRect(QRectF(h.x, h.y, h.w, h.h), QColor(100, 170, 255, 95));
+        }
     }
 
 private:
@@ -424,6 +504,33 @@ private:
         fy = (oy - by) / (1.0 - 2.0 * by);
         return fx >= 0.0 && fx < 1.0 && fy >= 0.0 && fy < 1.0;
     }
+    // Whether a mouse is plugged into the terminal: then the host's mouse
+    // goes to it, and only Shift+drag selects text.
+    bool terminal_mouse() {
+        return emu_.with_machine([](Machine& m) { return m.pointer() != nullptr; });
+    }
+    ScreenArea selection_area() const {
+        const qreal dpr = devicePixelRatioF();
+        return text_area(fb_, {double((px_w_ - out_w_) / 2) / dpr, double((px_h_ - out_h_) / 2) / dpr,
+                               double(out_w_) / dpr, double(out_h_) / dpr});
+    }
+    void cancel_paste() {
+        if (paste_timer_.isActive()) {
+            paste_timer_.stop();
+            emu_.with_machine([](Machine& m) { m.cancel_paste(); });
+        }
+    }
+
+    void paste_next() {
+        if (!hasFocus() || !window()->isActiveWindow()) {
+            cancel_paste();
+            return;
+        }
+        const auto status = emu_.with_machine([](Machine& m) { return m.paste_status(); });
+        if (status == PasteStatus::Running) return;
+        paste_timer_.stop();
+        if (status == PasteStatus::Failed && paste_stopped) paste_stopped();
+    }
 
     void key(QKeyEvent* e) {
         const bool down = e->type() == QEvent::KeyPress;
@@ -433,6 +540,8 @@ private:
                unsigned(e->modifiers()), e->isAutoRepeat() ? " REPEAT" : "");
         if (e->isAutoRepeat() || hid == 0) return;   // the terminal does its own typematic
         if (down) {
+            cancel_paste();
+            if (!host_modifier_bit(hid) && selection_.active()) { selection_.clear(); update(); }
             if (!pressed_.insert(hid).second) return;
         } else if (pressed_.erase(hid) == 0) {
             return;   // pressed before the screen had the focus
@@ -446,7 +555,10 @@ private:
 
     void fetch_raster() {
         seen_generation_ = emu_.display_generation();
-        emu_.with_machine([&](Machine& m) { render_presented(m, fb_); });
+        emu_.with_machine([&](Machine& m) {
+            render_presented(m, fb_);
+            if (selection_.active() && !selection_.matches(m.screen_text())) { selection_.clear(); update(); }
+        });
         last_raster_time_ = steady::now();
     }
     void fetch() {
@@ -490,6 +602,8 @@ private:
     int out_w_ = 0, out_h_ = 0;   // image size
     QSize hint_;
     QTimer raster_timer_;
+    QTimer paste_timer_;
+    ScreenSelection selection_;
     steady::time_point last_raster_time_{};
     uint64_t seen_generation_ = 0;
     std::set<uint32_t> pressed_;   // HID usages down, as sent to the machine
@@ -698,6 +812,7 @@ MainWindow::MainWindow(Application& app, QtLaunch& launch, const FrontendOptions
     }
     screen_ = new ScreenWidget(emu_, opts.crt, this);
     screen_->is_shortcut = [this](const QKeySequence& k) { return shortcuts_.count(k) != 0; };
+    screen_->paste_stopped = [this] { statusBar()->showMessage(QString::fromLatin1(kClipboardPasteStopped), 5000); };
     screen_->set_tube(settings().burn_in == BurnSpeed::Off ? nullptr : &tube_);
     setCentralWidget(screen_);
     build_menus();
@@ -799,6 +914,51 @@ void MainWindow::build_menus() {
     add_action(file, QStringLiteral("E&xit"), [this] { close(); });
 
     QMenu* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
+    QAction* copy = add_action(edit, QStringLiteral("&Copy"), [this] {
+        if (!screen_->copy_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    }, cs(Qt::Key_C));
+    copy->setAutoRepeat(false);
+    QAction* copy_screen = add_action(edit, QStringLiteral("Copy &Screen"), [this] {
+        if (!screen_->copy_text(true)) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    });
+    QAction* select_all = add_action(edit, QStringLiteral("Select &All"), [this] {
+        if (!screen_->select_all_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
+    }, cs(Qt::Key_A));
+    QAction* paste = add_action(edit, QStringLiteral("&Paste"), [this] {
+        if (!screen_->paste_text(QApplication::clipboard()->text()))
+            statusBar()->showMessage(QString::fromLatin1(kClipboardPasteError), 5000);
+    }, cs(Qt::Key_V));
+    paste->setAutoRepeat(false);
+
+    // A right click does not move the selection. Use temporary menu items
+    // without registered shortcuts, then trigger the existing Edit action
+    // after the popup has closed and the terminal has its focus back.
+    screen_->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(screen_, &QWidget::customContextMenuRequested, this,
+                     [this, copy, paste, copy_screen, select_all](const QPoint& pos) {
+        screen_->release_keys();
+        QMenu popup;
+        auto item = [&](QAction* source) {
+            QString label = source->text();
+            if (!source->shortcut().isEmpty())
+                label += QStringLiteral("\t") + source->shortcut().toString(QKeySequence::NativeText);
+            return popup.addAction(label);
+        };
+        QAction* c = item(copy);
+        QAction* p = item(paste);
+        popup.addSeparator();
+        QAction* s = item(copy_screen);
+        QAction* all = item(select_all);
+        QAction* chosen = popup.exec(screen_->mapToGlobal(pos));
+        if (isActiveWindow()) screen_->setFocus();
+        if (!chosen) return;
+        if (chosen == c) copy->trigger();
+        else if (chosen == p) paste->trigger();
+        else if (chosen == s) copy_screen->trigger();
+        else if (chosen == all) select_all->trigger();
+    });
+
+    edit->addSeparator();
     add_action(edit, QStringLiteral("&Connection Settings..."), [this] { edit_connection(); }, cs(Qt::Key_E));
     a = add_action(edit, QStringLiteral("&Keymap..."), [this] { edit_keymap(); });
     a->setIcon(glyph("keymap"));

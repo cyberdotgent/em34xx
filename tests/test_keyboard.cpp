@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "hw/keyboard_interface.hpp"
+#include "machine/clipboard_paste.hpp"
 #include "input/keyboard_ids.hpp"
 #include "input/set3_keyboard.hpp"
 
 #include <doctest/doctest.h>
 
+#include <set>
 #include <vector>
 
 using namespace em34xx;
@@ -523,4 +525,336 @@ TEST_CASE("host keymap replaced at run time") {
     CHECK(pcomm[0] == 0x5A);
     CHECK_FALSE(k.set_host_keymap("/no/such/keymap.toml", true, err));
     CHECK_FALSE(err.empty());
+}
+
+
+TEST_CASE("clipboard paste: supported printable US ASCII maps to unique keyboard strokes") {
+    std::set<std::pair<uint32_t, bool>> seen;
+    for (unsigned c = 0x20; c <= 0x7e; ++c) {
+        const auto s = paste_stroke(c);
+        INFO(c);
+        if (c == '^') { CHECK(s.hid == 0); continue; }
+        REQUIRE(s.hid != 0);
+        CHECK(seen.emplace(s.hid, s.shift).second);
+        CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, s.hid) != 0);
+        CHECK(Set3Keyboard::hid_to_set3(KeyboardType::Enhanced, s.hid) != 0);
+    }
+    CHECK(seen.size() == 94);
+    CHECK(paste_stroke('A').hid == 0x04);
+    CHECK(paste_stroke('A').shift);
+    CHECK(paste_stroke('a').hid == 0x04);
+    CHECK_FALSE(paste_stroke('a').shift);
+    CHECK(paste_stroke('*').hid == 0x25);
+    CHECK(paste_stroke('*').shift);
+    CHECK(paste_stroke('(').hid == 0x26);
+    CHECK(paste_stroke(')').hid == 0x27);
+    CHECK(paste_stroke('\'').hid == 0x34);
+    CHECK_FALSE(paste_stroke('\'').shift);
+    CHECK(paste_stroke('"').hid == 0x34);
+    CHECK(paste_stroke('"').shift);
+    for (unsigned c = 0; c < 0x20; ++c) CHECK(paste_stroke(c).hid == 0);
+    CHECK(paste_stroke(0x7f).hid == 0);
+    CHECK(paste_stroke(0x100).hid == 0);
+}
+
+TEST_CASE("clipboard paste: validate, queue, replace and cancel without Enter") {
+    ClipboardPaste p;
+    REQUIRE(p.start(std::u16string_view(u"A*\r\n")));
+    auto a = p.next();
+    REQUIRE(a);
+    CHECK(a->hid == 0x04);
+    CHECK(a->shift);
+    auto star = p.next();
+    REQUIRE(star);
+    CHECK(star->hid == 0x25);
+    CHECK(star->shift);
+    CHECK(p.empty());
+    CHECK_FALSE(p.next().has_value());
+
+    REQUIRE(p.start(std::wstring_view(L"ABC")));
+    CHECK_FALSE(p.start(std::string_view("X\nY")));
+    CHECK(p.empty());
+    CHECK_FALSE(p.start(std::string_view("a\tb")));
+    CHECK_FALSE(p.start(std::string_view("ABC^DEF")));
+    CHECK(p.empty());
+    CHECK_FALSE(p.start(std::u16string_view(u"A\u00e9")));
+    CHECK_FALSE(p.start(std::string_view("A\0B", 3)));
+    CHECK_FALSE(p.start(std::string_view(std::string(kClipboardPasteMaxChars + 1, 'x'))));
+    CHECK(p.empty());
+    REQUIRE(p.start(std::string_view("ABC")));
+    REQUIRE(p.next());
+    p.cancel();
+    CHECK(p.empty());
+    REQUIRE(p.start(std::string_view("\r\n")));
+    CHECK(p.empty());
+}
+
+TEST_CASE("clipboard paste: keyboard positions generate explicit Shift without host actions") {
+    for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        uint8_t id1 = 0, id2 = 0;
+        REQUIRE(keyboard_id_bytes(type, "us", id1, id2));
+        Set3Keyboard k(type, id1, id2);
+        k.power_on();
+        drain(k);
+        std::string error;
+        REQUIRE(k.set_host_keymap("pcomm", true, error));
+        const auto upper = paste_stroke('A'), lower = paste_stroke('a'), star = paste_stroke('*');
+        REQUIRE(k.paste_key(upper.hid, upper.shift));
+        CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+        REQUIRE(k.paste_key(lower.hid, lower.shift));
+        CHECK(drain(k) == Bytes{0x1c});
+        REQUIRE(k.paste_key(star.hid, star.shift));
+        CHECK(drain(k) == Bytes{0x12, 0x3e, 0xf0, 0x12});
+        k.advance_us(1000000);
+        CHECK(drain(k).empty());
+
+        // An application shortcut releases held Ctrl without Enter or Reset.
+        for (uint32_t hid : {0xe0u, 0xe4u}) {
+            k.host_key(HostKeyEvent{hid, true, ""});
+            k.host_key(HostKeyEvent{hid, false, "", true});
+            CHECK(drain(k).empty());
+        }
+        // A real Right Ctrl tap still performs Enter.
+        press(k, 0xe4, true);
+        press(k, 0xe4, false);
+        CHECK(drain(k) == Bytes{0x58});
+    }
+}
+
+
+TEST_CASE("clipboard paste: twinax keyboard interface forwards typing to the keyboard") {
+    KeyboardInterface interface(12000000, KeyboardType::Terminal122, 0xBF, 0xBF);
+    interface.keyboard().power_on();
+    drain(interface.keyboard());
+    KeyboardSink& sink = interface;
+    const auto s = paste_stroke('A');
+    REQUIRE(sink.paste_key(s.hid, s.shift));
+    CHECK(drain(interface.keyboard()) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+}
+
+TEST_CASE("clipboard paste: reserve a complete stroke before queuing bytes") {
+    Set3Keyboard k;
+    k.power_on();
+    drain(k);
+    // Thirteen ordinary makes leave too little space for Shift + A + break.
+    for (size_t i = 0; i < 13; ++i) REQUIRE(k.paste_key(0x04, false));
+    CHECK_FALSE(k.paste_key(0x04, true));
+    CHECK(drain(k) == Bytes(13, 0x1c));
+    // Exactly enough space is accepted, but nothing more.
+    for (size_t i = 0; i < 12; ++i) REQUIRE(k.paste_key(0x04, false));
+    REQUIRE(k.paste_key(0x04, true));
+    CHECK_FALSE(k.paste_key(0x04, false));
+    Bytes expected(12, 0x1c);
+    expected.insert(expected.end(), {0x12, 0x1c, 0xf0, 0x12});
+    CHECK(drain(k) == expected);
+    // Firmware may also require a break for the character.
+    k.host_write(0xf8);
+    drain(k);
+    for (size_t i = 0; i < 4; ++i) REQUIRE(k.paste_key(0x04, false));
+    CHECK_FALSE(k.paste_key(0x04, true));
+    CHECK(k.output_size() == 12);
+    drain(k);
+    REQUIRE(k.paste_key(0x04, true));
+    CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x1c, 0xf0, 0x12});
+}
+
+TEST_CASE("clipboard paste: reject unavailable keyboards without emitting bytes") {
+    for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        uint8_t id1 = 0, id2 = 0;
+        REQUIRE(keyboard_id_bytes(type, "de", id1, id2));
+        Set3Keyboard k(type, id1, id2);
+        k.power_on();
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, true));
+        CHECK(drain(k).empty());
+        REQUIRE(keyboard_id_bytes(type, "us", id1, id2));
+        k.set_id(id1, id2);
+        k.host_write(0xf5);
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, true));
+        CHECK(drain(k).empty());
+        k.host_write(0xf4);
+        drain(k);
+        press(k, 0xe1, true);
+        drain(k);
+        CHECK_FALSE(k.paste_key(0x04, false));
+        CHECK(drain(k).empty());
+        press(k, 0xe1, false);
+        drain(k);
+        REQUIRE(k.paste_key(0x04, true));
+        CHECK(drain(k) == Bytes{0x12, 0x1c, 0xf0, 0x12});
+    }
+}
+
+TEST_CASE("clipboard paste: bypass custom host key assignments") {
+    Set3Keyboard k;
+    k.power_on();
+    drain(k);
+    auto km = std::make_shared<Keymap>();
+    std::string error;
+    REQUIRE(parse_keymap("base = \"none\"\n[[map]]\nhost = \"a\"\nto = \"enter\"\n",
+                         "paste-test.toml", true, *km, error));
+    k.set_keymap(km);
+    press(k, 0x04, true);
+    press(k, 0x04, false);
+    const auto normal = drain(k);
+    REQUIRE_FALSE(normal.empty());
+    CHECK(normal[0] != 0x1c);
+    REQUIRE(k.paste_key(0x04, false));
+    CHECK(drain(k) == Bytes{0x1c});
+}
+
+
+TEST_CASE("adaptive clipboard paste waits for actual acceptance and modifier drain") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("AAa")));
+    PasteFlow flow;
+    PasteFeedback f;
+    f.supported = f.online = f.modifiers_clear = true;
+    f.inhibited = false;
+    f.session = 1;
+    std::vector<PasteStroke> injected;
+    const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+    const auto inject = [&](PasteStroke s) { injected.push_back(s); return true; };
+    REQUIRE(flow.start(std::move(q), 0, f));
+    flow.advance(39, f, true, pos, inject);
+    CHECK(injected.empty());
+    flow.advance(40, f, true, pos, inject);
+    REQUIRE(injected.size() == 1);
+    flow.advance(100, f, true, pos, inject);
+    CHECK(injected.size() == 1);   // no timer-based advance
+    ++f.events; f.accepted = true; f.position = 0x1c; f.shift = true;
+    f.modifiers_clear = false;
+    flow.advance(101, f, true, pos, inject);
+    CHECK(injected.size() == 1);
+    f.modifiers_clear = true;
+    flow.advance(102, f, false, pos, inject);
+    CHECK(injected.size() == 1);
+    flow.advance(103, f, true, pos, inject);
+    REQUIRE(injected.size() == 2);
+    ++f.events;
+    flow.advance(104, f, true, pos, inject);
+    REQUIRE(injected.size() == 3);
+    CHECK_FALSE(injected.back().shift);
+    CHECK(flow.status() == PasteStatus::Running);
+    ++f.events; f.shift = false;
+    flow.advance(105, f, true, pos, inject);
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK_FALSE(flow.working());
+}
+
+TEST_CASE("adaptive clipboard paste never retries unconfirmed or rejected strokes") {
+    for (int failure = 0; failure < 5; ++failure) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("ab")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.session = 1;
+        unsigned count = 0;
+        const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+        const auto inject = [&](PasteStroke) { ++count; return true; };
+        REQUIRE(flow.start(std::move(q), 0, f));
+        flow.advance(40, f, true, pos, inject);
+        REQUIRE(count == 1);
+        if (failure == 0) {
+            flow.advance(5040, f, true, pos, inject); // timeout
+        } else {
+            ++f.events; f.accepted = true; f.position = 0x1c;
+            if (failure == 1) f.accepted = false;
+            if (failure == 2) f.position = 0x32;
+            if (failure == 3) ++f.events;
+            if (failure == 4) ++f.session;
+            flow.advance(41, f, true, pos, inject);
+        }
+        CHECK(flow.status() == PasteStatus::Failed);
+        CHECK_FALSE(flow.working());
+        flow.advance(10000, f, true, pos, inject);
+        CHECK(count == 1);
+    }
+}
+
+TEST_CASE("adaptive clipboard paste drains a cancelled stroke before restart") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("ab")));
+    PasteFlow flow;
+    PasteFeedback f;
+    f.supported = f.online = f.modifiers_clear = true;
+    f.inhibited = false;
+    f.session = 1;
+    unsigned count = 0;
+    const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+    const auto inject = [&](PasteStroke) { ++count; return true; };
+    REQUIRE(flow.start(q, 0, f));
+    flow.advance(40, f, true, pos, inject);
+    flow.cancel();
+    CHECK(flow.status() == PasteStatus::Idle);
+    CHECK(flow.working());
+    REQUIRE(flow.start(q, 41, f));
+    CHECK(flow.status() == PasteStatus::Running);
+    flow.advance(41, f, true, pos, inject);
+    CHECK(count == 1);
+    ++f.events; f.accepted = true; f.position = 0x1c;
+    f.modifiers_clear = false;
+    flow.advance(42, f, true, pos, inject);
+    CHECK(count == 1);
+    f.modifiers_clear = true;
+    flow.advance(43, f, true, pos, inject);
+    flow.advance(82, f, true, pos, inject);
+    CHECK(count == 1);
+    flow.advance(83, f, true, pos, inject);
+    CHECK(count == 2);
+    ++f.events;
+    flow.advance(84, f, true, pos, inject);
+    CHECK(count == 3);
+    ++f.events; f.position = 0x32;
+    flow.advance(85, f, true, pos, inject);
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK_FALSE(flow.working());
+}
+
+TEST_CASE("clipboard paste timed fallback uses emulated time without catch-up bursts") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("abc")));
+    PasteFlow flow;
+    PasteFeedback f;
+    unsigned count = 0;
+    const auto pos = [](uint32_t) { return uint8_t(0); };
+    const auto inject = [&](PasteStroke) { ++count; return true; };
+    REQUIRE(flow.start(std::move(q), 0, f));
+    flow.advance(1000, f, true, pos, inject);
+    CHECK(count == 1);
+    flow.advance(1000, f, true, pos, inject);
+    CHECK(count == 1);
+    flow.advance(1040, f, true, pos, inject);
+    CHECK(count == 2);
+    flow.advance(1080, f, true, pos, inject);
+    CHECK(count == 3);
+    CHECK(flow.status() == PasteStatus::Complete);
+}
+
+TEST_CASE("queued paste is discarded when the outstanding stroke is rejected or session changes") {
+    for (bool changed : {false, true}) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("ab")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.session = 1;
+        unsigned count = 0;
+        const auto pos = [](uint32_t hid) { return Set3Keyboard::hid_to_set3(KeyboardType::Terminal122, hid); };
+        const auto inject = [&](PasteStroke) { ++count; return true; };
+        REQUIRE(flow.start(q, 0, f));
+        flow.advance(40, f, true, pos, inject);
+        flow.cancel();
+        REQUIRE(flow.start(q, 41, f));
+        if (changed) ++f.session;
+        else { ++f.events; f.accepted = false; }
+        flow.advance(42, f, true, pos, inject);
+        CHECK(flow.status() == PasteStatus::Failed);
+        CHECK_FALSE(flow.working());
+        CHECK(count == 1);
+    }
 }

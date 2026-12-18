@@ -97,6 +97,7 @@ struct OperatorAction {
     uint8_t scan = 0;            // raw 5250 scan code (make)
     bool shift = false;
     bool alt = false;
+    uint8_t position = 0;        // set-3 physical position for a data character
 };
 
 const char* operator_action_name(OperatorAction::Kind k);
@@ -194,7 +195,8 @@ public:
     // Everything next_print_data() gave has gone to the printer.
     virtual void data_delivered() {}
     // The printer rejected the data (invalid SCS: byte2 has InvalidCode or
-    // InvalidParameter). The controller has dropped what next_print_data()
+    // InvalidParameter), or its operator pressed Cancel (CancelRequest
+    // alone). The controller has dropped what next_print_data()
     // gave and it had not sent, and clears the printer; data_delivered()
     // does not follow for it.
     virtual void print_error(uint8_t byte2) { (void)byte2; }

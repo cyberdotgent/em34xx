@@ -314,11 +314,34 @@ same way: data, then a low pulse on `20031` bit 0 (observed).
   (observed, 2026-12-01, 3487 and 3486). The 3486 on `54G0011` prints the
   same jobs; how its output differs from the 3487's is in docs/printing.md
   (observed).
+- **Printer conditions** (3487 image, LaserJet III, printer at address 1,
+  local controller, the monitor's `printer` command; observed 2026-12-09).
+  As on the 3477 (docs/bringup-3477.md, "Printer port"), out of paper is
+  end of forms, though the order of the poll byte 2 values differs: `12` idle, `02` and then `22` with a job
+  waiting, `22` in the middle of one; off line and error set no bit, the job waits (`00`). Back to
+  ready, the job goes on: 8000 numbered lines with a paper-out in the
+  middle came out as PCL once each, and three jobs queued while the
+  printer was out of paper, off line and in error printed complete. The
+  screen shows nothing for the printer. The 3486 has not been tried: the
+  complete `54G0011` image was not on the test machine, only the earlier
+  incomplete dump (roms/ROMS.md).
+- **Printer Emulation 3812-SCS** (F10, the fifth choice after the two
+  character sets and 5256, 4214; LaserJet III, observed 2026-12-09). The
+  printer station still answers with ID `2D` and the bridge's printer type
+  stays 5219. The printer conditions behave as with 5256 (the same
+  statuses, the same jobs complete), and the PCL is byte for byte the
+  same: for the local test jobs, and for `DSPLIB QGPL` from OS/400 V5R2
+  over TN5250, where the two printouts differ only in the time in the
+  page headings. What the choice changes, if anything, is not known: the
+  host's stream for these listings may use no command the emulations
+  treat differently [hypothesis].
 - Out of scope: em34xx attaches one printer, a LaserJet III (that also
   takes IBM Proprinter commands), so setup's other printer types are not
   supported; nor is the Two-Display-Printer mode. Graphics is planned for
   v0.6 (README.md, "Roadmap").
-- Not yet tried: the 3812-SCS emulation choice.
+- Not yet tried: the 4214 emulation choice; 3812-SCS with SCS that
+  selects fonts or page layout (for example a spooled file with
+  `CPI(15)` or `PAGRTT`).
 
 ## Display test
 
@@ -471,7 +494,170 @@ their extension byte, and a non-display cell has attribute bit 5 set
   (documented for the 3489). The checksummed block at `469E0` (length word,
   data, sum `619A`) is the 3486's patch area (observed: the patch code
   validates it, refills it from the `60000` option ROM or a default record,
-  and applies it; see "Where the missing half comes from").
+  and applies it; see "Where the missing half comes from" and "ROS patches
+  and the Twinax download" below).
+
+## ROS patches and the Twinax download
+
+Static analysis of `54g0010` (the 3487's image); addresses are segment:offset
+in that image. Everything here is **observed** in the code unless marked
+otherwise; none of it has been exercised in the model yet.
+
+### The patch area at `469E0`
+
+- Layout: a length word (bytes that follow, at most `6000`), a header of
+  `22h` bytes (offset `+2` the patch level, `+4` a 32-character EBCDIC
+  description), a record count at `+24`, the records from `+25`, and a
+  trailing check word that makes the word sum of the whole block `619A`.
+- Services (installed by D000's list): **6** = seal (F000:DA12, recompute
+  the check word), **49h** = validate (F000:DA36: length 0 or over `6000`,
+  or a bad sum, replaces the block with a built-in empty record, "NO PATCH
+  DATA AVAILABLE", and seals it). A000:AD50 walks the record chain and
+  checks it ends exactly at the length.
+- A record: size word, patch number, firmware-level byte, disabled flag
+  (must be 0 to apply), a reserved byte, a count of sub-records. Sub-record
+  type 0 copies a range from any far address into RAM, rewrites service-table
+  entries, then pokes bytes into the copy; type 1 rewrites service-table
+  entries and pokes bytes at absolute far addresses. A record applies only
+  when its level byte equals the ROM's level (the byte at F000:FFA1, `00` in
+  `54g0010`), plus `80h` when a full feature ROM is fitted (below).
+- When (D000:1346, in system start-up, before the per-tube service list):
+  install the base service table, validate the patch area, then, if strap
+  bit 6 says the `60000` ROM is present and it carries `3487` at `6000:0000`
+  and sums to `619A`: type `00` at `6000:0002` is a patch carrier (records
+  indexed at `6000:0080` by ROM level; one is copied into the patch area only
+  if its patch level is higher than the installed one), type `01` is a
+  feature ROM that installs its own service list and sets bit 4 of state
+  byte `0503`. Then every enabled matching record is applied (F000:DAE0).
+  Patches therefore take effect at the next power-on, not when written.
+
+### Writing it over the cable
+
+The 3487 accepts the patch area from the controller (observed in the code;
+the exact frame sequence is a **hypothesis** until it is run):
+
+- Command `09` (not in the 1989 PAI's list) takes a function byte (`00` to
+  `0D`, dispatched through E000:6BFE). Function `09` sets the station's
+  transfer mode `[138A]` to 1-5; mode 1 is set at power-on (E000:2620).
+  Function `08` returns 16 status bytes (`[138B]`); function `0A` sets a
+  download ID `[13A3]` for mode 2.
+- **Write Data to device 101** (command byte `BE`) arms the receiver
+  (service 4Fh, D000:FA1C) to put the following data in the station's
+  1 KiB staging buffer `[1580]`, then hands each block to the mode's handler
+  (service 51h, D000:FBB7, from the Twinax interrupt handlers at E000:1786
+  and E000:1899 for the two stations).
+- Mode 1 (D000:F7B2): the first block's first word is the total length
+  (at most `5FFE`; a lone zero word erases the patch area to the empty
+  record); blocks are appended at `469E:0002` until the length is reached,
+  then the block is sealed, the record chain checked (wiped on failure) and
+  a completion code recorded: 1 = complete, 2 = overflow, 3 = bad length
+  (service 4Ch).
+- Read Info variant (E000:5216, device 101): replies with the ROM level and
+  the installed patch level, so a controller can decide whether to send a
+  newer patch.
+- Mode 2 uses the same scheme for an 8 KiB checksummed buffer per station
+  (`3F080` and `41082`), consumed by B000:0BB8 when its ID matches `[13A3]`.
+  What it holds is not known (**hypothesis**: the downloadable table behind
+  Setup's "Program Download ID" option). Modes 4 and 5 are not yet traced.
+
+This is a device-command (link-level) function: the controller has to
+generate it. The 5250 data stream that TN5250 carries (RFC 1205/2877, FR
+ch. 15) has no order that reaches it, so an IBM i host on TN5250 cannot send
+a patch through the bridge. Which IBM controllers used it, and where they
+took patch files from, is undocumented here.
+
+### Writing a patch image
+
+The format as the 3487's code reads it (observed in F000:DA12-DBC3,
+A000:AD52 and D000:F7B2; not yet run). All words little-endian.
+
+```
++0      word   L       bytes that follow, header and records (0x23 + sum of record sizes)
++2      byte           patch level (compared only when a newer patch may replace this one)
++3      byte           0
++4      32 bytes       description, EBCDIC, blank-padded (shown by the PATCH panel)
++24     byte   N       number of records
++25     N records
++2+2*ceil(L/2)  word   check: 619A minus the word sum of everything after the length word
+```
+
+A record (`2 + size` bytes):
+
+```
+word  size      bytes after this word
+byte  number    patch number; records are kept in ascending order, numbers unique
+byte  level     must equal the ROM level byte at F000:FFA1 (00 in 54g0010),
+                + 80h when a type 01 feature ROM is fitted at 60000
+byte  disabled  0 = apply
+byte  0
+byte  M         number of sub-records
+M sub-records
+```
+
+Sub-records:
+
+- **Type 0** (copy, hook, fix up): `00`, destination offset and segment,
+  length, source offset and segment (copy `length` bytes from any address
+  into RAM); a hook list; then a fix-up list (count byte, then per entry
+  offset word, length word and the bytes), written in the **destination
+  segment** at that offset.
+- **Type 1** (hook, poke): `01`; a hook list; a poke list (count byte, then
+  per entry offset word, segment word, length word, bytes) written
+  anywhere.
+- Hook list: count byte, then per entry a service number (word) and a far
+  pointer; it stores that pointer in entry *n* of the service table
+  (`3800:2F7C + 4n`). A count of 0 is allowed.
+
+Limits and traps (observed):
+
+- At boot the area is accepted with 1 <= L <= `6000`; over the cable
+  L <= `5FFE`. With the 23h-byte header that leaves at most 24,539 bytes of
+  records. The area then ends by `4C9E4`.
+- Counts are bytes: at most 255 records, 255 sub-records each, 255 hooks or
+  pokes a list. A type 1 poke count of **0** is a fault: the loop runs 65,536
+  times. A type other than 0 or 1 is not skipped and leaves the parser
+  misaligned. Only the download path checks the chain of record sizes;
+  nothing checks the inside of a record.
+- Records apply once per power-on, in order, after the base service list
+  and the `60000` ROM and **before** the per-tube list (service 5), which
+  then rewrites services `17D`-`188`. A hook on those has to hook service 5
+  too and apply itself again after the original. No other code that
+  rewrites the table was found.
+- Writing into the patch area at run time breaks its check word, and the
+  next start-up then replaces it with the empty record. So code may run
+  from the area, and data in it must stay read-only (or be re-sealed with
+  service 6). The original pointer of a hooked service is fixed for the
+  ROM level the record is locked to, so it can be written into the patch
+  itself.
+- A record that crashes the terminal at start-up does so on every start,
+  because the area survives. In the model, edit or delete the `--nvram`
+  image: on the 3486 family it is RAM from address 0, so the area is at
+  file offset `469E0`.
+
+What a record can and cannot do:
+
+- It can replace any of the services called through the table (791 in the
+  base list): the Twinax device-command handlers (dispatched by service
+  number from tables in E000; the normal table sends unused codes `0E`,
+  `10`, `1B` and `1F` to service `34E`, so a hook there can add commands),
+  keyboard, screen, printer port, setup and VPD replies. It can poke any
+  RAM, the interrupt vectors included, but start-up code that runs later
+  may set those again (**hypothesis**: not checked vector by vector).
+- It cannot change the ROM, calls and jumps inside a module that do not go
+  through the table, or anything that runs before D000:1346 (reset, the ROM
+  checksum, early POST, strap decoding). It does nothing until the next
+  power-on. It applies only to the ROM level it names, and real hardware
+  keeps it only if `469E0` is battery-backed (**hypothesis**: required for a
+  cable download to be useful, since the records are only applied at
+  start-up).
+- There is no signature, only the sum: whatever drives the cable can install
+  code.
+
+The test-mode menu's **PATCH** panel (module at D000:E800) shows the
+installed description and level and can add a record (only if its level is
+newer), delete, enable or disable records, re-sealing the area each time.
+It stages records in the two stations' receive buffers; where the staged
+record comes from on that path is not traced.
 
 ## Where the missing half comes from
 

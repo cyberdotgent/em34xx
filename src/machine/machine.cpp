@@ -39,6 +39,7 @@ Device* Machine::find_device(const std::string& name) const {
 }
 
 void Machine::reset() {
+    stop_paste_for_reset();
     bus_.reset_devices();
     bus_.clear_stop();
     for (auto& d : devices_) d->reset();
@@ -115,6 +116,7 @@ StopEvent Machine::run(uint64_t max_instructions, const std::atomic<bool>& user_
             power_cycle_pending_ = false;
             reset();
         }
+        if (paste_flow_.working() && (n & 255u) == 0) tick_paste();
 
         if (bus_.stop_pending()) {
             const BusStop s = bus_.stop_info();
@@ -180,11 +182,50 @@ void Machine::render(Framebuffer& fb) {
     (display_ ? display_ : &fallback_display_)->render(fb);
 }
 
+ScreenText Machine::screen_text() const {
+    return display_ ? display_->screen_text() : ScreenText{};
+}
+
 void Machine::key_event(const HostKeyEvent& ev) {
+    if (ev.pressed && paste_flow_.working()) cancel_paste();
     (keyboard_ ? keyboard_ : &fallback_keyboard_)->host_key(ev);
 }
 
+uint64_t Machine::paste_time_ms() const {
+    return cpu_->cycles() / std::max<uint64_t>(1, model_.clock_hz / 1000);
+}
+
+bool Machine::start_paste(ClipboardPaste queue) {
+    const auto feedback = line_host_->paste_feedback();
+    if (!paste_flow_.start(std::move(queue), paste_time_ms(), feedback)) return false;
+    LOG_DEBUG("paste", "paste started: %s", feedback.supported ? "adaptive" : "timed fallback");
+    return true;
+}
+
+void Machine::cancel_paste() {
+    paste_flow_.cancel();
+}
+
+void Machine::stop_paste_for_reset() {
+    paste_flow_.abort();
+}
+
+void Machine::tick_paste() {
+    const auto feedback = line_host_->paste_feedback();
+    const auto old = paste_flow_.status();
+    paste_flow_.advance(paste_time_ms(), feedback, keyboard_ && keyboard_->paste_idle(),
+        [this](uint32_t hid) { return keyboard_ ? keyboard_->paste_position(hid) : uint8_t(0); },
+        [this](PasteStroke s) { return paste_key(s.hid, s.shift); });
+    if (paste_flow_.status() != old)
+        LOG_DEBUG("paste", "paste state=%u", unsigned(paste_flow_.status()));
+}
+
+bool Machine::paste_key(uint32_t hid, bool shift) {
+    return keyboard_ && keyboard_->paste_key(hid, shift);
+}
+
 bool Machine::terminal_key(const std::string& function, bool pressed) {
+    if (pressed && paste_flow_.working()) cancel_paste();
     return keyboard_ && keyboard_->terminal_key(function, pressed);
 }
 

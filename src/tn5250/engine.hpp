@@ -170,6 +170,7 @@ private:
     void cmd_write_to_display(const std::vector<uint8_t>& d, size_t& i);
     void cmd_write_error_code(const std::vector<uint8_t>& d, size_t& i, bool window);
     void cmd_read(uint8_t cmd, uint8_t cc0, uint8_t cc1);
+    void clear_read();   // no read pending, nor its control characters
     void cmd_roll(uint8_t b1, uint8_t top, uint8_t bottom);
     void cmd_write_structured_field(const std::vector<uint8_t>& d, size_t& i);
     void check_continued_entry(uint16_t ffw, const std::vector<uint16_t>& fcws) const;   // FR 15-25
@@ -289,6 +290,8 @@ private:
     int pointer_positioned_ = -1;
 
     uint8_t read_cmd_ = 0;            // pending 42 / 52 / 82, or 0
+    uint8_t read_cc0_ = 0;            // the pending read's control characters,
+    uint8_t read_cc1_ = 0;            // applied once the read is serviced
     uint8_t pending_aid_ = 0;         // AID held until the next read
     int pending_aid_cursor_ = 0;
 

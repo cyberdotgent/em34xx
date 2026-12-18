@@ -125,6 +125,7 @@ public:
     const tn5250::Client* client() const { return client_.get(); }
     bool connected() const;       // session negotiated: the cable is plugged
     bool online() const { return online_; }
+    PasteFeedback paste_feedback() const;
     unsigned sessions_started() const { return cycle_.sessions_started(); }
     std::string describe() const;
 
@@ -216,6 +217,8 @@ private:
     bool reject_next_ = false;          // a printer error waits for a record to answer
     tn5250::PrinterSession::PrintError error_ = tn5250::PrinterSession::PrintError::InvalidCommand;
     bool discarding_ = false;           // dropping the rest of a rejected spooled file
+    bool file_open_ = false;            // a spooled file has begun and its last record has not come
+    uint8_t intervention_ = 0;          // the intervention code last reported to the host (0: ready)
     uint64_t records_ = 0, jobs_ = 0, errors_ = 0;
 };
 
@@ -232,6 +235,7 @@ public:
     void advance(uint64_t emu_ns) override;
     std::string describe() const override;
     bool bridges_sessions() const override { return true; }
+    PasteFeedback paste_feedback() const override;
     void terminal_reset() override;
     bool disconnect_station(unsigned address) override { return address < 8 && hold(uint8_t(address)); }
     std::vector<TwinaxSessionStatus> session_status() const override;

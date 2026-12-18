@@ -75,6 +75,7 @@ constexpr DisplayLayout kDisplayLayout3477Colour = {
     // blue status line; turquoise 60 and pink 42 follow, not seen].
     // Non-display: extension bit 7 [observed: a password field].
     {1, 0x02, 0x20, 0x40, 2, 0x80},
+    500, // US 3477-FC primary font: observed clipboard punctuation fits CCSID 500
 };
 
 } // namespace em34xx

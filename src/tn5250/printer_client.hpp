@@ -52,6 +52,7 @@ public:
     bool take(PrintRecord& out) override;
     void complete() override;
     void reject(PrintError why) override;
+    void intervention(uint8_t code) override;
 
 private:
     bool record(const std::vector<uint8_t>& raw);   // on the I/O thread
