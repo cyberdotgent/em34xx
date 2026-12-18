@@ -5,6 +5,7 @@
 #include "app/host_link.hpp"
 #include "config/profile.hpp"
 #include "frontend/win32/resource.h"
+#include "frontend/win32/win32_dark.hpp"
 #include "frontend/win32/win32_dialogs.hpp"
 #include "frontend/win32/win32_output_tray.hpp"
 #include "frontend/win32/win32_util.hpp"
@@ -478,93 +479,6 @@ HIMAGELIST load_strip(HINSTANCE inst, int id, int size, int count) {
     if (bmp && il) ImageList_Add(il, bmp, nullptr);
     if (bmp) DeleteObject(bmp);
     return il;
-}
-
-// The bars' colours while Windows runs apps dark.
-constexpr COLORREF kDarkBar = RGB(32, 32, 32);
-constexpr COLORREF kDarkHot = RGB(60, 60, 60);
-constexpr COLORREF kDarkPressed = RGB(80, 80, 80);
-constexpr COLORREF kDarkText = RGB(240, 240, 240);
-constexpr COLORREF kDarkTextDisabled = RGB(130, 130, 130);
-constexpr COLORREF kDarkDivider = RGB(72, 72, 72);
-constexpr COLORREF kDarkGrip = RGB(120, 120, 120);
-
-void fill(HDC dc, const RECT& r, COLORREF c) {
-    const COLORREF old = SetDCBrushColor(dc, c);
-    FillRect(dc, &r, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-    SetDCBrushColor(dc, old);
-}
-
-// Whether this Windows is build `build` of Windows 10 or later.
-bool windows10_build_at_least(DWORD build) {
-    OSVERSIONINFOEXW v;
-    ZeroMemory(&v, sizeof v);
-    v.dwOSVersionInfoSize = sizeof v;
-    v.dwMajorVersion = 10;
-    v.dwMinorVersion = 0;
-    v.dwBuildNumber = build;
-    ULONGLONG mask = 0;
-    mask = VerSetConditionMask(mask, VER_MAJORVERSION, VER_GREATER_EQUAL);
-    mask = VerSetConditionMask(mask, VER_MINORVERSION, VER_GREATER_EQUAL);
-    mask = VerSetConditionMask(mask, VER_BUILDNUMBER, VER_GREATER_EQUAL);
-    return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_BUILDNUMBER, mask) != FALSE;
-}
-
-// Whether this Windows has an app mode: Windows 10 1607 (build 14393) and
-// later. The manifest declares Windows 10, so VerifyVersionInfo sees the
-// real version.
-bool dark_mode_supported() { return windows10_build_at_least(14393); }
-
-// Whether Windows runs apps dark (Settings > Personalization > Colors,
-// "Choose your default app mode"); never in high contrast, whose colours
-// rule.
-bool dark_mode_enabled() {
-    HIGHCONTRASTW hc;
-    ZeroMemory(&hc, sizeof hc);
-    hc.cbSize = sizeof hc;
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON))
-        return false;
-    DWORD light = 1, size = sizeof light;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)
-        return false;
-    return light == 0;
-}
-
-// The title bar dark or light: DWMWA_USE_IMMERSIVE_DARK_MODE (20; Windows 10
-// 20H1 and 11). Looked up at run time; earlier Windows refuses the attribute
-// and keeps its title bar.
-void dark_title_bar(HWND h, bool dark) {
-    using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-    static const Fn set = [] {
-        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-        return dwm ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(dwm, "DwmSetWindowAttribute")))
-                   : nullptr;
-    }();
-    if (!set) return;
-    const BOOL on = dark ? TRUE : FALSE;
-    set(h, 20, &on, sizeof on);
-}
-
-// The pop-up menus dark or light. Windows documents no way to do it; its
-// own programs, and Win32 programs such as Notepad++, call two exports of
-// uxtheme.dll that have only an ordinal: 135, SetPreferredAppMode (1903 and
-// later; AllowDarkModeForApp(BOOL) on 1809, which 2 and 0 serve as well),
-// and 136, FlushMenuThemes. They are there from Windows 10 1809 (build
-// 17763); on an earlier Windows the ordinals may be other functions, so they
-// are not looked up at all.
-void dark_menus(bool dark) {
-    using SetMode = int(WINAPI*)(int);
-    using Flush = void(WINAPI*)();
-    static const bool have = windows10_build_at_least(17763);
-    static HMODULE ux = have ? LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
-    if (!ux) return;
-    static const auto set_mode =
-        reinterpret_cast<SetMode>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(135))));
-    static const auto flush = reinterpret_cast<Flush>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(136))));
-    if (!set_mode || !flush) return;
-    set_mode(dark ? 2 : 0);   // ForceDark : Default
-    flush();
 }
 
 // The menu bar while dark. Windows draws it light whatever the app mode; a

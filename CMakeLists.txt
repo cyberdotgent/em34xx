@@ -518,6 +518,7 @@ if(WIN32)
   enable_language(RC)
   em34xx_library(em34xx_frontend_win32
     src/frontend/win32/win32_frontend.cpp
+    src/frontend/win32/win32_dark.cpp
     src/frontend/win32/win32_dialogs.cpp
     src/frontend/win32/win32_output_tray.cpp
     src/frontend/win32/win32_printer_fonts.cpp

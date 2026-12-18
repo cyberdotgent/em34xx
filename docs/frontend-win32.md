@@ -13,6 +13,7 @@ Sources: `src/main_win32.cpp`, `src/frontend/win32/`:
 | --- | --- |
 | `win32_frontend.*` | launch (user folder, settings, first-start ROM check, command line), the main window, picture, keyboard, profiles and connections, the TLS trust queue |
 | `win32_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, Printer Settings, the trust prompt, the invalid-certificate prompt, Keymap, About, file association |
+| `win32_dark.*` | dark mode: the app mode, the colours, the title bar, the pop-up menus, the dialog boxes |
 | `win32_util.*` | UTF-8/UTF-16, DPI helpers (newer APIs loaded at run time), scan code -> HID table, message boxes, the open-file dialog, the exception guard for window and dialog procedures |
 | `res/notices.txt` | third-party licence notices, embedded as RCDATA and shown in Help > About (no separate notices file ships) |
 | `version.h.in` | generated `em34xxw_version.h`: version (from `project(VERSION)`) and project page (`EM34XX_HOMEPAGE_URL`, empty = "to be announced") for VERSIONINFO and About |
@@ -509,8 +510,8 @@ em34xxw follows Windows' app mode (Settings > Personalization > Colors,
 "Choose your default app mode"; the `AppsUseLightTheme` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`),
 at start and when it changes (`WM_SETTINGCHANGE` "ImmersiveColorSet",
-`WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`). Dark, and with documented calls
-only:
+`WM_THEMECHANGED`, `WM_SYSCOLORCHANGE`). The helpers, the colours and
+the dialogs' part are in `win32_dark.*`. Dark, with documented calls:
 
 - the title bar dark (`DwmSetWindowAttribute`,
   `DWMWA_USE_IMMERSIVE_DARK_MODE`, Windows 10 20H1 and 11; looked up at run
@@ -536,8 +537,41 @@ only:
   draw light; and on a switch while shown, a frame change so the caption
   is drawn again.
 
-The menu bar, context menus, tooltips, dialogs and the output tray stay
-light: Windows offers no documented dark mode for them. High contrast is
+Windows documents no dark mode for menus and dialog boxes. em34xxw makes
+them dark as Windows' own programs and other Win32 programs (Notepad++
+among them) do, with undocumented means, each looked up or used only
+where it exists, so that a Windows without it is left as it was:
+
+- the pop-up menus (the menu bar's and context menus): `uxtheme.dll`
+  ordinals 135 (`SetPreferredAppMode`, ForceDark or Default; on 1809
+  `AllowDarkModeForApp`) and 136 (`FlushMenuThemes`), looked up only from
+  Windows 10 1809 (build 17763), before which the ordinals may be other
+  functions;
+- the menu bar drawn by the main window: `WM_UAHDRAWMENU` (0x91, the bar's
+  background) and `WM_UAHDRAWMENUITEM` (0x92, an item: its text with the
+  theme's menu font, `DrawThemeTextEx`), which `DefWindowProc` sends
+  before drawing the bar itself; and the light line Windows draws under
+  the bar, outside both bar and client area, painted over after
+  `WM_NCPAINT` and `WM_NCACTIVATE`;
+- every dialog box (all of them run through `guarded_dialog`, which calls
+  `dark_dialog_before` and `dark_dialog_after` around the dialog's own
+  procedure), and a dialog inside one (the profile editor's session page):
+  the dark title bar; the background and the fields' colours from
+  `WM_CTLCOLOR*`; push buttons, list boxes and list views with the
+  `DarkMode_Explorer` theme, edit and combo boxes with `DarkMode_CFD`, a
+  list view's header with `DarkMode_ItemsView`. What those themes leave
+  light is drawn by em34xxw: check boxes, radio buttons and group boxes
+  (subclassed; a themed button draws its text black whatever
+  `WM_CTLCOLORSTATIC` says), the tab control (subclassed; no dark theme
+  has tabs), a disabled push button (`NM_CUSTOMDRAW`: the theme dims its
+  text so little that it reads as enabled), the sunken border of a list
+  box or list view (after `WM_NCPAINT`), and the owner-drawn terminal
+  list of the profile editor. A tab's page loses the tab texture
+  (`EnableThemeDialogTexture`) while dark. A dialog follows a switch of
+  the app mode while it is open.
+
+Message boxes, tooltips, the system's own dialogs (open file, print) and
+the output tray's preview of the paper stay light. High contrast is
 never dark here: its own colours apply. Before Windows 10 1607 (build
 14393), which brought the app mode, em34xxw does not read the setting at
 all (`VerifyVersionInfoW`; the manifest declares Windows 10, so the real

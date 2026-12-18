@@ -764,7 +764,9 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
     const bool selected = (di.itemState & ODS_SELECTED) != 0;
     const bool ready = di.itemID == UINT(-1) || di.itemID >= d.choices.size() || d.choices[di.itemID].ready;
     const bool disabled = (di.itemState & ODS_DISABLED) != 0;
-    FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    const bool dark = dialog_is_dark(di.hwndItem);
+    if (dark) fill(di.hDC, di.rcItem, selected ? kDarkHighlight : kDarkField);
+    else FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
     if (di.itemID != UINT(-1)) {
         wchar_t text[128] = L"";
         if (SendMessageW(di.hwndItem, CB_GETLBTEXTLEN, di.itemID, 0) < 127)
@@ -772,7 +774,11 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
         // Grey for a model that cannot run yet; on the selection bar the
         // highlight colours keep it readable, and its text still says why.
         const int colour = selected ? COLOR_HIGHLIGHTTEXT : (!ready || disabled) ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT;
-        const COLORREF old = SetTextColor(di.hDC, GetSysColor(colour));
+        const COLORREF fore = !dark                    ? GetSysColor(colour)
+                              : selected                 ? kDarkText
+                              : (!ready || disabled)     ? kDarkTextDisabled
+                                                         : kDarkText;
+        const COLORREF old = SetTextColor(di.hDC, fore);
         const int mode = SetBkMode(di.hDC, TRANSPARENT);
         RECT r = di.rcItem;
         r.left += 3;
@@ -808,8 +814,9 @@ INT_PTR CALLBACK profile_page_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
 
 // The session page, with the tab's themed background.
 void profile_make_page(HWND dlg, ProfileDlg& d) {
-    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg, profile_page_proc, 0);
-    if (d.page) EnableThemeDialogTexture(d.page, ETDT_ENABLETAB);
+    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg,
+                                guarded_dialog<profile_page_proc>, 0);
+    if (d.page) EnableThemeDialogTexture(d.page, dialog_is_dark(dlg) ? ETDT_DISABLE : ETDT_ENABLETAB);
 }
 
 // Lay the page on the tab control's display area (below the tab row, which
