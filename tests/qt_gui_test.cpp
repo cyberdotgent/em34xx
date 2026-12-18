@@ -541,7 +541,7 @@ int main(int argc, char** argv) {
                  // The 3477 has no pointing-device port: no mouse to plug in.
                  QCheckBox* mouse = nullptr;
                  for (QCheckBox* b : d->findChildren<QCheckBox*>())
-                     if (b->text().contains(QStringLiteral("pointing-device port"))) mouse = b;
+                     if (b->text().contains(QStringLiteral("mouse support"))) mouse = b;
                  if (!mouse) fail("no mouse box");
                  else if (mouse->isEnabled() || mouse->isChecked()) fail("the 3477 offers a mouse");
                  tabs->setCurrentIndex(1);

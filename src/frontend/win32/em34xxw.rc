@@ -182,7 +182,7 @@ BEGIN
     AUTOCHECKBOX    "Scan &lines", IDC_PE_CRT, 200, 36, 76, 10
     // A mouse on the pointing-device port (Profile::pointing_device),
     // enabled for a terminal type that has the port.
-    AUTOCHECKBOX    "&Mouse on the pointing-device port", IDC_PE_MOUSE, 72, 51, 200, 10
+    AUTOCHECKBOX    "Enable &mouse support", IDC_PE_MOUSE, 72, 51, 200, 10
     // One tab per session of the terminal (ModelInfo::sessions); the page
     // on it (IDD_PROFILE_SESSION) shows the selected one.
     CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 72, 276, 54

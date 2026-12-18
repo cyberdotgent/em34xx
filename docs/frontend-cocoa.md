@@ -397,8 +397,8 @@ once any sheet or dialog on it has gone.
 ## Mouse (experimental)
 
 A connection profile can plug a PS/2 mouse into a 3486/3487's
-pointing-device port: Connection Settings, "Mouse on the pointing-device
-port" (`pointing_device = "mouse"` in the profile; docs/bringup-3486.md).
+pointing-device port: Connection Settings, "Enable mouse support"
+(`pointing_device = "mouse"` in the profile; docs/bringup-3486.md).
 Only a terminal type that has the port offers it. Plugging the mouse in or
 out restarts the terminal, as another terminal type does (Connection
 Settings asks first), and its sessions reconnect. A profile that names a

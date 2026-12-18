@@ -596,7 +596,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* crt = new QCheckBox(QStringLiteral("&Scan lines (CRT rendering)"), terminal);
     // A mouse on the pointing-device port (Profile::pointing_device): only
     // a terminal that has the port offers it.
-    auto* mouse = new QCheckBox(QStringLiteral("&Mouse on the pointing-device port"), terminal);
+    auto* mouse = new QCheckBox(QStringLiteral("Enable &mouse support"), terminal);
     tf->addRow(QStringLiteral("Terminal &type:"), model);
     tf->addRow(QStringLiteral("&CRT type:"), tube);
     tf->addRow(QString(), crt);

@@ -1058,7 +1058,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _model = popup({}, self, @selector(modelChosen:));
     _subtype = popup({}, self, @selector(phosphorChosen:));
     _crt = check_box(@"Scan lines", nil, nil);
-    _mouse = check_box(@"Mouse on the pointing-device port", nil, nil);
+    _mouse = check_box(@"Enable mouse support", nil, nil);
     NSGridView* terminal = form(@[
         @[ label(@"Terminal type:"), _model ],
         @[ label(@"CRT type:"), hstack(@[ _subtype, _crt ], 16) ],
