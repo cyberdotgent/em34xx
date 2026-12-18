@@ -983,6 +983,9 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             const TerminalChoice choice = d->choices[size_t(sel)];
             // The session tabs follow the terminal's sessions.
             auto follow = [&] {
+                // Keep a tick made before the type changed.
+                if (IsWindowEnabled(GetDlgItem(dlg, IDC_PE_MOUSE)))
+                    d->p.pointing_device = IsDlgButtonChecked(dlg, IDC_PE_MOUSE) == BST_CHECKED ? "mouse" : "";
                 profile_fit_mouse(dlg, *d);
                 profile_read(dlg, *d, true);
                 profile_fill_sessions(dlg, *d);

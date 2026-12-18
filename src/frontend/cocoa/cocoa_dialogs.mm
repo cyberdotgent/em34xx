@@ -1026,6 +1026,8 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
 
 // The session segments (and the mouse box) follow the terminal.
 - (void)followModel {
+    // Keep a tick made before the type changed.
+    if (_mouse.enabled) _p.pointing_device = _mouse.state == NSControlStateValueOn ? "mouse" : "";
     [self fitMouse];
     [self read:true];
     [self fillSessions];
