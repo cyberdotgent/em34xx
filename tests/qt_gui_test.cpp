@@ -424,7 +424,7 @@ std::string status_text() {
     QMainWindow* w = main_window();
     if (!w) return {};
     for (QLabel* l : w->statusBar()->findChildren<QLabel*>())
-        if (l->text().startsWith(QStringLiteral("Profile:")) || l->text() == QStringLiteral("no profile"))
+        if (l->text().startsWith(QStringLiteral("Profile:")) || l->text() == QStringLiteral("No profile"))
             return l->text().toStdString();
     return {};
 }
@@ -771,7 +771,7 @@ int main(int argc, char** argv) {
             {"idle, no profile",
              [] {
                  if (QApplication::activeModalWidget()) return false;
-                 if (status_text() != "no profile") fail("status bar: " + status_text());
+                 if (status_text() != "No profile") fail("status bar: " + status_text());
                  return trigger("File", "Exit");
              }},
         };
