@@ -380,6 +380,7 @@ private:
 - (unsigned)mouseButtons;
 - (void)pasteClipboard;
 - (void)copyScreen:(bool)entire;
+- (void)copyImage;
 - (void)selectAllText;
 - (void)selectMouse:(NSPoint)p phase:(int)phase;
 - (void)clearSelection;
@@ -409,6 +410,10 @@ private:
 - (void)copyScreenText:(id)sender {
     (void)sender;
     [self.controller copyScreen:true];
+}
+- (void)copyScreenImage:(id)sender {
+    (void)sender;
+    [self.controller copyImage];
 }
 - (void)selectAll:(id)sender {
     (void)sender;
@@ -472,6 +477,7 @@ private:
     add(@"Paste", @selector(paste:));
     [menu addItem:NSMenuItem.separatorItem];
     add(@"Copy Screen", @selector(copyScreenText:));
+    add(@"Copy Screen as Image", @selector(copyScreenImage:));
     add(@"Select All", @selector(selectAll:));
     return menu;
 }
@@ -1172,6 +1178,34 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         [pb clearContents];
         if (![pb setString:ns(*text) forType:NSPasteboardTypeString])
             error_alert(_win, "Cannot copy screen text.");
+    });
+}
+
+// The picture as drawn (status row and cursor included, no selection), as PNG
+// and TIFF.
+- (void)copyImage {
+    guarded([&] {
+        [self releaseKeys];
+        if (_imgW <= 0 || _imgH <= 0 || _image.size() < size_t(_imgW) * size_t(_imgH)) {
+            error_alert(_win, "There is no screen picture to copy.");
+            return;
+        }
+        CGDataProviderRef data =
+            CGDataProviderCreateWithData(nullptr, _image.data(), size_t(_imgW) * size_t(_imgH) * 4, nullptr);
+        CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef img = CGImageCreate(size_t(_imgW), size_t(_imgH), 8, 32, size_t(_imgW) * 4, rgb,
+                                       kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, data, nullptr,
+                                       false, kCGRenderingIntentDefault);
+        NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithCGImage:img];
+        NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        NSData* tiff = rep.TIFFRepresentation;
+        CGImageRelease(img);
+        CGColorSpaceRelease(rgb);
+        CGDataProviderRelease(data);
+        NSPasteboard* pb = NSPasteboard.generalPasteboard;
+        [pb clearContents];
+        if (!png || ![pb setData:png forType:NSPasteboardTypePNG] || (tiff && ![pb setData:tiff forType:NSPasteboardTypeTIFF]))
+            error_alert(_win, "Cannot copy the screen picture.");
     });
 }
 
@@ -2116,6 +2150,7 @@ void CocoaFrontend::changed() {
     [self add:@"Cut" action:@selector(cut:) key:@"x" to:edit];
     [self add:@"Copy" action:@selector(copy:) key:@"c" to:edit];
     [self add:@"Copy Screen" action:@selector(copyScreenText:) key:nil to:edit];
+    [self add:@"Copy Screen as Image" action:@selector(copyScreenImage:) key:nil to:edit];
     [self add:@"Paste" action:@selector(paste:) key:@"v" to:edit];
     [self add:@"Select All" action:@selector(selectAll:) key:@"a" to:edit];
 

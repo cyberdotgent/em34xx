@@ -379,7 +379,10 @@ usages by position (`hid_from_keycode()`); modifiers come from
 
 **Edit > Copy (Command+C), Paste (Command+V), Select All (Command+A)**
 and Copy Screen reach the terminal view through the
-normal responder chain. Text fields keep their ordinary Paste behavior.
+normal responder chain. Copy Screen as Image (also in the view's contextual
+menu) puts the picture as drawn on the pasteboard as PNG and TIFF: the status
+row and cursor included, at the window's size, with the CRT rendering if it is
+on and without the selection's highlight. Text fields keep their ordinary Paste behavior.
 Forced key releases do not invoke tap actions. See
 [keyboard.md](keyboard.md#clipboard-paste) for supported text, pacing and
 limitations.

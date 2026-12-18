@@ -274,6 +274,7 @@ startup profile only open files in `profiles\` and do not ask.
 | Edit | Copy (Ctrl+Shift+C) | | copy selection, or the full main display if none |
 | Edit | Paste (Ctrl+Shift+V) | | type clipboard text at the terminal cursor |
 | Edit | Copy Screen | | copy the full main display |
+| Edit | Copy Screen as Image | | the picture as drawn, as a bitmap (`CF_DIB`): status row and cursor included, at the window's size, with the CRT rendering if it is on, without the selection's highlight. Also in the screen's context menu |
 | Edit | Select All (Ctrl+Shift+A) | | select all main display cells |
 | Edit | Connection Settings... (Ctrl+Shift+E) | | the running profile in the editor (OK, Cancel). A change marks the profile modified (`*`; saved with Save, asked about on exit or when another profile is opened) and applies at once: the CRT type and scan lines as in "Applying a profile's terminal settings", connection changes (hosts, ports, devices, TLS) by reconnecting with the terminal running. Without a profile it is New Connection |
 | Edit | Keymap... | yes | the keymap editor |

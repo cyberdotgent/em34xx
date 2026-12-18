@@ -42,6 +42,7 @@ BEGIN
     BEGIN
         MENUITEM "&Copy\tCtrl+Shift+C",                  ID_EDIT_COPY
         MENUITEM "Copy &Screen",                        ID_EDIT_COPY_SCREEN
+        MENUITEM "Copy Screen as &Image",               ID_EDIT_COPY_IMAGE
         MENUITEM "Select &All\tCtrl+Shift+A",             ID_EDIT_SELECT_ALL
         MENUITEM "&Paste\tCtrl+Shift+V",                 ID_EDIT_PASTE
         MENUITEM SEPARATOR

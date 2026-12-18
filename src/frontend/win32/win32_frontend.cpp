@@ -290,6 +290,8 @@ private:
     bool terminal_mouse();
     void paste_clipboard();
     void copy_screen(bool entire);
+    // The picture as drawn (status row and cursor included, no selection) as a bitmap.
+    void copy_image();
     void select_all_text();
     ScreenArea selection_area() const;
     void clear_selection();
@@ -792,6 +794,29 @@ void Win32Frontend::paint() {
     for (RECT& r : parts)
         if (r.right > r.left && r.bottom > r.top) FillRect(dc, &r, black);
     if (img_w_ > 0 && img_h_ > 0 && image_.size() >= size_t(img_w_) * size_t(img_h_)) {
+        // The selection is a translucent blue over the text, as in the Qt
+        // and Cocoa front ends: inverting it made a one-cell selection look
+        // like the terminal's cursor.
+        const std::vector<uint32_t>* pixels = &image_;
+        std::vector<uint32_t> shaded;
+        if (selection_.active()) {
+            const auto a = selection_.highlight(selection_area());
+            const int x0 = std::max(0, int(a.x) - int(img_rect_.left));
+            const int y0 = std::max(0, int(a.y) - int(img_rect_.top));
+            const int x1 = std::min(img_w_, int(a.x + a.w + 0.5) - int(img_rect_.left));
+            const int y1 = std::min(img_h_, int(a.y + a.h + 0.5) - int(img_rect_.top));
+            shaded = image_;
+            constexpr unsigned kAlpha = 95, kR = 100, kG = 170, kB = 255;   // of 255
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    uint32_t& p = shaded[size_t(y) * size_t(img_w_) + size_t(x)];
+                    const auto mix = [](unsigned under, unsigned over) {
+                        return (under * (255 - kAlpha) + over * kAlpha + 127) / 255;
+                    };
+                    p = (mix((p >> 16) & 0xFF, kR) << 16) | (mix((p >> 8) & 0xFF, kG) << 8) | mix(p & 0xFF, kB);
+                }
+            pixels = &shaded;
+        }
         BITMAPINFO bi;
         ZeroMemory(&bi, sizeof bi);
         bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -801,14 +826,9 @@ void Win32Frontend::paint() {
         bi.bmiHeader.biBitCount = 32;
         bi.bmiHeader.biCompression = BI_RGB;
         SetDIBitsToDevice(dc, img_rect_.left, img_rect_.top, DWORD(img_w_), DWORD(img_h_), 0, 0, 0, UINT(img_h_),
-                          image_.data(), &bi, DIB_RGB_COLORS);
+                          pixels->data(), &bi, DIB_RGB_COLORS);
     } else {
         FillRect(dc, &d, black);
-    }
-    if (selection_.active()) {
-        const auto a = selection_.highlight(selection_area());
-        RECT sel{LONG(a.x), LONG(a.y), LONG(a.x + a.w + 0.5), LONG(a.y + a.h + 0.5)};
-        InvertRect(dc, &sel);
     }
     EndPaint(h, &ps);
 }
@@ -980,6 +1000,41 @@ void Win32Frontend::select_all_text() {
     RECT d = display_rect();
     InvalidateRect(hwnd_.load(), &d, FALSE);
     if (!ok) error_box(hwnd_.load(), "Screen text is unavailable.");
+}
+
+void Win32Frontend::copy_image() {
+    release_keys();
+    HWND h = hwnd_.load();
+    if (img_w_ <= 0 || img_h_ <= 0 || image_.size() < size_t(img_w_) * size_t(img_h_)) {
+        error_box(h, "There is no screen picture to copy.");
+        return;
+    }
+    // CF_DIB: a BITMAPINFOHEADER, then 32-bit rows bottom-up, as most
+    // programs expect.
+    const size_t row = size_t(img_w_) * 4;
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + row * size_t(img_h_));
+    if (!data) { error_box(h, "Cannot allocate the clipboard image."); return; }
+    auto* dest = static_cast<unsigned char*>(GlobalLock(data));
+    if (!dest) { GlobalFree(data); error_box(h, "Cannot lock the clipboard image."); return; }
+    BITMAPINFOHEADER bh{};
+    bh.biSize = sizeof bh;
+    bh.biWidth = img_w_;
+    bh.biHeight = img_h_;
+    bh.biPlanes = 1;
+    bh.biBitCount = 32;
+    bh.biCompression = BI_RGB;
+    bh.biSizeImage = DWORD(row * size_t(img_h_));
+    std::memcpy(dest, &bh, sizeof bh);
+    for (int y = 0; y < img_h_; ++y)
+        std::memcpy(dest + sizeof bh + row * size_t(img_h_ - 1 - y), image_.data() + size_t(y) * size_t(img_w_), row);
+    GlobalUnlock(data);
+    if (!OpenClipboard(h)) { GlobalFree(data); error_box(h, "Cannot open clipboard."); return; }
+    const bool ok = EmptyClipboard() && SetClipboardData(CF_DIB, data);
+    CloseClipboard();
+    if (!ok) {
+        GlobalFree(data);
+        error_box(h, "Cannot copy the screen picture.");
+    }
 }
 
 void Win32Frontend::copy_screen(bool entire) {
@@ -1722,6 +1777,7 @@ void Win32Frontend::command(int id) {
     case ID_FILE_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
     case ID_EDIT_COPY: copy_screen(false); break;
     case ID_EDIT_COPY_SCREEN: copy_screen(true); break;
+    case ID_EDIT_COPY_IMAGE: copy_image(); break;
     case ID_EDIT_SELECT_ALL: select_all_text(); break;
     case ID_EDIT_PASTE: paste_clipboard(); break;
     case ID_EDIT_KEYMAP: edit_keymap(); break;
@@ -1947,6 +2003,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         AppendMenuW(popup, MF_STRING, ID_EDIT_PASTE, L"&Paste\tCtrl+Shift+V");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_SCREEN, L"Copy &Screen");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_IMAGE, L"Copy Screen as &Image");
         AppendMenuW(popup, MF_STRING, ID_EDIT_SELECT_ALL, L"Select &All\tCtrl+Shift+A");
         const UINT chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                                            at.x, at.y, 0, hwnd, nullptr);

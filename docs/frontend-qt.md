@@ -232,7 +232,10 @@ menu command runs. Forced releases do not invoke tap actions such as Enter
 or Reset.
 
 **Edit > Copy (Ctrl+Shift+C), Paste (Ctrl+Shift+V), Select All (Ctrl+Shift+A)**
-and Copy Screen provide native terminal clipboard operations.
+and Copy Screen provide native terminal clipboard operations. Copy Screen
+as Image (also in the screen's context menu) puts the picture as drawn on the
+clipboard: the status row and cursor included, at the window's size, with the
+CRT rendering if it is on and without the selection's highlight.
 See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
 pacing and limitations.
 
