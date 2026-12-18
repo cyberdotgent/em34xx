@@ -276,6 +276,8 @@ private:
     void release_keys();
     void paste_clipboard();
     void copy_screen(bool entire);
+    // The picture as drawn (status row and cursor included, no selection) as a bitmap.
+    void copy_image();
     void select_all_text();
     ScreenArea selection_area() const;
     void clear_selection();
@@ -913,6 +915,41 @@ void Win32Frontend::select_all_text() {
     RECT d = display_rect();
     InvalidateRect(hwnd_.load(), &d, FALSE);
     if (!ok) error_box(hwnd_.load(), "Screen text is unavailable.");
+}
+
+void Win32Frontend::copy_image() {
+    release_keys();
+    HWND h = hwnd_.load();
+    if (img_w_ <= 0 || img_h_ <= 0 || image_.size() < size_t(img_w_) * size_t(img_h_)) {
+        error_box(h, "There is no screen picture to copy.");
+        return;
+    }
+    // CF_DIB: a BITMAPINFOHEADER, then 32-bit rows bottom-up, as most
+    // programs expect.
+    const size_t row = size_t(img_w_) * 4;
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + row * size_t(img_h_));
+    if (!data) { error_box(h, "Cannot allocate the clipboard image."); return; }
+    auto* dest = static_cast<unsigned char*>(GlobalLock(data));
+    if (!dest) { GlobalFree(data); error_box(h, "Cannot lock the clipboard image."); return; }
+    BITMAPINFOHEADER bh{};
+    bh.biSize = sizeof bh;
+    bh.biWidth = img_w_;
+    bh.biHeight = img_h_;
+    bh.biPlanes = 1;
+    bh.biBitCount = 32;
+    bh.biCompression = BI_RGB;
+    bh.biSizeImage = DWORD(row * size_t(img_h_));
+    std::memcpy(dest, &bh, sizeof bh);
+    for (int y = 0; y < img_h_; ++y)
+        std::memcpy(dest + sizeof bh + row * size_t(img_h_ - 1 - y), image_.data() + size_t(y) * size_t(img_w_), row);
+    GlobalUnlock(data);
+    if (!OpenClipboard(h)) { GlobalFree(data); error_box(h, "Cannot open clipboard."); return; }
+    const bool ok = EmptyClipboard() && SetClipboardData(CF_DIB, data);
+    CloseClipboard();
+    if (!ok) {
+        GlobalFree(data);
+        error_box(h, "Cannot copy the screen picture.");
+    }
 }
 
 void Win32Frontend::copy_screen(bool entire) {
@@ -1638,6 +1675,7 @@ void Win32Frontend::command(int id) {
     case ID_FILE_EXIT: PostMessageW(h, WM_CLOSE, 0, 0); break;
     case ID_EDIT_COPY: copy_screen(false); break;
     case ID_EDIT_COPY_SCREEN: copy_screen(true); break;
+    case ID_EDIT_COPY_IMAGE: copy_image(); break;
     case ID_EDIT_SELECT_ALL: select_all_text(); break;
     case ID_EDIT_PASTE: paste_clipboard(); break;
     case ID_EDIT_KEYMAP: edit_keymap(); break;
@@ -1829,6 +1867,7 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         AppendMenuW(popup, MF_STRING, ID_EDIT_PASTE, L"&Paste\tCtrl+Shift+V");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_SCREEN, L"Copy &Screen");
+        AppendMenuW(popup, MF_STRING, ID_EDIT_COPY_IMAGE, L"Copy Screen as &Image");
         AppendMenuW(popup, MF_STRING, ID_EDIT_SELECT_ALL, L"Select &All\tCtrl+Shift+A");
         const UINT chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
                                            at.x, at.y, 0, hwnd, nullptr);

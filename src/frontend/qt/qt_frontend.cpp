@@ -330,6 +330,15 @@ public:
         return true;
     }
 
+    // The picture as drawn (status row and cursor included, no selection).
+    bool copy_image() {
+        if (image_.empty() || out_w_ <= 0 || out_h_ <= 0) return false;
+        const QImage img(reinterpret_cast<const uchar*>(image_.data()), out_w_, out_h_, qsizetype(out_w_) * 4,
+                         QImage::Format_RGB32);
+        QApplication::clipboard()->setImage(img.copy());
+        return true;
+    }
+
     bool select_all_text() {
         const auto snapshot = emu_.with_machine([](Machine& m) { return m.screen_text(); });
         const bool ok = selection_.select_all(snapshot);
@@ -825,6 +834,9 @@ void MainWindow::build_menus() {
     QAction* copy_screen = add_action(edit, QStringLiteral("Copy &Screen"), [this] {
         if (!screen_->copy_text(true)) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
     });
+    QAction* copy_image = add_action(edit, QStringLiteral("Copy Screen as &Image"), [this] {
+        if (!screen_->copy_image()) statusBar()->showMessage(QStringLiteral("There is no screen picture to copy."), 5000);
+    });
     QAction* select_all = add_action(edit, QStringLiteral("Select &All"), [this] {
         if (!screen_->select_all_text()) statusBar()->showMessage(QStringLiteral("Screen text is unavailable."), 5000);
     }, cs(Qt::Key_A));
@@ -839,7 +851,7 @@ void MainWindow::build_menus() {
     // after the popup has closed and the terminal has its focus back.
     screen_->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(screen_, &QWidget::customContextMenuRequested, this,
-                     [this, copy, paste, copy_screen, select_all](const QPoint& pos) {
+                     [this, copy, paste, copy_screen, copy_image, select_all](const QPoint& pos) {
         screen_->release_keys();
         QMenu popup;
         auto item = [&](QAction* source) {
@@ -852,6 +864,7 @@ void MainWindow::build_menus() {
         QAction* p = item(paste);
         popup.addSeparator();
         QAction* s = item(copy_screen);
+        QAction* im = item(copy_image);
         QAction* all = item(select_all);
         QAction* chosen = popup.exec(screen_->mapToGlobal(pos));
         if (isActiveWindow()) screen_->setFocus();
@@ -859,6 +872,7 @@ void MainWindow::build_menus() {
         if (chosen == c) copy->trigger();
         else if (chosen == p) paste->trigger();
         else if (chosen == s) copy_screen->trigger();
+        else if (chosen == im) copy_image->trigger();
         else if (chosen == all) select_all->trigger();
     });
 
