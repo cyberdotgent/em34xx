@@ -22,6 +22,8 @@
 
 #include <commctrl.h>
 #include <shellapi.h>
+#include <uxtheme.h>
+#include <vssym32.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -31,6 +33,7 @@
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -492,22 +495,25 @@ void fill(HDC dc, const RECT& r, COLORREF c) {
     SetDCBrushColor(dc, old);
 }
 
-// Whether this Windows has an app mode: Windows 10 1607 (build 14393) and
-// later. The manifest declares Windows 10, so VerifyVersionInfo sees the
-// real version.
-bool dark_mode_supported() {
+// Whether this Windows is build `build` of Windows 10 or later.
+bool windows10_build_at_least(DWORD build) {
     OSVERSIONINFOEXW v;
     ZeroMemory(&v, sizeof v);
     v.dwOSVersionInfoSize = sizeof v;
     v.dwMajorVersion = 10;
     v.dwMinorVersion = 0;
-    v.dwBuildNumber = 14393;
+    v.dwBuildNumber = build;
     ULONGLONG mask = 0;
     mask = VerSetConditionMask(mask, VER_MAJORVERSION, VER_GREATER_EQUAL);
     mask = VerSetConditionMask(mask, VER_MINORVERSION, VER_GREATER_EQUAL);
     mask = VerSetConditionMask(mask, VER_BUILDNUMBER, VER_GREATER_EQUAL);
     return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_BUILDNUMBER, mask) != FALSE;
 }
+
+// Whether this Windows has an app mode: Windows 10 1607 (build 14393) and
+// later. The manifest declares Windows 10, so VerifyVersionInfo sees the
+// real version.
+bool dark_mode_supported() { return windows10_build_at_least(14393); }
 
 // Whether Windows runs apps dark (Settings > Personalization > Colors,
 // "Choose your default app mode"); never in high contrast, whose colours
@@ -538,6 +544,126 @@ void dark_title_bar(HWND h, bool dark) {
     if (!set) return;
     const BOOL on = dark ? TRUE : FALSE;
     set(h, 20, &on, sizeof on);
+}
+
+// The pop-up menus dark or light. Windows documents no way to do it; its
+// own programs, and Win32 programs such as Notepad++, call two exports of
+// uxtheme.dll that have only an ordinal: 135, SetPreferredAppMode (1903 and
+// later; AllowDarkModeForApp(BOOL) on 1809, which 2 and 0 serve as well),
+// and 136, FlushMenuThemes. They are there from Windows 10 1809 (build
+// 17763); on an earlier Windows the ordinals may be other functions, so they
+// are not looked up at all.
+void dark_menus(bool dark) {
+    using SetMode = int(WINAPI*)(int);
+    using Flush = void(WINAPI*)();
+    static const bool have = windows10_build_at_least(17763);
+    static HMODULE ux = have ? LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
+    if (!ux) return;
+    static const auto set_mode =
+        reinterpret_cast<SetMode>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(135))));
+    static const auto flush = reinterpret_cast<Flush>(reinterpret_cast<void*>(GetProcAddress(ux, MAKEINTRESOURCEA(136))));
+    if (!set_mode || !flush) return;
+    set_mode(dark ? 2 : 0);   // ForceDark : Default
+    flush();
+}
+
+// The menu bar while dark. Windows draws it light whatever the app mode; a
+// window may draw it itself through two undocumented messages that
+// DefWindowProc sends before it draws: WM_UAHDRAWMENU (the bar's
+// background) and WM_UAHDRAWMENUITEM (one item). Their layouts below are
+// those Win32 programs that draw a dark menu bar use.
+constexpr UINT WM_UAHDRAWMENU = 0x0091;
+constexpr UINT WM_UAHDRAWMENUITEM = 0x0092;
+
+struct UahMenu {
+    HMENU hmenu;
+    HDC hdc;
+    DWORD flags;
+};
+
+struct UahMenuItem {
+    int position;
+    DWORD metrics[8];        // UAHMENUITEMMETRICS: the bar's or a pop-up's sizes
+    DWORD popup_metrics[5];  // UAHMENUPOPUPMETRICS
+};
+
+struct UahDrawMenuItem {
+    DRAWITEMSTRUCT dis;
+    UahMenu um;
+    UahMenuItem umi;
+};
+
+// The menu bar's rectangle in window coordinates.
+bool menu_bar_rect(HWND h, RECT& bar) {
+    MENUBARINFO mbi;
+    ZeroMemory(&mbi, sizeof mbi);
+    mbi.cbSize = sizeof mbi;
+    if (!GetMenuBarInfo(h, OBJID_MENU, 0, &mbi)) return false;
+    RECT w;
+    GetWindowRect(h, &w);
+    bar = mbi.rcBar;
+    OffsetRect(&bar, -w.left, -w.top);
+    return true;
+}
+
+void paint_dark_menu_bar(HWND h, const UahMenu& um) {
+    RECT bar;
+    if (menu_bar_rect(h, bar)) fill(um.hdc, bar, kDarkBar);
+}
+
+void paint_dark_menu_item(HWND h, const UahDrawMenuItem& item) {
+    wchar_t text[256] = {};
+    MENUITEMINFOW mii;
+    ZeroMemory(&mii, sizeof mii);
+    mii.cbSize = sizeof mii;
+    mii.fMask = MIIM_STRING;
+    mii.dwTypeData = text;
+    mii.cch = UINT(std::size(text) - 1);
+    GetMenuItemInfoW(item.um.hmenu, UINT(item.umi.position), TRUE, &mii);
+
+    const UINT state = item.dis.itemState;
+    const bool disabled = (state & (ODS_INACTIVE | ODS_GRAYED | ODS_DISABLED)) != 0;
+    COLORREF back = kDarkBar;
+    if (state & ODS_SELECTED) back = kDarkPressed;
+    else if (state & ODS_HOTLIGHT) back = kDarkHot;
+    fill(item.um.hdc, item.dis.rcItem, back);
+
+    DWORD flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
+    if (state & ODS_NOACCEL) flags |= DT_HIDEPREFIX;
+    RECT r = item.dis.rcItem;
+    // Drawn with the theme's menu font, as the light bar is.
+    if (HTHEME theme = OpenThemeData(h, L"Menu")) {
+        DTTOPTS opts;
+        ZeroMemory(&opts, sizeof opts);
+        opts.dwSize = sizeof opts;
+        opts.dwFlags = DTT_TEXTCOLOR;
+        opts.crText = disabled ? kDarkTextDisabled : kDarkText;
+        DrawThemeTextEx(theme, item.um.hdc, MENU_BARITEM, MBI_NORMAL, text, -1, flags, &r, &opts);
+        CloseThemeData(theme);
+    } else {
+        const int mode = SetBkMode(item.um.hdc, TRANSPARENT);
+        const COLORREF old = SetTextColor(item.um.hdc, disabled ? kDarkTextDisabled : kDarkText);
+        DrawTextW(item.um.hdc, text, -1, &r, flags);
+        SetTextColor(item.um.hdc, old);
+        SetBkMode(item.um.hdc, mode);
+    }
+}
+
+// Under the bar Windows draws a light line, in the frame, outside both the
+// bar and the client area: painted over after the frame is drawn.
+void paint_dark_menu_line(HWND h) {
+    RECT c, w;
+    GetClientRect(h, &c);
+    MapWindowPoints(h, nullptr, reinterpret_cast<POINT*>(&c), 2);
+    GetWindowRect(h, &w);
+    OffsetRect(&c, -w.left, -w.top);
+    RECT line = c;
+    line.bottom = c.top;
+    line.top = c.top - 1;
+    if (HDC dc = GetWindowDC(h)) {
+        fill(dc, line, kDarkBar);
+        ReleaseDC(h, dc);
+    }
 }
 } // namespace
 
@@ -639,6 +765,8 @@ void Win32Frontend::apply_theme(bool always) {
     dark_ = dark;
     HWND h = hwnd_.load();
     dark_title_bar(h, dark_);
+    dark_menus(dark_);
+    if (changed) DrawMenuBar(h);
     // A shown window's caption is drawn again only with its frame.
     if (changed && IsWindowVisible(h))
         SetWindowPos(h, nullptr, 0, 0, 0, 0,
@@ -2042,6 +2170,21 @@ LRESULT Win32Frontend::handle(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT:
         paint();
         return 0;
+    case WM_UAHDRAWMENU:
+        if (!dark_) break;
+        paint_dark_menu_bar(hwnd, *reinterpret_cast<const UahMenu*>(lp));
+        return TRUE;
+    case WM_UAHDRAWMENUITEM:
+        if (!dark_) break;
+        paint_dark_menu_item(hwnd, *reinterpret_cast<const UahDrawMenuItem*>(lp));
+        return TRUE;
+    case WM_NCPAINT:
+    case WM_NCACTIVATE: {
+        if (!dark_) break;
+        const LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
+        paint_dark_menu_line(hwnd);
+        return r;
+    }
     case WM_SETTINGCHANGE:
         // Settings > Personalization > Colors: the app mode, light or dark.
         if (toolbar_ && lp && lstrcmpW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0) apply_theme(false);
