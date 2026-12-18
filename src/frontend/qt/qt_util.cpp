@@ -41,7 +41,16 @@ public:
         return current().pixmap(size, mode, state);
     }
     QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
+#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
+        // Before Qt 6.8, QIcon::pixmap(size, scale) hands its engine the
+        // size in device pixels (size * scale); from 6.8, unscaled. Passed on
+        // as it is, the inner icon would scale it again and pick a larger
+        // drawing scaled down instead of the pixel-exact one.
+        const QSize logical = scale > 0 ? (QSizeF(size) / scale).toSize() : size;
+        return current().pixmap(logical, scale, mode, state);
+#else
         return current().pixmap(size, scale, mode, state);
+#endif
     }
     QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
         return current().actualSize(size, mode, state);
