@@ -323,6 +323,8 @@ private:
     enum class ModelSwitch { Same, Switched, Failed };
     // Restart the emulator as the profile's model when it is another one.
     ModelSwitch switch_model(const Profile& p);
+    // The running terminal's pointing device as a profile names it ("" = none).
+    std::string pointing_device();
     // Apply the profile's terminal settings, then connect: after a power
     // cycle (as switching the terminal on) or, with power_cycle false, by
     // plugging the controller in with the terminal running.
@@ -1215,12 +1217,20 @@ const Model* Win32Frontend::profile_model(const Profile& p, const std::string& w
     return ensure_model_roms(h, dirs(), *model, what, &model->variant_named(p.variant)) ? model : nullptr;
 }
 
+std::string Win32Frontend::pointing_device() {
+    const std::string d = emu_->with_machine([](Machine& m) { return m.options().pointing_device; });
+    return d == "none" ? std::string() : d;
+}
+
 Win32Frontend::ModelSwitch Win32Frontend::switch_model(const Profile& p) {
     // The same unit: the model and its variant (a profile that names none
     // means the model's first).
+    // A mouse is plugged in or out with the terminal off: that is a
+    // restart too.
     Profile want = p;
     want.normalize();
-    if (want.model == model_name_ && want.variant == app_->variant().id) return ModelSwitch::Same;
+    if (want.model == model_name_ && want.variant == app_->variant().id && want.pointing_device == pointing_device())
+        return ModelSwitch::Same;
     HWND h = hwnd_.load();
     const Model* model = profile_model(p, "This connection");
     if (!model) return ModelSwitch::Failed;
@@ -1229,6 +1239,7 @@ Win32Frontend::ModelSwitch Win32Frontend::switch_model(const Profile& p) {
     TerminalOptions options = emu_->with_machine([](Machine& m) { return m.options(); });
     options.variant = want.variant;
     options.phosphor = want.phosphor;
+    options.pointing_device = want.pointing_device.empty() ? "none" : want.pointing_device;
     // A variant with its own firmware keeps its own (Model::storage_name).
     const std::string stored_as = model->storage_name(model->variant_named(want.variant));
     options.nvram_path = runtime_path(dirs().nvram_file(stored_as));
@@ -1364,13 +1375,19 @@ void Win32Frontend::edit_connection() {
     p.normalize();
     // Another terminal type (model or variant): it needs its ROM images and
     // a restart; refused or not possible, the terminal stays and the other
-    // changes apply. The CRT type of a monochrome unit changes at once.
-    if ((p.model != model_name_ || p.variant != app_->variant().id) &&
-        (!profile_model(p, "This connection") ||
-         message_box(h, string_with(IDS_MODEL_RESET_CONFIRM, p.variant), MB_YESNO | MB_ICONQUESTION) != IDYES)) {
+    // changes apply. The CRT type of a monochrome unit changes at once. A
+    // mouse plugged in or out restarts the terminal too.
+    const bool new_type = p.model != model_name_ || p.variant != app_->variant().id;
+    const bool new_pointer = p.pointing_device != pointing_device();
+    const std::string ask = new_type               ? string_with(IDS_MODEL_RESET_CONFIRM, p.variant)
+                            : p.pointing_device.empty() ? narrow(load_string(IDS_MOUSE_UNPLUG_CONFIRM))
+                                                        : narrow(load_string(IDS_MOUSE_PLUG_CONFIRM));
+    if ((new_type || new_pointer) &&
+        (!profile_model(p, "This connection") || message_box(h, ask, MB_YESNO | MB_ICONQUESTION) != IDYES)) {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
         p.normalize();
     }
     Profile same_terminal = old;
@@ -1378,6 +1395,7 @@ void Win32Frontend::edit_connection() {
     same_terminal.variant = p.variant;
     same_terminal.phosphor = p.phosphor;
     same_terminal.crt = p.crt;
+    same_terminal.pointing_device = p.pointing_device;
     // Printer settings only change how the output tray shows printouts.
     bool printer_changed = false;
     for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
@@ -1391,6 +1409,7 @@ void Win32Frontend::edit_connection() {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
     }
     bool rebuilt = false;
     if (!apply_terminal_settings(p, rebuilt)) p.phosphor = app_->config().terminal.phosphor;
@@ -2185,19 +2204,15 @@ bool win32_prepare(Win32Launch& launch) {
         launch.settings = AppSettings();
     }
 
-    // Command line: an optional .em34xx profile to open and connect, and
-    // the experimental --mouse (a PS/2 mouse on a 3486/3487's
-    // pointing-device port; docs/frontend-win32.md, "Mouse").
+    // Command line: an optional .em34xx profile to open and connect.
     int argc = 0;
-    bool mouse = false;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; argv && i < argc; ++i) {
         const std::string a = narrow(argv[i]);
-        if (a == "--mouse") mouse = true;
-        else if (launch.profile_path.empty() && !a.empty() && a[0] != '-') launch.profile_path = a;
+        if (launch.profile_path.empty() && !a.empty() && a[0] != '-') launch.profile_path = a;
         else {
             error_box(nullptr, "Unknown command-line argument: " + a +
-                                   "\n\nUsage: em34xxw [--mouse] [PROFILE.em34xx]");
+                                   "\n\nUsage: em34xxw [PROFILE.em34xx]");
         }
     }
     if (argv) LocalFree(argv);
@@ -2293,7 +2308,6 @@ bool win32_prepare(Win32Launch& launch) {
                    "--log-file",
                    runtime_path(launch.dirs->root() + "\\em34xxw.log")};
     if (!start.crt) launch.args.push_back("--no-crt");
-    if (mouse) launch.args.push_back("--mouse");   // kept across model switches
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

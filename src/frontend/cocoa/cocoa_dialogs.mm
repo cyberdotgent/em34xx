@@ -833,6 +833,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     NSPopUpButton* _model;
     NSPopUpButton* _subtype;
     NSButton* _crt;
+    NSButton* _mouse;   // a mouse on the pointing-device port (Profile::pointing_device)
     // One segment per session of the terminal (ModelInfo::sessions); the
     // fields show the selected one.
     NSSegmentedControl* _sessions;
@@ -1012,8 +1013,20 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     });
 }
 
-// The session segments follow the terminal's sessions.
+// The mouse box follows the terminal type: a type without the
+// pointing-device port takes no mouse.
+- (void)fitMouse {
+    const NSInteger m = _model.indexOfSelectedItem;
+    const bool port = m >= 0 && size_t(m) < _models.size() &&
+                      pointing_device_error(_models[size_t(m)]->info(), "mouse").empty();
+    if (!port) _p.pointing_device.clear();
+    _mouse.enabled = port;
+    _mouse.state = port && _p.pointing_device == "mouse" ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+// The session segments (and the mouse box) follow the terminal.
 - (void)followModel {
+    [self fitMouse];
     [self read:true];
     [self fillSessions];
     [self updateTls];
@@ -1045,9 +1058,11 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _model = popup({}, self, @selector(modelChosen:));
     _subtype = popup({}, self, @selector(phosphorChosen:));
     _crt = check_box(@"Scan lines", nil, nil);
+    _mouse = check_box(@"Mouse on the pointing-device port", nil, nil);
     NSGridView* terminal = form(@[
         @[ label(@"Terminal type:"), _model ],
         @[ label(@"CRT type:"), hstack(@[ _subtype, _crt ], 16) ],
+        @[ empty(), _mouse ],
     ]);
     NSView* sessions = [self sessionBox];
     _tlsSummary = wrapping_label(@"", 340);
@@ -1072,6 +1087,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     [self fillModels:_p.variant];
     [self fillPhosphors:_p.phosphor];
     _crt.state = _p.crt ? NSControlStateValueOn : NSControlStateValueOff;
+    [self fitMouse];
     _session = 0;
     [self fillSessions];
     _panel.initialFirstResponder = _host;
@@ -1094,6 +1110,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         _p.phosphor = [self selectedPhosphor];
     }
     _p.crt = _crt.state == NSControlStateValueOn;
+    _p.pointing_device = _mouse.state == NSControlStateValueOn ? "mouse" : "";
     return [self storeSession:quiet];
 }
 

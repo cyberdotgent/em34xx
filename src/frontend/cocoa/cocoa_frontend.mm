@@ -185,7 +185,6 @@ struct Launch {
     steady::time_point tube_saved = steady::now();
     std::string keymap_path;    // the global keymap file, or "" for the built-in Mac map
     std::string log_file;       // the process's log
-    bool mouse = false;         // --mouse: a PS/2 mouse on a 3486/3487 (experimental)
 };
 
 // Text from a profile file, for an alert: no control characters (a host
@@ -1503,14 +1502,24 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     return ensure_model_roms(_win, [self dirs], *model, what, &model->variant_named(p.variant)) ? model : nullptr;
 }
 
+// The running terminal's pointing device as a profile names it ("" = none).
+- (std::string)pointingDevice {
+    const std::string d = _emu->with_machine([](Machine& m) { return m.options().pointing_device; });
+    return d == "none" ? std::string() : d;
+}
+
 // Restart the emulator as the profile's model when it is another one:
 // 0 = the same model, 1 = switched, -1 = not possible (after an alert).
 - (int)switchModel:(const Profile&)p {
     // The same unit: the model and its variant (a profile that names none
     // means the model's first).
+    // A mouse is plugged in or out with the terminal off: that is a
+    // restart too.
     Profile want = p;
     want.normalize();
-    if (want.model == _modelName && want.variant == _app->variant().id) return 0;
+    if (want.model == _modelName && want.variant == _app->variant().id &&
+        want.pointing_device == [self pointingDevice])
+        return 0;
     const Model* model = [self profileModel:p what:"This connection"];
     if (!model) return -1;
     // The new terminal as the profile describes it, with its own
@@ -1518,6 +1527,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     TerminalOptions options = _emu->with_machine([](Machine& m) { return m.options(); });
     options.variant = want.variant;
     options.phosphor = want.phosphor;
+    options.pointing_device = want.pointing_device.empty() ? "none" : want.pointing_device;
     // A variant with its own firmware keeps its own (Model::storage_name).
     const std::string stored_as = model->storage_name(model->variant_named(want.variant));
     options.nvram_path = [self dirs].nvram_file(stored_as);
@@ -1629,15 +1639,23 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         // Another terminal type (model or variant): it needs its ROM images
         // and a restart; refused or not possible, the terminal stays and
         // the other changes apply. The CRT type of a monochrome unit
-        // changes at once.
-        if ((p.model != _modelName || p.variant != _app->variant().id) &&
+        // changes at once. A mouse plugged in or out restarts it too.
+        const bool newType = p.model != _modelName || p.variant != _app->variant().id;
+        const bool newPointer = p.pointing_device != [self pointingDevice];
+        if ((newType || newPointer) &&
             (![self profileModel:p what:"This connection"] ||
-             !ask(_win, "Change the terminal type to IBM " + p.variant + "?",
-                  "The terminal restarts and reconnects.", "Restart",
-                  "Keep the IBM " + _app->variant().id, NSAlertStyleWarning))) {
+             !(newType ? ask(_win, "Change the terminal type to IBM " + p.variant + "?",
+                             "The terminal restarts and reconnects.", "Restart",
+                             "Keep the IBM " + _app->variant().id, NSAlertStyleWarning)
+                       : ask(_win,
+                             p.pointing_device.empty() ? "Unplug the terminal's mouse?"
+                                                       : "Plug a mouse into the terminal?",
+                             "The terminal restarts and reconnects.", "Restart", "Cancel",
+                             NSAlertStyleWarning)))) {
             p.model = old.model;
             p.variant = old.variant;
             p.phosphor = old.phosphor;
+            p.pointing_device = old.pointing_device;
             p.normalize();
         }
         Profile same_terminal = old;
@@ -1645,6 +1663,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         same_terminal.variant = p.variant;
         same_terminal.phosphor = p.phosphor;
         same_terminal.crt = p.crt;
+        same_terminal.pointing_device = p.pointing_device;
         // Printer settings only change how the output tray shows printouts.
         bool printer_changed = false;
         for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
@@ -1658,6 +1677,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
             p.model = old.model;
             p.variant = old.variant;
             p.phosphor = old.phosphor;
+            p.pointing_device = old.pointing_device;
         }
         bool rebuilt = false;
         if (![self applyTerminalSettings:p rebuilt:rebuilt]) p.phosphor = _app->config().terminal.phosphor;
@@ -2279,9 +2299,6 @@ void CocoaFrontend::changed() {
     // Profiles from Finder, else from the command line (em34xx.app/Contents/
     // MacOS/em34xx PROFILE.em34xx ...). Arguments starting with '-' are left
     // to AppKit (-NSDocumentRevisionsDebugMode and the like).
-    // --mouse: a PS/2 mouse on a 3486/3487 (docs/frontend-cocoa.md, "Mouse").
-    for (size_t i = 1; i < _argv.size(); ++i)
-        if (_argv[i] == "--mouse") L.mouse = true;
     if (_pendingProfiles.empty()) {
         for (size_t i = 1; i < _argv.size(); ++i) {
             const std::string& a = _argv[i];
@@ -2420,7 +2437,6 @@ void CocoaFrontend::changed() {
         args.push_back(log_file);
     }
     if (!start.crt) args.push_back("--no-crt");
-    if (L.mouse) args.push_back("--mouse");   // kept across model switches
     if (start.model == model->info().name && !start.phosphor.empty() && variant->phosphor(start.phosphor)) {
         args.push_back("--phosphor");
         args.push_back(start.phosphor);

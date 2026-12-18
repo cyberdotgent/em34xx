@@ -491,6 +491,38 @@ TEST_CASE("profile: a session's printer settings") {
     CHECK(p.validate().find("font") != std::string::npos);
 }
 
+TEST_CASE("profile: a mouse on the terminal's pointing-device port") {
+    Profile p;
+    p.model = "3487";
+    p.session(0).host = "slonky";
+    CHECK(profile_to_toml(p).find("pointing_device") == std::string::npos);   // none is not written
+
+    p.pointing_device = "mouse";
+    CHECK(p.validate().empty());
+    const std::string text = profile_to_toml(p);
+    CHECK(text.find("pointing_device = 'mouse'") != std::string::npos);
+    Profile back;
+    std::string error;
+    REQUIRE(parse_profile(text, "x", back, error));
+    CHECK(back.pointing_device == "mouse");
+    CHECK(back == p);
+    Profile none = p;
+    none.pointing_device.clear();
+    CHECK(none != p);
+
+    // "none" is no device; a model without the port, or another device, is
+    // not a valid profile.
+    REQUIRE(parse_profile("model = '3487'\npointing_device = 'none'\n[[session]]\nhost = 'slonky'\n", "x", back,
+                          error));
+    CHECK(back.pointing_device.empty());
+    p.model = "3477";
+    p.variant.clear();
+    CHECK(p.validate().find("pointing-device port") != std::string::npos);
+    p.model = "3486";
+    p.pointing_device = "light pen";
+    CHECK(p.validate().find("light pen") != std::string::npos);
+}
+
 TEST_CASE("profile: the connect configuration and trusting a certificate") {
     AppConfig base;
     base.model = "3477";

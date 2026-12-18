@@ -15,6 +15,11 @@
 //                                  absent = the variant's first
 //   crt = true                     CRT scan-line rendering
 //
+//   pointing_device = "mouse"      optional, before the tables: a PS/2 mouse
+//                                  on the terminal's pointing-device port
+//                                  (ModelInfo::pointing_devices: the 3486
+//                                  and 3487); absent = none
+//
 // Formats 1 and 2 had `model = "3477"` and `display.subtype` (green, amber,
 // paperwhite, color), which are read as the model's monochrome variant
 // with that phosphor, or its colour variant (select_legacy_display).
@@ -113,6 +118,7 @@ struct Profile {
     std::string variant;           // ModelVariant::id; "" = the model's first
     std::string phosphor;          // Phosphor::id; "" = the variant's first
     bool crt = true;               // CRT scan-line rendering
+    std::string pointing_device;   // "" = none, "mouse" (ModelInfo::pointing_devices)
     ProfileTlsMode tls_mode = ProfileTlsMode::System;
     std::string tls_cert_sha256;
     std::string tls_min_version;   // "" = application default; else as parse_tls_version

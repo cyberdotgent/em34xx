@@ -110,6 +110,7 @@
 #define IDC_PE_CRT              2092
 #define IDC_PE_SESSIONS         2093
 #define IDC_PE_PRINTER_SETTINGS 2094
+#define IDC_PE_MOUSE            2095
 
 /* Printer Settings: the paper, then a label and a list per font */
 #define IDC_PRN_PAPER           2300
@@ -205,5 +206,7 @@
 #define IDS_FILE_TYPE_NAME      4047
 #define IDS_ROMS_NONE           4048
 #define IDS_MODEL_RESET_CONFIRM 4049
+#define IDS_MOUSE_PLUG_CONFIRM  4050
+#define IDS_MOUSE_UNPLUG_CONFIRM 4051
 
 #endif

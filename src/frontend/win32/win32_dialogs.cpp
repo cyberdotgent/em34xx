@@ -880,6 +880,17 @@ void profile_fill_sessions(HWND dlg, ProfileDlg& d) {
     profile_show_session(dlg, d);
 }
 
+// The mouse box follows the terminal type: a type without the
+// pointing-device port takes no mouse.
+void profile_fit_mouse(HWND dlg, ProfileDlg& d) {
+    const int m = combo_sel(dlg, IDC_PE_MODEL);
+    const bool port = m >= 0 && size_t(m) < d.choices.size() &&
+                      pointing_device_error(d.choices[size_t(m)].model->info(), "mouse").empty();
+    if (!port) d.p.pointing_device.clear();
+    EnableWindow(GetDlgItem(dlg, IDC_PE_MOUSE), port);
+    CheckDlgButton(dlg, IDC_PE_MOUSE, port && d.p.pointing_device == "mouse" ? BST_CHECKED : BST_UNCHECKED);
+}
+
 // Read the fields into d.p; false (with a message) when a port is invalid.
 bool profile_read(HWND dlg, ProfileDlg& d, bool quiet) {
     const int m = combo_sel(dlg, IDC_PE_MODEL);
@@ -889,6 +900,7 @@ bool profile_read(HWND dlg, ProfileDlg& d, bool quiet) {
         d.p.phosphor = profile_phosphor(dlg, d);
     }
     d.p.crt = checked(dlg, IDC_PE_CRT);
+    d.p.pointing_device = checked(dlg, IDC_PE_MOUSE) ? "mouse" : "";
     return profile_store_session(dlg, d, quiet);
 }
 
@@ -923,6 +935,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         profile_fill_models(dlg, *d, d->p.variant);
         profile_fill_phosphors(dlg, *d, d->p.phosphor);
         CheckDlgButton(dlg, IDC_PE_CRT, d->p.crt ? BST_CHECKED : BST_UNCHECKED);
+        profile_fit_mouse(dlg, *d);
         profile_make_page(dlg, *d);
         SendDlgItemMessageW(d->page, IDC_PE_DEV1, EM_LIMITTEXT, 10, 0);
         SendDlgItemMessageW(d->page, IDC_PE_PORT1, EM_LIMITTEXT, 5, 0);
@@ -970,6 +983,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             const TerminalChoice choice = d->choices[size_t(sel)];
             // The session tabs follow the terminal's sessions.
             auto follow = [&] {
+                profile_fit_mouse(dlg, *d);
                 profile_read(dlg, *d, true);
                 profile_fill_sessions(dlg, *d);
                 profile_update_tls(dlg, *d);

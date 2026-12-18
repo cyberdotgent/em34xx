@@ -37,6 +37,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSignalBlocker>
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStyle>
@@ -593,9 +594,13 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* model = new QComboBox(terminal);
     auto* tube = new QComboBox(terminal);
     auto* crt = new QCheckBox(QStringLiteral("&Scan lines (CRT rendering)"), terminal);
+    // A mouse on the pointing-device port (Profile::pointing_device): only
+    // a terminal that has the port offers it.
+    auto* mouse = new QCheckBox(QStringLiteral("&Mouse on the pointing-device port"), terminal);
     tf->addRow(QStringLiteral("Terminal &type:"), model);
     tf->addRow(QStringLiteral("&CRT type:"), tube);
     tf->addRow(QString(), crt);
+    tf->addRow(QString(), mouse);
     layout->addWidget(terminal);
     crt->setChecked(p.crt);
 
@@ -652,8 +657,22 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         const int st = tube->currentIndex();
         return st >= 0 && size_t(st) < tubes.size() ? tubes[size_t(st)].id : std::string();
     };
+    // The mouse box follows the terminal type: a type without the port
+    // takes no mouse.
+    auto fit_mouse = [&]() {
+        const int sel = model->currentIndex();
+        const Model* m = sel >= 0 && size_t(sel) < choices.size() ? choices[size_t(sel)].model : nullptr;
+        const bool port = m && pointing_device_error(m->info(), "mouse").empty();
+        if (!port) p.pointing_device.clear();
+        const QSignalBlocker quiet(mouse);
+        mouse->setEnabled(port);
+        mouse->setChecked(port && p.pointing_device == "mouse");
+    };
     fill_models(p.variant);
     fill_tubes(p.phosphor);
+    fit_mouse();
+    QObject::connect(mouse, &QCheckBox::toggled, self,
+                     [&](bool on) { p.pointing_device = on ? "mouse" : std::string(); });
     QObject::connect(model, qOverload<int>(&QComboBox::currentIndexChanged), self, [&](int sel) {
         if (filling || sel < 0 || size_t(sel) >= choices.size()) return;
         guarded(self, [&] {
@@ -664,6 +683,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
                 model_sel = sel;
                 fill_tubes(keep);
                 p.phosphor = selected_tube();
+                fit_mouse();
                 if (follow_model) follow_model();
                 return;
             }
@@ -674,6 +694,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             fill_models(ok ? choice.variant->id : back);   // an import can ready several models
             fill_tubes(keep);
             p.phosphor = selected_tube();
+            fit_mouse();
             if (follow_model) follow_model();
         });
     });

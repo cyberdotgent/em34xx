@@ -733,6 +733,8 @@ private:
     const Model* profile_model(const Profile& p, const std::string& what);
     enum class ModelSwitch { Same, Switched, Failed };
     ModelSwitch switch_model(const Profile& p);
+    // The running terminal's pointing device as a profile names it ("" = none).
+    std::string pointing_device();
     void connect_profile(const Profile& p, bool power_cycle = true);
     bool connected() const { return app_.host_link().bridging(); }
     void new_connection();
@@ -1330,12 +1332,20 @@ const Model* MainWindow::profile_model(const Profile& p, const std::string& what
     return ensure_model_roms(this, dirs(), *model, what, &model->variant_named(p.variant)) ? model : nullptr;
 }
 
+std::string MainWindow::pointing_device() {
+    const std::string d = emu_.with_machine([](Machine& m) { return m.options().pointing_device; });
+    return d == "none" ? std::string() : d;
+}
+
 MainWindow::ModelSwitch MainWindow::switch_model(const Profile& p) {
     // The same unit: the model and its variant (a profile that names none
     // means the model's first).
+    // A mouse is plugged in or out with the terminal off: that is a
+    // restart too.
     Profile want = p;
     want.normalize();
-    if (want.model == model_name_ && want.variant == app_.variant().id) return ModelSwitch::Same;
+    if (want.model == model_name_ && want.variant == app_.variant().id && want.pointing_device == pointing_device())
+        return ModelSwitch::Same;
     const Model* model = profile_model(p, "This connection");
     if (!model) return ModelSwitch::Failed;
     // The new terminal as the profile describes it, with its own
@@ -1343,6 +1353,7 @@ MainWindow::ModelSwitch MainWindow::switch_model(const Profile& p) {
     TerminalOptions options = emu_.with_machine([](Machine& m) { return m.options(); });
     options.variant = want.variant;
     options.phosphor = want.phosphor;
+    options.pointing_device = want.pointing_device.empty() ? "none" : want.pointing_device;
     // A variant with its own firmware keeps its own (Model::storage_name).
     const std::string stored_as = model->storage_name(model->variant_named(want.variant));
     options.nvram_path = dirs().nvram_file(stored_as);
@@ -1466,13 +1477,19 @@ void MainWindow::edit_connection() {
     // Another terminal type (model or variant): it needs its ROM images and
     // a restart; refused or not possible, the terminal stays and the other
     // changes apply.
-    if ((p.model != model_name_ || p.variant != app_.variant().id) &&
+    // So does a mouse plugged in or out.
+    const bool new_type = p.model != model_name_ || p.variant != app_.variant().id;
+    const bool new_pointer = p.pointing_device != pointing_device();
+    if ((new_type || new_pointer) &&
         (!profile_model(p, "This connection") ||
-         !ask_yes_no(this,
-                     "Change the terminal type to IBM " + p.variant + "? The terminal restarts and reconnects."))) {
+         !ask_yes_no(this, (new_type ? "Change the terminal type to IBM " + p.variant + "?"
+                            : p.pointing_device.empty() ? std::string("Unplug the terminal's mouse?")
+                                                        : std::string("Plug a mouse into the terminal?")) +
+                               " The terminal restarts and reconnects."))) {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
         p.normalize();
     }
     Profile same_terminal = old;
@@ -1480,6 +1497,7 @@ void MainWindow::edit_connection() {
     same_terminal.variant = p.variant;
     same_terminal.phosphor = p.phosphor;
     same_terminal.crt = p.crt;
+    same_terminal.pointing_device = p.pointing_device;
     // Printer settings only change how the output tray shows printouts.
     bool printer_changed = false;
     for (size_t i = 0; i < std::min(same_terminal.sessions.size(), p.sessions.size()); ++i) {
@@ -1493,6 +1511,7 @@ void MainWindow::edit_connection() {
         p.model = old.model;
         p.variant = old.variant;
         p.phosphor = old.phosphor;
+        p.pointing_device = old.pointing_device;
     }
     if (!apply_terminal_settings(p)) p.phosphor = app_.config().terminal.phosphor;
     const bool rebuilt = switched == ModelSwitch::Switched;
@@ -1972,9 +1991,6 @@ const char kUsage[] = "Usage: em34xx-qt [PROFILE.em34xx]\n"
                       "\n"
                       "  --help       this text\n"
                       "  --version    the version\n"
-                      "  --mouse      experimental: plug a PS/2 mouse into a 3486/3487's\n"
-                      "               pointing-device port; the window forwards the mouse.\n"
-                      "               A terminal of any other model does not start with it\n"
                       "\n"
                       "Settings, ROM images, the keymap and profiles are kept in\n"
                       "$XDG_DATA_HOME/em34xx (~/.local/share/em34xx), or the folder named by\n"
@@ -1994,7 +2010,6 @@ QtLaunch::~QtLaunch() = default;
 
 bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
     // The command line: an optional .em34xx profile to open and connect.
-    bool mouse = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h") {
@@ -2004,10 +2019,6 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
         if (a == "--version") {
             std::printf("em34xx-qt %s\n", EM34XX_VERSION_STRING);
             return false;
-        }
-        if (a == "--mouse") {
-            mouse = true;
-            continue;
         }
         if (launch.profile_path.empty() && !a.empty() && a[0] != '-') {
             launch.profile_path = a;
@@ -2145,7 +2156,6 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
                    "--log-file",
                    launch.dirs->root() + "/em34xx-qt.log"};
     if (!start.crt) launch.args.push_back("--no-crt");
-    if (mouse) launch.args.push_back("--mouse");   // kept across model switches (switch_model)
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

@@ -67,6 +67,10 @@ std::string Profile::validate() const {
     // TN3270E LU name of at most 8 characters [documented: SNA LU names].
     const Model* m = find_model(model);
     const bool coax = m && m->info().line == LineKind::Coax;
+    if (m) {
+        const std::string pointer = pointing_device_error(m->info(), pointing_device);
+        if (!pointer.empty()) return pointer;
+    }
     if (sessions.empty() || !sessions[0].used()) return "session 1 needs a host name";
     if (sessions.size() > kMaxSessions) return format("at most %zu sessions", kMaxSessions);
     if (m)
@@ -129,8 +133,8 @@ bool Profile::operator==(const Profile& other) const {
     theirs.normalize();
     const Profile& o = other;
     if (mine.model != theirs.model || mine.variant != theirs.variant || mine.phosphor != theirs.phosphor ||
-        crt != o.crt || tls_mode != o.tls_mode || tls_cert_sha256 != o.tls_cert_sha256 ||
-        tls_min_version != o.tls_min_version)
+        crt != o.crt || pointing_device != o.pointing_device || tls_mode != o.tls_mode ||
+        tls_cert_sha256 != o.tls_cert_sha256 || tls_min_version != o.tls_min_version)
         return false;
     for (size_t i = 0; i < std::max(sessions.size(), o.sessions.size()); ++i) {
         const ProfileSession &a = session(i), &b = o.session(i);
@@ -198,6 +202,7 @@ bool parse_profile(const std::string& text, const std::string& origin, Profile& 
         }
         if (auto v = (*t)["crt"].value<bool>()) p.crt = *v;
     }
+    if (auto v = root["pointing_device"].value<std::string>()) p.pointing_device = *v == "none" ? "" : trim(*v);
     bool tls_default = false;   // format 1: one switch for every session
     if (const toml::table* t = root["tls"].as_table()) {
         if (auto v = (*t)["enabled"].value<bool>()) tls_default = *v;
@@ -291,6 +296,7 @@ std::string profile_to_toml(const Profile& profile) {
                      {"display", display},
                      {"tls", tls},
                      {"session", sessions}};
+    if (!p.pointing_device.empty()) root.insert("pointing_device", p.pointing_device);
     std::ostringstream os;
     os << "# em34xx connection profile (docs/frontend-win32.md). Passwords are never stored.\n\n" << root << "\n";
     return os.str();

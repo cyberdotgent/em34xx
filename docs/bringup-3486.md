@@ -845,8 +845,9 @@ Consequences for the emulator:
 
 ### The mouse in emulation (experimental, `--mouse`)
 
-**Experimental.** The mouse is off unless `--mouse` is given, and no menu or
-configuration file turns it on. What works: the firmware finds the mouse,
+**Experimental.** The mouse is off unless `--mouse` is given (`em34xx`) or
+a connection profile plugs it in (the Qt, Win32 and Cocoa front ends'
+Connection Settings, `pointing_device = "mouse"`). What works: the firmware finds the mouse,
 sets it up and moves its pointer, and the controller acts on its button
 events (below). The Qt, Win32 and Cocoa front ends forward the host's
 mouse absolutely, the SDL front end relatively. The option is there for
@@ -952,11 +953,11 @@ for these terminals had a middle button is not known.
 `mouse DX DY [BUTTONS]` in the monitor moves it by counts, `mouse at FX FY
 [BUTTONS]` puts it over a point of the raster (fractions 0-1, as a front
 end does) and `mouse leave` says the host's pointer left the screen.
-`em34xx-qt --mouse` (docs/frontend-qt.md, "Mouse") forwards the host's
-mouse absolutely: the terminal's pointer follows the host's while it is
-over the picture, without hiding or confining it, and so do `em34xxw
---mouse` and the Cocoa app with `--mouse` (docs/frontend-win32.md and
-docs/frontend-cocoa.md, "Mouse"; not yet tried on Windows or macOS). The
+The Qt front end (docs/frontend-qt.md, "Mouse") forwards the host's mouse
+absolutely when the profile plugs a mouse in: the terminal's pointer
+follows the host's while it is over the picture, without hiding or
+confining it, and so do em34xxw and the Cocoa app (docs/frontend-win32.md
+and docs/frontend-cocoa.md, "Mouse"; not yet tried on Windows or macOS). The
 SDL front end still forwards relative movement (the two pointers drift
 apart).
 
