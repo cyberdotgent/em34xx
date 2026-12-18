@@ -395,6 +395,15 @@ protected:
     }
     void focusOutEvent(QFocusEvent* e) override {
         release_keys();
+        // A press whose release goes elsewhere (Alt+Tab, a dialog) must not
+        // leave the terminal's buttons down or a drag following the pointer.
+        selection_.finish();
+        if (mouse_buttons_) {
+            mouse_buttons_ = 0;
+            emu_.with_machine([](Machine& m) {
+                if (PointerSink* ps = m.pointer()) ps->pointer_event(0, 0, 0);
+            });
+        }
         QWidget::focusOutEvent(e);
     }
     // The mouse selects text, unless the profile plugs a mouse into the
