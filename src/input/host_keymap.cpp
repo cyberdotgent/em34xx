@@ -1154,19 +1154,31 @@ bool simplify_keymap_file(KeymapFile& file) {
             if (!file_common[i]) c.entries.push_back(file.entries[i]);
         std::vector<KeymapFile> candidates{c};
         // Rules of the template the file removed: their keys go back to
-        // the key at the same position, if that is what the file does.
-        bool removed = false;
+        // the key at the same position, if that is what the file does. A
+        // rule the file edited (one of its changes is for the same key,
+        // modifiers and keyboard) was replaced, not removed. The positional
+        // rules come first, so that a change of the file's own for the same
+        // key, which comes later, still takes precedence.
+        KeymapFile r;
+        r.base = id;
         for (size_t j = 0; j < tf.entries.size(); ++j) {
             if (base_common[j]) continue;
-            KeymapEntry e = tf.entries[j];
+            const KeymapEntry& rule = tf.entries[j];
+            const bool replaced = std::any_of(c.entries.begin(), c.entries.end(), [&](const KeymapEntry& e) {
+                return e.host == rule.host && e.mods == rule.mods && e.keyboard == rule.keyboard;
+            });
+            if (replaced) continue;
+            KeymapEntry e = rule;
             e.to = "positional";
             e.shift.clear();
             e.alt.clear();
             e.tap = false;
-            c.entries.push_back(e);
-            removed = true;
+            r.entries.push_back(e);
         }
-        if (removed) candidates.push_back(c);
+        if (!r.entries.empty()) {
+            r.entries.insert(r.entries.end(), c.entries.begin(), c.entries.end());
+            candidates.push_back(r);
+        }
         for (const KeymapFile& cand : candidates) {
             if (cand.entries.size() >= best.entries.size()) continue;
             if (!same_behaviour(cand, file)) continue;

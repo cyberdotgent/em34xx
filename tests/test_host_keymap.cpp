@@ -531,6 +531,23 @@ TEST_CASE("keymap layouts: editor choices and simplifying full copies") {
     CHECK(r2.entries[0].to == "positional");
     same_keys(removed, r2);
     same_keys(r2, removed);
+    // Edited, removed and added at once: the removed key's positional rule
+    // must not hide the edited one, which converts to that rule alone.
+    KeymapFile all = template_file("pcomm");
+    all.entries[1].to = "attn";
+    const KeymapEntry gone5 = all.entries[5];
+    all.entries.erase(all.entries.begin() + 5);
+    all.entries.push_back(mine);
+    KeymapFile a2 = all;
+    REQUIRE(simplify_keymap_file(a2));
+    CHECK(a2.base == "pcomm");
+    REQUIRE(a2.entries.size() == 3);
+    CHECK(a2.entries[0].host == gone5.host);
+    CHECK(a2.entries[0].to == "positional");
+    CHECK(a2.entries[1] == all.entries[1]);
+    CHECK(a2.entries[2] == mine);
+    same_keys(all, a2);
+    same_keys(a2, all);
     // A Unicomp copy with an edited rule is still Unicomp, not PCOMM.
     KeymapFile uni = template_file("unicomp");
     uni.entries.back().to = "help";
