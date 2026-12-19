@@ -21,6 +21,7 @@ enum class TwinaxHostKind {
     Script,   // frames are injected from the monitor ("twinax send")
     Tn5250,   // the workstation controller bridged to TN5250 sessions (em34xx_bridge)
     Wsc,      // the workstation controller with a local screen, no TN5250 session
+    Remote,   // a controller reached over TCP at the cable level (host/remote)
 };
 
 const char* twinax_host_kind_name(TwinaxHostKind kind);
@@ -85,6 +86,9 @@ struct TwinaxConfig {
     // used only while `stations` is empty.
     unsigned station_address = 0;
     std::vector<StationConfig> stations;
+    // TwinaxHostKind::Remote: where the controller listens.
+    std::string remote_host;
+    uint16_t remote_port = 0;
 
     // The configured stations, or the legacy single display station.
     std::vector<StationConfig> effective_stations() const;

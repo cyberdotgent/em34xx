@@ -65,6 +65,11 @@ private:
 using Tn5250HostFactory = std::function<std::unique_ptr<TwinaxHost>(const TwinaxConfig&, const TelnetConfig&,
                                                                     std::string& error)>;
 
+// TwinaxHostKind::Remote is made by a factory the application registers
+// (host/remote, which needs the sockets this library does not link).
+using RemoteTwinaxHostFactory = std::unique_ptr<TwinaxHost> (*)(const TwinaxConfig&, std::string& error);
+void set_remote_twinax_host_factory(RemoteTwinaxHostFactory factory);
+
 // Told, on the emulation thread, that a printer station has printed a job.
 using PrintJobEnd = std::function<void(unsigned station)>;
 
