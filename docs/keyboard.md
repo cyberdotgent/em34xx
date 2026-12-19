@@ -208,6 +208,10 @@ Select it with `--keymap MAP` or `[keyboard] keymap = "MAP"`:
   (keypad Enter; fn+Return on laptop keyboards), as in PCOMM. Return and
   Field Exit are swapped against `pcomm`; Shift+Return stays New Line.
   The default of the macOS app (docs/frontend-cocoa.md);
+- `unicomp`: `pcomm` plus the keys of the Unicomp PC/5250 keyboard, a
+  122-key PC keyboard whose 5250 keys send PC key combinations (New Line
+  key, Rule, Record, Play). The table is under "`unicomp` assignments"
+  below;
 - `tn5250`: the key bindings of the tn5250 terminal emulator, for
   keyboards without a Right Ctrl or a keypad (laptops): **Return is Enter**
   and the 5250 functions are Ctrl and Alt chords (Ctrl+K Field Exit, Ctrl+R
@@ -215,9 +219,20 @@ Select it with `--keymap MAP` or `[keyboard] keymap = "MAP"`:
 - `positional`: physical positions only (plus Shift+F1..F12 → F13..F24 on the
   122-key keyboard);
 - a TOML file (below). `keymaps/pcomm-like.toml` is the `pcomm` map written
-  out, `keymaps/tn5250.toml` the `tn5250` one, `keymaps/positional.toml` the
-  `positional` one; a unit test keeps
-  them equal to the built-ins.
+  out, `keymaps/unicomp-pc5250.toml` the `unicomp` one, `keymaps/tn5250.toml`
+  the `tn5250` one, `keymaps/positional.toml` the `positional` one; a unit
+  test keeps them equal to the built-ins.
+
+The built-in maps are one list in the code (`keymap_templates()` in
+`src/input/host_keymap.hpp`): each has an id, a name and one-line summary
+for the front ends, its source, its shipped file and its counterpart on the
+coax 3270 terminals (`pcomm3270` for all but `mac`, which has `mac3270`).
+`--keymap`, `base =` in keymap files, the error messages and the **Layout**
+choice of the GUIs' keymap editors (docs/frontend-win32.md) all take their
+names from it. Adding a map takes an entry there, its rules, and a file in
+`keymaps/`. The editors save the chosen layout as `base` and only the
+user's own rules as entries, so a change to a built-in map reaches keymaps
+saved before it.
 
 Engine behaviour:
 
@@ -351,6 +366,41 @@ display text codes), cursor blink / alternate cursor (Alt+F10/F11), PCOMM's
 own macro record/play/pause (Ctrl+F5/F6/F7; the terminal's Record and Play
 keys are available as `record`/`play`), edit cut/copy/paste, and the Num
 Lock-off keypad functions (the terminal keypad is numeric).
+
+### `unicomp` assignments
+
+The Unicomp PC/5250 keyboard has 122 keys but uses the ordinary PC driver:
+its 5250 keys (the upper function row, the left block, Back tab, New Line,
+the front legends on the edit cluster) send combinations of 101-key codes
+chosen for IBM Client Access. Its sheet lists them (documented: *Unicomp
+PC/5250 Keyboard*, Unicomp, 2001, figure 2 and table). Most are PCOMM's
+defaults as well, so `unicomp` is `pcomm` with these rules added:
+
+| Unicomp key | Sends | Function | `pcomm` without it |
+| --- | --- | --- | --- |
+| New Line (↵, right of the typing block) | Shift+Right Ctrl | New Line (tap) | terminal Shift+Enter |
+| Pg Dn, front legend Rule | Alt+Page Down | Rule | Roll Up |
+| R'crd (left block) | Ctrl+Shift+3 | Record | `#` |
+| Play (left block) | Ctrl+Shift+4 | Play | `$` |
+
+The sheet's other assignments match `pcomm` and need no rule: Esc
+Attn and Shift+Esc SysRq, Pause Clear, Ctrl+Pause Print, Alt+F1 Help,
+F13–F24 (Shift+F1–F12), Back tab (Shift+Tab), Shift+Insert Dup, Page Up
+Roll Down and Alt+Page Up Jump, Page Down Roll Up, Alt+End Erase Input,
+Left Ctrl Reset and Alt+Left Ctrl Quit, Right Ctrl Enter, Enter and keypad
+Enter Field Exit, keypad − and + Field − and Field +, and Shift+6 ¬ (the
+terminal key's own legend). `pcomm`'s Shift+Enter (New Line) and Ctrl+Home
+(Rule) stay.
+
+Not mapped: Zoom (Alt+Insert; a Client Access window function, no terminal
+key), and ¢ and | on Ctrl+2 and Shift+Ctrl+2, which the sheet puts on the
+key right of Esc. Later production keyboards have Scroll Lock on that key
+and plain Num Lock where the sheet's keypad has a combined Num Lock / Scroll
+Lock key [observed by a user]; both keys go by position. The keypad's
+separate Enter key above Field Exit is not described by the sheet: if it
+sends keypad Enter it is Field Exit too [hypothesis]. On the 122-key
+terminal keyboard the left block's L-Win key reaches SetUp (`01`), the key in
+the same corner, and Apps the blank key `83`.
 
 ### Clipboard paste
 
@@ -507,7 +557,7 @@ Differences from tn5250:
 ### Keymap files
 
 ```toml
-base = "pcomm"          # rules to start from: pcomm (default), mac, tn5250, positional, none
+base = "pcomm"          # rules to start from: pcomm (default), mac, unicomp, tn5250, positional, none
 
 [[map]]
 host = "Escape"         # PC key: name or HID usage number

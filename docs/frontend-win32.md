@@ -480,18 +480,38 @@ limitations.
 
 ## Keymap editor
 
-Edit > Keymap shows the global keymap's entries (PC key, modifiers,
-terminal key, keyboard type, options) from `keymap.toml`, or the PCOMM
-default (`pcomm_keymap_file()`, the same rules as
-`keymaps/pcomm-like.toml`). Add/Edit open the mapping dialog: click the
-capture box and press the key with its modifiers, or pick the key from the
-list; the terminal key is a name from `terminal_function_names()` (or
-`0x5A`, `none`, `positional`); keyboard type and tap are optional. Remove
-and **Reset to Default (PCOMM)**. **Use tn5250 Layout** replaces the
-entries with the built-in `tn5250` map (docs/keyboard.md), after a
-question. The line under the list says what unlisted keys do for the
-file's base (`keymap_base_text()`). OK writes `keymap.toml`
-(`keymap_file_to_toml()`) and applies it at once (`Machine::set_keymap()`).
+Edit > Keymap shows the global keymap from `keymap.toml`: a **Layout**
+choice and, under it, **your changes**. The layout is the file's `base`,
+one of the built-in keymaps (`keymap_layout_choices()`: IBM Personal
+Communications, its Mac keyboard version, Unicomp PC/5250, tn5250,
+Positional; docs/keyboard.md); the line under it says what that layout does
+(`keymap_base_text()`). Without `keymap.toml` the layout is IBM Personal
+Communications with no changes. The list holds only the file's own rules,
+which take precedence over the layout's: changing the layout keeps them.
+Add/Edit open the mapping dialog: click the capture box and press the key
+with its modifiers, or pick the key from the list; the terminal key is a
+name from `terminal_function_names()` (or `0x5A`, `none`, `positional`);
+keyboard type and tap are optional. Remove, and **Restore Defaults** (IBM
+Personal Communications, no changes; after a question). OK writes
+`keymap.toml` (`keymap_file_to_toml()`) and applies it at once
+(`Machine::set_keymap()`).
+
+A `keymap.toml` that spells out a built-in keymap in full, as the editor
+wrote it before layouts (base `positional` and every rule of the map,
+perhaps with some edited, added or removed), is shown as that layout plus
+the rules that differ from it (`simplify_keymap_file()`). It is converted
+only where every key does the same as before, and only if fewer rules are
+left; OK writes it in the short form.
+
+Observed (2026-12-18, Windows 11 IoT in a VM, x64 MinGW release build, a
+separate `EM34XX_USER_DIR`): a full PCOMM copy as the earlier editor wrote it
+opens as IBM Personal Communications with no changes, and Cancel leaves the
+file as it was; a copy with one rule edited, one removed and one added opens
+as PCOMM with those three changes (the removed key as `positional`);
+choosing Unicomp PC/5250 keeps them and changes the line under the layout,
+and OK writes `base = "unicomp"` and the three rules; reopened, the editor
+shows them as saved; Restore Defaults asks, then shows PCOMM with no
+changes, and OK writes `base = "pcomm"` alone.
 
 ## DPI
 

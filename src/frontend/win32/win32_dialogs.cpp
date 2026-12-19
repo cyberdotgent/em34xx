@@ -1452,9 +1452,16 @@ bool entry_dialog(HWND owner, KeymapEntry& e) {
 
 struct KeymapDlg {
     KeymapFile file;
+    std::vector<const KeymapTemplate*> choices;
 };
 
 void keymap_fill(HWND dlg, KeymapDlg& d, int select) {
+    d.choices = keymap_layout_choices(d.file.base);
+    SendDlgItemMessageW(dlg, IDC_KM_LAYOUT, CB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < d.choices.size(); ++i) {
+        combo_add(dlg, IDC_KM_LAYOUT, d.choices[i]->name);
+        if (find_keymap_template(d.file.base) == d.choices[i]) combo_set_sel(dlg, IDC_KM_LAYOUT, int(i));
+    }
     HWND lv = GetDlgItem(dlg, IDC_KM_LIST);
     ListView_DeleteAllItems(lv);
     int row = 0;
@@ -1518,17 +1525,21 @@ INT_PTR CALLBACK keymap_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             d->file.entries.erase(d->file.entries.begin() + sel);
             keymap_fill(dlg, *d, sel);
             return TRUE;
+        case IDC_KM_LAYOUT: {
+            if (HIWORD(wp) != CBN_SELCHANGE) break;
+            const int i = combo_sel(dlg, IDC_KM_LAYOUT);
+            if (i < 0 || size_t(i) >= d->choices.size()) return TRUE;
+            d->file.base = d->choices[size_t(i)]->id;
+            keymap_fill(dlg, *d, sel);
+            return TRUE;
+        }
         case IDC_KM_RESET:
-            if (message_box(dlg, "Replace the keymap with the default IBM Personal Communications (PCOMM) layout?",
+            if (message_box(dlg,
+                            "Restore the default keymap? Your changes are removed and the layout becomes IBM "
+                            "Personal Communications.",
                             MB_YESNO | MB_ICONQUESTION) != IDYES)
                 return TRUE;
-            d->file = pcomm_keymap_file();
-            keymap_fill(dlg, *d, 0);
-            return TRUE;
-        case IDC_KM_TN5250:
-            if (message_box(dlg, "Replace the keymap with the tn5250 layout?", MB_YESNO | MB_ICONQUESTION) != IDYES)
-                return TRUE;
-            d->file = tn5250_keymap_file();
+            d->file = KeymapFile();   // base "pcomm", no changes
             keymap_fill(dlg, *d, 0);
             return TRUE;
         case IDOK:
@@ -1547,7 +1558,7 @@ INT_PTR CALLBACK keymap_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 bool keymap_dialog(HWND owner, KeymapFile& file) {
-    KeymapDlg d{file};
+    KeymapDlg d{file, {}};
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_KEYMAP), owner, guarded_dialog<keymap_proc>,
                         reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;

@@ -224,10 +224,11 @@ Unit options:
       --keymap MAP          host keymap: pcomm (default; IBM Personal
                             Communications 5250 layout), mac (pcomm with
                             Return as Enter and keypad Enter as Field
-                            Exit), tn5250 (Return as Enter, functions on
-                            Ctrl and Alt chords: no Right Ctrl or keypad
-                            needed), positional, or a TOML file (see
-                            keymaps/ and docs/keyboard.md)
+                            Exit), unicomp (pcomm plus the keys of the
+                            Unicomp PC/5250 keyboard), tn5250 (Return as
+                            Enter, functions on Ctrl and Alt chords: no
+                            Right Ctrl or keypad needed), positional, or a
+                            TOML file (see keymaps/ and docs/keyboard.md)
       --straps HEX          override the configuration strap byte (display
                             type and boot mode; see docs/bringup-3477.md and
                             docs/bringup-3486.md)

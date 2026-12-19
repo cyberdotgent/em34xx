@@ -1678,15 +1678,16 @@ void Win32Frontend::handle_trust_requests() {
 void Win32Frontend::edit_keymap() {
     HWND h = hwnd_.load();
     release_keys();
-    KeymapFile file = pcomm_keymap_file();
+    KeymapFile file;   // base "pcomm", no changes: the default
     std::string text, error;
     std::error_code ec;
     if (std::filesystem::exists(std::filesystem::u8path(dirs().keymap_file()), ec)) {
         if (!read_text_file(dirs().keymap_file(), text, error) ||
             !parse_keymap_file(text, dirs().keymap_file(), file, error)) {
             error_box(h, error + "\n\nThe keymap editor starts from the default (PCOMM) keymap.");
-            file = pcomm_keymap_file();
+            file = KeymapFile();
         }
+        simplify_keymap_file(file);   // a full copy, as saved before layouts
     }
     if (!keymap_dialog(h, file)) return;
     if (!write_text_file(dirs().keymap_file(),

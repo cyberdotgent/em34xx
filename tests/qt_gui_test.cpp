@@ -7,7 +7,7 @@
 //
 //   em34xx_qt_gui_test SCENARIO ROM_DIR [SHOT_DIR]
 //
-// Scenarios: first-start, profiles, foreign, trust, placement, burn-in,
+// Scenarios: first-start, profiles, keymap, foreign, trust, placement, burn-in,
 // output-tray (trust needs
 // the openssl command; without it the test is skipped, exit code 77). ROM_DIR holds the ROM
 // images (roms/, never committed); the test makes its own user folder
@@ -15,6 +15,7 @@
 // PNG of every screen a step names. See docs/frontend-qt.md, "Testing".
 #include "app/application.hpp"
 #include "frontend/qt/qt_frontend.hpp"
+#include "input/host_keymap.hpp"
 #include "tray/output_tray.hpp"
 
 #include <QAbstractButton>
@@ -573,8 +574,14 @@ int main(int argc, char** argv) {
              [] {
                  QWidget* d = window_titled("Keymap");
                  if (!d) return false;
+                 // A new keymap is the default layout with no changes of its own.
+                 auto* layout = d->findChild<QComboBox*>();
+                 if (!layout || layout->count() < 5) fail("the layout choice lists too few keymaps");
+                 else if (layout->currentText() != QStringLiteral("IBM Personal Communications"))
+                     fail("the layout is not PCOMM: " + layout->currentText().toStdString());
                  auto* list = d->findChild<QTreeWidget*>();
-                 if (!list || list->topLevelItemCount() < 10) fail("the keymap lists too few entries");
+                 if (!list) fail("no list of changes");
+                 else if (list->topLevelItemCount() != 0) fail("a new keymap lists changes of its own");
                  shot(d, "keymap");
                  return click(d, "Add...");
              }},
@@ -685,8 +692,150 @@ int main(int argc, char** argv) {
                 fail("the desktop entry does not open profiles with this executable:\n" + desktop);
             if (!fs::exists(user / "xdg-data" / "mime" / "packages" / "em34xx.xml")) fail("no file type written");
             if (!fs::exists(user / "keymap.toml")) fail("no keymap.toml written");
+            else if (read_file(user / "keymap.toml").find("base = \"pcomm\"") == std::string::npos)
+                fail("keymap.toml is not based on pcomm:\n" + read_file(user / "keymap.toml"));
             if (read_file(user / "settings.toml").find("[window]") == std::string::npos)
                 fail("settings.toml has no window placement");
+        };
+    } else if (scenario == "keymap") {
+        // The keymap editor's Layout choice: keymaps saved in full by the
+        // editors before layouts (base "positional" plus every rule of a
+        // built-in map) open as that layout plus the rules they changed; a
+        // change of layout keeps the user's changes; Restore Defaults leaves
+        // PCOMM with none; OK writes base plus changes, Cancel writes nothing.
+        copy_roms(roms, user / "roms", rom3477);
+        const fs::path keymap = user / "keymap.toml";
+        const auto write_keymap = [keymap](const em34xx::KeymapFile& f) {
+            std::ofstream(keymap, std::ios::trunc) << em34xx::keymap_file_to_toml(f, "written in full, as before layouts");
+        };
+        em34xx::KeymapFile copy;   // an unchanged PCOMM copy
+        if (!em34xx::keymap_template_file("pcomm", copy) || copy.base != "positional" || copy.entries.size() < 8) {
+            std::fprintf(stderr, "the pcomm template does not give a full copy\n");
+            return 1;
+        }
+        write_keymap(copy);
+        em34xx::KeymapFile edited = copy;   // one rule edited, one removed, one added
+        edited.entries[1].to = "attn";
+        edited.entries.erase(edited.entries.begin() + 5);
+        em34xx::KeymapEntry mine;
+        mine.host = "F1";
+        mine.mods = "ctrl";
+        mine.to = "help";
+        edited.entries.push_back(mine);
+
+        // The open editor shows layout `id` and `changes` rules of its own.
+        const auto editor_shows = [](QWidget* d, const char* id, int changes, const std::string& what) {
+            const em34xx::KeymapTemplate* t = em34xx::find_keymap_template(id);
+            auto* layout = d->findChild<QComboBox*>();
+            auto* list = d->findChild<QTreeWidget*>();
+            if (!layout || !list || !t) {
+                fail(what + ": no layout choice or list");
+                return;
+            }
+            if (layout->currentText() != QString::fromUtf8(t->name))
+                fail(what + ": layout " + layout->currentText().toStdString() + ", expected " + t->name);
+            if (list->topLevelItemCount() != changes)
+                fail(what + ": " + std::to_string(list->topLevelItemCount()) + " changes listed, expected " +
+                     std::to_string(changes));
+            bool described = false;
+            for (QLabel* l : d->findChildren<QLabel*>())
+                described = described || l->text() == QString::fromStdString(em34xx::keymap_base_text(id));
+            if (!described) fail(what + ": the text under the layout does not describe " + id);
+        };
+        steps = {
+            {"profile manager",
+             [] {
+                 QWidget* d = window_titled("Connect to Profile");
+                 return d && click(d, "Close");
+             }},
+            {"open an unchanged old copy", [] { return trigger("Edit", "Keymap..."); }},
+            {"unchanged copy is PCOMM with no changes",
+             [editor_shows] {
+                 QWidget* d = window_titled("Keymap");
+                 if (!d) return false;
+                 editor_shows(d, "pcomm", 0, "unchanged copy");
+                 shot(d, "keymap-old-copy");
+                 return click(d, "Cancel");
+             }},
+            {"Cancel leaves the file; open an edited old copy",
+             [keymap, write_keymap, edited] {
+                 if (QApplication::activeModalWidget()) return false;
+                 if (read_file(keymap).find("base = \"positional\"") == std::string::npos)
+                     fail("Cancel rewrote keymap.toml");
+                 write_keymap(edited);
+                 return trigger("Edit", "Keymap...");
+             }},
+            {"edited copy is PCOMM with three changes",
+             [editor_shows] {
+                 QWidget* d = window_titled("Keymap");
+                 if (!d) return false;
+                 editor_shows(d, "pcomm", 3, "edited copy");
+                 auto* list = d->findChild<QTreeWidget*>();
+                 bool removed = false, added = false;
+                 for (int i = 0; list && i < list->topLevelItemCount(); ++i) {
+                     removed = removed || list->topLevelItem(i)->text(2) == QStringLiteral("positional");
+                     added = added || (list->topLevelItem(i)->text(0) == QStringLiteral("F1") &&
+                                       list->topLevelItem(i)->text(2) == QStringLiteral("help"));
+                 }
+                 if (!removed) fail("the removed rule is not listed as positional");
+                 if (!added) fail("the added Ctrl+F1 rule is not listed");
+                 shot(d, "keymap-old-edited");
+                 // Choose Unicomp: the changes stay.
+                 auto* layout = d->findChild<QComboBox*>();
+                 const int i = layout->findText(QString::fromUtf8(em34xx::find_keymap_template("unicomp")->name));
+                 if (i < 0) {
+                     fail("no Unicomp layout offered");
+                     return click(d, "Cancel");
+                 }
+                 layout->setCurrentIndex(i);
+                 editor_shows(d, "unicomp", 3, "after choosing Unicomp");
+                 shot(d, "keymap-unicomp");
+                 return click(d, "OK");
+             }},
+            {"OK writes Unicomp plus the changes; reopen",
+             [keymap] {
+                 if (QApplication::activeModalWidget()) return false;
+                 const std::string text = read_file(keymap);
+                 if (text.find("base = \"unicomp\"") == std::string::npos) fail("keymap.toml is not Unicomp:\n" + text);
+                 size_t maps = 0;
+                 for (size_t at = text.find("[[map]]"); at != std::string::npos; at = text.find("[[map]]", at + 1))
+                     ++maps;
+                 if (maps != 3) fail("keymap.toml has " + std::to_string(maps) + " rules, expected 3:\n" + text);
+                 return trigger("Edit", "Keymap...");
+             }},
+            {"reopened as saved; Restore Defaults",
+             [editor_shows] {
+                 QWidget* d = window_titled("Keymap");
+                 if (!d) return false;
+                 editor_shows(d, "unicomp", 3, "reopened");
+                 return click(d, "Restore Defaults");
+             }},
+            {"Restore Defaults asks",
+             [] {
+                 QMessageBox* b = message_box("Restore the default keymap");
+                 if (!b) return false;
+                 shot(b, "keymap-restore-asks");
+                 press(b, QMessageBox::Yes);
+                 return true;
+             }},
+            {"defaults: PCOMM with no changes",
+             [editor_shows] {
+                 QWidget* d = window_titled("Keymap");
+                 if (!d || QApplication::activeModalWidget() != d) return false;
+                 editor_shows(d, "pcomm", 0, "after Restore Defaults");
+                 shot(d, "keymap-defaults");
+                 return click(d, "OK");
+             }},
+            {"exit",
+             [] {
+                 if (QApplication::activeModalWidget()) return false;
+                 return trigger("File", "Exit");
+             }},
+        };
+        after = [keymap] {
+            const std::string text = read_file(keymap);
+            if (text.find("base = \"pcomm\"") == std::string::npos || text.find("[[map]]") != std::string::npos)
+                fail("after Restore Defaults keymap.toml is not PCOMM with no rules:\n" + text);
         };
     } else if (scenario == "foreign") {
         // A profile from outside the profiles folder is asked about first;

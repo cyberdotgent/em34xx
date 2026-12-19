@@ -152,7 +152,7 @@
 #define IDC_KM_REMOVE           2143
 #define IDC_KM_RESET            2144
 #define IDC_KM_BASE             2145
-#define IDC_KM_TN5250           2146
+#define IDC_KM_LAYOUT           2146
 
 #define IDC_KE_CAPTURE          2160
 #define IDC_KE_HOST             2161
