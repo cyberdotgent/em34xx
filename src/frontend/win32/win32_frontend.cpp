@@ -376,6 +376,7 @@ private:
     int status_icon_ = 16;           // status glyph size (px)
     HFONT font_ = nullptr;
     bool dark_ = false;              // Windows runs apps dark: dark bars and glyph strips
+    bool light_glyphs_ = false;      // the glyph strips drawn for dark bars: dark_, or a dark high contrast
     UINT dpi_ = 96;
 
     Framebuffer fb_;
@@ -585,9 +586,9 @@ void paint_dark_menu_line(HWND h) {
 void Win32Frontend::build_toolbar_images() {
     const int size = dpi_ >= 168 ? 32 : dpi_ >= 120 ? 24 : 16;
     HIMAGELIST il = load_strip(launch_.instance,
-                               size == 32   ? (dark_ ? IDB_TOOLBAR32_DARK : IDB_TOOLBAR32)
-                               : size == 24 ? (dark_ ? IDB_TOOLBAR24_DARK : IDB_TOOLBAR24)
-                                            : (dark_ ? IDB_TOOLBAR16_DARK : IDB_TOOLBAR16),
+                               size == 32   ? (light_glyphs_ ? IDB_TOOLBAR32_DARK : IDB_TOOLBAR32)
+                               : size == 24 ? (light_glyphs_ ? IDB_TOOLBAR24_DARK : IDB_TOOLBAR24)
+                                            : (light_glyphs_ ? IDB_TOOLBAR16_DARK : IDB_TOOLBAR16),
                                size, kToolImages);
     SendMessageW(toolbar_, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(il));
     if (images_) ImageList_Destroy(images_);
@@ -595,9 +596,9 @@ void Win32Frontend::build_toolbar_images() {
     // The status glyphs follow the text height: 16 px up to 144 dpi.
     status_icon_ = dpi_ >= 192 ? 32 : dpi_ >= 144 ? 24 : 16;
     HIMAGELIST sl = load_strip(launch_.instance,
-                               status_icon_ == 32   ? (dark_ ? IDB_STATUS32_DARK : IDB_STATUS32)
-                               : status_icon_ == 24 ? (dark_ ? IDB_STATUS24_DARK : IDB_STATUS24)
-                                                    : (dark_ ? IDB_STATUS16_DARK : IDB_STATUS16),
+                               status_icon_ == 32   ? (light_glyphs_ ? IDB_STATUS32_DARK : IDB_STATUS32)
+                               : status_icon_ == 24 ? (light_glyphs_ ? IDB_STATUS24_DARK : IDB_STATUS24)
+                                                    : (light_glyphs_ ? IDB_STATUS16_DARK : IDB_STATUS16),
                                status_icon_, kStatusImages);
     if (status_images_) ImageList_Destroy(status_images_);
     status_images_ = sl;
@@ -675,9 +676,11 @@ void Win32Frontend::apply_theme(bool always) {
     const bool dark = dark_mode_supported() && dark_mode_enabled();
     // Changing the theme of the title bar and the status bar may itself
     // bring theme messages: nothing to do unless the choice has changed.
-    if (!always && dark == dark_) return;
+    const bool light_glyphs = dark || high_contrast_dark();
+    if (!always && dark == dark_ && light_glyphs == light_glyphs_) return;
     const bool changed = dark != dark_;
     dark_ = dark;
+    light_glyphs_ = light_glyphs;
     HWND h = hwnd_.load();
     dark_title_bar(h, dark_);
     dark_menus(dark_);

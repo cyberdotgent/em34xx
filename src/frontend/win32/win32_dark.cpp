@@ -38,12 +38,24 @@ bool windows10_build_at_least(DWORD build) {
 // VerifyVersionInfo sees the real version.
 bool dark_mode_supported() { return windows10_build_at_least(17763); }
 
-bool dark_mode_enabled() {
+namespace {
+bool high_contrast_on() {
     HIGHCONTRASTW hc;
     ZeroMemory(&hc, sizeof hc);
     hc.cbSize = sizeof hc;
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON))
-        return false;
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
+}
+} // namespace
+
+bool high_contrast_dark() {
+    if (!high_contrast_on()) return false;
+    const COLORREF face = GetSysColor(COLOR_BTNFACE);
+    // Rec. 601 luma, 0..255: below the middle is a dark face.
+    return GetRValue(face) * 299 + GetGValue(face) * 587 + GetBValue(face) * 114 < 128 * 1000;
+}
+
+bool dark_mode_enabled() {
+    if (high_contrast_on()) return false;
     DWORD light = 1, size = sizeof light;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) != ERROR_SUCCESS)

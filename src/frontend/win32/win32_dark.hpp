@@ -38,6 +38,10 @@ bool dark_mode_supported();
 bool dark_mode_enabled();
 // Both: what em34xxw follows.
 inline bool dark_now() { return dark_mode_supported() && dark_mode_enabled(); }
+// Whether high contrast is on with a dark face colour (COLOR_BTNFACE, the
+// toolbar's and status bar's background): Aquatic, Dusk and Night sky, not
+// Desert. Any Windows; the glyphs drawn for dark bars then apply.
+bool high_contrast_dark();
 
 // The title bar dark or light (DWMWA_USE_IMMERSIVE_DARK_MODE: 20 from
 // Windows 10 20H1, 19 on 1809 to 1909).

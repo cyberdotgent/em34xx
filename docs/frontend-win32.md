@@ -578,7 +578,9 @@ where it exists, so that a Windows without it is left as it was:
 The toolbar's and the status bar's tooltips take the tooltip's dark
 theme (`DarkMode_Explorer`). Message boxes, the system's own dialogs
 (open file, print) and the output tray's preview of the paper stay light. High contrast is
-never dark here: its own colours apply. Before Windows 10 1809 (build
+never dark here: its own colours apply. Its bars take the glyphs drawn
+for dark bars when its face colour (`COLOR_BTNFACE`) is dark (Aquatic,
+Dusk, Night sky), the light ones otherwise (Desert), on any Windows. Before Windows 10 1809 (build
 17763) em34xxw does not read the setting at all: 1607 brought the app mode,
 but the controls' dark themes and the menus' ordinals came with 1809, and
 dark bars and dialogs among light buttons, menus and title bar would be a
