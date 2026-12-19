@@ -22,6 +22,12 @@ IDB_TOOLBAR32 BITMAP "res/toolbar32.bmp"
 IDB_STATUS16 BITMAP "res/status16.bmp"
 IDB_STATUS24 BITMAP "res/status24.bmp"
 IDB_STATUS32 BITMAP "res/status32.bmp"
+IDB_TOOLBAR16_DARK BITMAP "res/toolbar16-dark.bmp"
+IDB_TOOLBAR24_DARK BITMAP "res/toolbar24-dark.bmp"
+IDB_TOOLBAR32_DARK BITMAP "res/toolbar32-dark.bmp"
+IDB_STATUS16_DARK BITMAP "res/status16-dark.bmp"
+IDB_STATUS24_DARK BITMAP "res/status24-dark.bmp"
+IDB_STATUS32_DARK BITMAP "res/status32-dark.bmp"
 
 // --- Menu ---------------------------------------------------------------------
 IDR_MAINMENU MENU
@@ -374,8 +380,8 @@ BEGIN
     IDS_TB_RECONNECT     "Reconnect"
     IDS_TB_REBOOT        "Reboot (Power Cycle)"
     IDS_TB_SETUP         "Setup"
-    IDS_NOT_CONNECTED    "not connected"
-    IDS_NO_PROFILE       "no profile"
+    IDS_NOT_CONNECTED    "Not connected"
+    IDS_NO_PROFILE       "No profile"
     IDS_TLS_OFF          "TLS off"
     IDS_ROMS_MISSING     "The ROM images for this terminal are missing or damaged."
     IDS_ASSOC_CONFIRM    "Open .em34xx profile files with this copy of em34xxw when you double-click them?\n\nThis writes file-type entries for your user account only (HKEY_CURRENT_USER\\Software\\Classes)."

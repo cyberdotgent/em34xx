@@ -16,6 +16,13 @@
 #define IDB_STATUS16            104
 #define IDB_STATUS24            105
 #define IDB_STATUS32            106
+/* The same for a dark theme: light outlines (tools/gen_win32_assets.py) */
+#define IDB_TOOLBAR16_DARK      107
+#define IDB_TOOLBAR24_DARK      108
+#define IDB_TOOLBAR32_DARK      109
+#define IDB_STATUS16_DARK       110
+#define IDB_STATUS24_DARK       111
+#define IDB_STATUS32_DARK       112
 
 /* Menu and accelerators */
 #define IDR_MAINMENU            200
