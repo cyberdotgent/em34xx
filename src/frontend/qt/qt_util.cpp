@@ -6,10 +6,12 @@
 #include <QGuiApplication>
 #include <QIconEngine>
 #include <QLabel>
+#include <QLibraryInfo>
 #include <QPainter>
 #include <QPalette>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QVersionNumber>
 #include <QWidget>
 
 #include <cstdlib>
@@ -37,20 +39,20 @@ public:
     void paint(QPainter* p, const QRect& r, QIcon::Mode mode, QIcon::State state) override {
         current().paint(p, r, Qt::AlignCenter, mode, state);
     }
+    // QIcon calls this for a pixmap at a device pixel ratio of 1. Asked
+    // without a ratio, the inner icon would use the application's, the
+    // largest of all screens, and hand a 1x screen a drawing twice the size.
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        return current().pixmap(size, mode, state);
+        return current().pixmap(size, 1.0, mode, state);
     }
     QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
-#if QT_VERSION < QT_VERSION_CHECK(6, 8, 0)
         // Before Qt 6.8, QIcon::pixmap(size, scale) hands its engine the
         // size in device pixels (size * scale); from 6.8, unscaled. Passed on
         // as it is, the inner icon would scale it again and pick a larger
-        // drawing scaled down instead of the pixel-exact one.
-        const QSize logical = scale > 0 ? (QSizeF(size) / scale).toSize() : size;
+        // drawing scaled down instead of the pixel-exact one. The Qt that
+        // calls this is the one loaded, not the one em34xx was built against.
+        const QSize logical = scale > 0 && !qt_passes_logical_size() ? (QSizeF(size) / scale).toSize() : size;
         return current().pixmap(logical, scale, mode, state);
-#else
-        return current().pixmap(size, scale, mode, state);
-#endif
     }
     QSize actualSize(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
         return current().actualSize(size, mode, state);
@@ -62,6 +64,10 @@ public:
     QString key() const override { return QStringLiteral("em34xx-glyph"); }
 
 private:
+    static bool qt_passes_logical_size() {
+        static const bool logical = QLibraryInfo::version() >= QVersionNumber(6, 8);
+        return logical;
+    }
     const QIcon& current() const {
         return QGuiApplication::palette().color(QPalette::Window).lightness() < 128 ? dark_ : light_;
     }
