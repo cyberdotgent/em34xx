@@ -503,6 +503,16 @@ the rules that differ from it (`simplify_keymap_file()`). It is converted
 only where every key does the same as before, and only if fewer rules are
 left; OK writes it in the short form.
 
+Observed (2026-12-18, Windows 11 IoT in a VM, x64 MinGW release build, a
+separate `EM34XX_USER_DIR`): a full PCOMM copy as the earlier editor wrote it
+opens as IBM Personal Communications with no changes, and Cancel leaves the
+file as it was; a copy with one rule edited, one removed and one added opens
+as PCOMM with those three changes (the removed key as `positional`);
+choosing Unicomp PC/5250 keeps them and changes the line under the layout,
+and OK writes `base = "unicomp"` and the three rules; reopened, the editor
+shows them as saved; Restore Defaults asks, then shows PCOMM with no
+changes, and OK writes `base = "pcomm"` alone.
+
 ## DPI
 
 The manifest declares `dpiAware` `true/pm` and `dpiAwareness`
