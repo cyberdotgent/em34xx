@@ -515,7 +515,7 @@ the dialogs' part are in `win32_dark.*`. Dark, with documented calls:
 
 - the title bar dark (`DwmSetWindowAttribute`,
   `DWMWA_USE_IMMERSIVE_DARK_MODE`, 20 from Windows 10 20H1; looked up at
-  run time; on 1809 to 1909, which refuse 20, the same switch is the
+  run time; on 1903 to 1909, which refuse 20, the same switch is the
   undocumented attribute 19);
 - the toolbar on the bars' dark grey, its hot and pressed buttons and its
   text custom-drawn (`NM_CUSTOMDRAW`: the background filled at
@@ -544,10 +544,10 @@ among them) do, with undocumented means, each looked up or used only
 where it exists, so that a Windows without it is left as it was:
 
 - the pop-up menus (the menu bar's and context menus): `uxtheme.dll`
-  ordinals 135 (`SetPreferredAppMode`, ForceDark or Default; on 1809
-  `AllowDarkModeForApp`) and 136 (`FlushMenuThemes`), looked up only from
-  Windows 10 1809 (build 17763), before which the ordinals may be other
-  functions;
+  ordinals 135 (`SetPreferredAppMode`, ForceDark or Default) and 136
+  (`FlushMenuThemes`), looked up only from Windows 10 1903 (build 18362):
+  on 1809, 135 is `AllowDarkModeForApp`, and before it the ordinals may be
+  other functions;
 - the menu bar drawn by the main window: `WM_UAHDRAWMENU` (0x91, the bar's
   background) and `WM_UAHDRAWMENUITEM` (0x92, an item: its text with the
   theme's menu font, `DrawThemeTextEx`), which `DefWindowProc` sends
@@ -580,11 +580,14 @@ theme (`DarkMode_Explorer`). Message boxes, the system's own dialogs
 (open file, print) and the output tray's preview of the paper stay light. High contrast is
 never dark here: its own colours apply. Its bars take the glyphs drawn
 for dark bars when its face colour (`COLOR_BTNFACE`) is dark (Aquatic,
-Dusk, Night sky), the light ones otherwise (Desert), on any Windows. Before Windows 10 1809 (build
-17763) em34xxw does not read the setting at all: 1607 brought the app mode,
-but the controls' dark themes and the menus' ordinals came with 1809, and
-dark bars and dialogs among light buttons, menus and title bar would be a
-patchwork. It stays light there (`VerifyVersionInfoW`; the manifest
+Dusk, Night sky), the light ones otherwise (Desert), on any Windows. Before Windows 10 1903 (build
+18362) em34xxw does not read the setting at all. 1607 brought the app mode
+and 1809 the controls' dark themes, but on 1809 ordinal 135 is
+`AllowDarkModeForApp`, which is thought to need undocumented calls per
+window as well before a pop-up menu turns dark (hypothesis, from review;
+not tried, as there is no 1809 test machine). Rather than dark bars and
+dialogs among light menus, em34xxw stays light before 1903, Windows 10
+LTSC 2019 (1809) included (`VerifyVersionInfoW`; the manifest
 declares Windows 10, so the real version is seen), whatever the registry
 holds.
 

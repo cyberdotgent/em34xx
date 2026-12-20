@@ -31,12 +31,15 @@ bool windows10_build_at_least(DWORD build) {
     return VerifyVersionInfoW(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_BUILDNUMBER, mask) != FALSE;
 }
 
-// Windows 10 1809 (build 17763) and later: the app mode came with 1607,
-// but the dark themes of the controls (DarkMode_*) and the menus' ordinals
-// came with 1809; dark before it would be a patchwork of dark bars and
-// light buttons, menus and title bar. The manifest declares Windows 10, so
-// VerifyVersionInfo sees the real version.
-bool dark_mode_supported() { return windows10_build_at_least(17763); }
+// Windows 10 1903 (build 18362) and later. The app mode came with 1607 and
+// the controls' dark themes (DarkMode_*) with 1809, but on 1809 uxtheme's
+// ordinal 135 is AllowDarkModeForApp, which is thought to need further
+// undocumented calls per window before a menu turns dark (not tried);
+// from 1903 it is SetPreferredAppMode, which is enough alone. Dark before
+// 1903 could be dark bars and dialogs among light menus. The manifest
+// declares Windows 10, so VerifyVersionInfo sees the real version.
+constexpr DWORD kDarkModeBuild = 18362;
+bool dark_mode_supported() { return windows10_build_at_least(kDarkModeBuild); }
 
 namespace {
 bool high_contrast_on() {
@@ -64,7 +67,7 @@ bool dark_mode_enabled() {
 }
 
 // DWMWA_USE_IMMERSIVE_DARK_MODE is 20 from Windows 10 20H1 (build 19041);
-// 1809 to 1909 know the same switch as attribute 19 (undocumented), tried
+// 1903 to 1909 know the same switch as attribute 19 (undocumented), tried
 // when 20 is refused. Looked up at run time: dwmapi is not linked.
 void dark_title_bar(HWND h, bool dark) {
     using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
@@ -80,15 +83,14 @@ void dark_title_bar(HWND h, bool dark) {
 
 // Windows documents no way to make a pop-up menu dark; its own programs,
 // and Win32 programs such as Notepad++, call two exports of uxtheme.dll
-// that have only an ordinal: 135, SetPreferredAppMode (1903 and later;
-// AllowDarkModeForApp(BOOL) on 1809, which 2 and 0 serve as well), and
-// 136, FlushMenuThemes. They are there from Windows 10 1809 (build 17763);
-// on an earlier Windows the ordinals may be other functions, so they are
-// not looked up at all.
+// that have only an ordinal: 135, SetPreferredAppMode, and 136,
+// FlushMenuThemes. They are looked up only where dark mode is followed,
+// from Windows 10 1903 (build 18362): on 1809, 135 is another function,
+// and on an earlier Windows the ordinals may be anything.
 void dark_menus(bool dark) {
     using SetMode = int(WINAPI*)(int);
     using Flush = void(WINAPI*)();
-    static const bool have = windows10_build_at_least(17763);
+    static const bool have = dark_mode_supported();
     static HMODULE ux = have ? LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32) : nullptr;
     if (!ux) return;
     static const auto set_mode =
