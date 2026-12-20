@@ -200,5 +200,9 @@ if(EM34XX_HAVE_QT)
       add_test(NAME qt_gui_${_scenario} COMMAND em34xx_qt_gui_test ${_scenario} "${PROJECT_SOURCE_DIR}/roms")
       set_tests_properties(qt_gui_${_scenario} PROPERTIES LABELS "rom;qt" TIMEOUT 120 SKIP_RETURN_CODE 77)
     endforeach()
+    # The glyph steps again with every screen at twice the pixels.
+    add_test(NAME qt_gui_profiles_2x COMMAND em34xx_qt_gui_test profiles "${PROJECT_SOURCE_DIR}/roms")
+    set_tests_properties(qt_gui_profiles_2x PROPERTIES LABELS "rom;qt" TIMEOUT 120 SKIP_RETURN_CODE 77
+                         ENVIRONMENT "QT_SCALE_FACTOR=2")
   endif()
 endif()

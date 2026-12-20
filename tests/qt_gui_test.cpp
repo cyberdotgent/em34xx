@@ -175,11 +175,24 @@ bool glyphs_are(bool dark) {
     QMainWindow* w = main_window();
     QToolBar* bar = w ? w->findChild<QToolBar*>() : nullptr;
     if (!bar) return false;
+    // The toolbar glyph at each ratio its drawings are made for: the PNG
+    // of that many device pixels, unscaled, whatever the screens' ratio
+    // (run under QT_SCALE_FACTOR=2 as well as at 1).
     bool tool_ok = false;
     for (QAction* a : bar->actions())
-        if (plain(a->text()) == QStringLiteral("Save"))
-            tool_ok = argb(a->icon().pixmap(QSize(16, 16), 1.0)) ==
-                      argb(glyph_pngs("save", dark).pixmap(QSize(16, 16), 1.0));
+        if (plain(a->text()) == QStringLiteral("Save")) {
+            tool_ok = true;
+            for (qreal scale : {1.0, 1.5, 2.0, 3.0}) {
+                const int px = qRound(16 * scale);
+                const QPixmap pm = a->icon().pixmap(QSize(16, 16), scale);
+                const QImage want(QStringLiteral(":/glyphs/save%1-%2.png")
+                                      .arg(dark ? QStringLiteral("-dark") : QString())
+                                      .arg(px));
+                if (pm.size() != QSize(px, px) || pm.devicePixelRatio() != scale ||
+                    argb(pm) != want.convertToFormat(QImage::Format_ARGB32_Premultiplied))
+                    tool_ok = false;
+            }
+        }
     // The status glyphs are pixmaps at the text height, 16 to 32 px; the
     // lock is the second of a session's two.
     std::vector<QLabel*> icons;
