@@ -4,6 +4,7 @@
 // examples and option definitions.
 #include "host/host_config.hpp"
 #include "tn5250/client.hpp"
+#include "tn5250/printer_client.hpp"
 #include "tn5250/record.hpp"
 #include "telnet/telnet.hpp"
 
@@ -198,7 +199,70 @@ TEST_CASE("tn5250 settings: device name in upper case; RFC 2877 environment limi
     CHECK(cfg.validate().find("KBDTYPE") != std::string::npos);
     cfg.env["KBDTYPE"] = "USB";
     cfg.env["NOTE"] = std::string(1024, 'x');
-    CHECK(cfg.validate().find("1024") != std::string::npos);
+    CHECK(environment_error(telnet_settings_for(cfg)).find("1024") != std::string::npos);
+}
+
+TEST_CASE("tn5250 settings: the 1024-byte limit counts what is sent (RFC 2877 3)") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.codepage = "37";
+    const auto sent_bytes = [](const telnet::TelnetSettings& s) {
+        size_t n = 0;
+        for (const auto& v : s.environment) n += v.name.size() + v.value.size();
+        return n;
+    };
+    // KBDTYPE, CODEPAGE and CHARSET are filled in from the code page: an
+    // extra variable that fits alone no longer fits with them.
+    const size_t own = sent_bytes(telnet_settings_for(cfg));
+    REQUIRE(own > 0);
+    cfg.env["NOTE"] = std::string(1024 - 4 - own, 'x');
+    CHECK(environment_error(telnet_settings_for(cfg)).empty());
+    cfg.env["NOTE"] += "x";
+    CHECK(environment_error(telnet_settings_for(cfg)).find("1024") != std::string::npos);
+    CHECK(cfg.validate().empty());
+
+    // A printer session adds its own variables too.
+    TelnetConfig pr;
+    pr.host = "h";
+    const size_t pown = sent_bytes(printer_telnet_settings(pr));
+    pr.env["NOTE"] = std::string(1024 - 4 - pown + 1, 'x');
+    CHECK(environment_error(printer_telnet_settings(pr)).find("1024") != std::string::npos);
+    PrinterClient client(pr);
+    std::string error;
+    CHECK_FALSE(client.start(error));
+    CHECK(error.find("1024") != std::string::npos);
+}
+
+TEST_CASE("tn5250 settings: a printer's device name is upper case and at most 10 characters") {
+    TelnetConfig cfg;
+    cfg.host = "h";
+    cfg.device_name = "prt_a01";
+    const telnet::TelnetSettings s = printer_telnet_settings(cfg);
+    REQUIRE_FALSE(s.environment.empty());
+    CHECK(s.environment[0].name == "DEVNAME");
+    CHECK(std::string(s.environment[0].value.begin(), s.environment[0].value.end()) == "PRT_A01");
+
+    // A DEVNAME given as an extra variable replaces the device name: the
+    // length limit applies to it as to --tn5250-device.
+    TelnetConfig env_only;
+    env_only.host = "h";
+    env_only.env["DEVNAME"] = "PRTLONGNAME01";
+    CHECK(env_only.validate().find("DEVNAME") != std::string::npos);
+    CHECK(environment_error(printer_telnet_settings(env_only)).find("DEVNAME") != std::string::npos);
+    PrinterClient client(env_only);
+    std::string error;
+    CHECK_FALSE(client.start(error));
+    CHECK(error.find("DEVNAME") != std::string::npos);
+
+    cfg.env["IBMMSGQNAME"] = "qprtmsg";
+    const telnet::TelnetSettings q = printer_telnet_settings(cfg);
+    bool found = false;
+    for (const auto& v : q.environment)
+        if (v.name == "IBMMSGQNAME") {
+            found = true;
+            CHECK(std::string(v.value.begin(), v.value.end()) == "QPRTMSG");
+        }
+    CHECK(found);
 }
 
 TEST_CASE("tn5250 settings: DEVNAME only when configured; KBDTYPE only when known") {
