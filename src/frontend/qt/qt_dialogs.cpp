@@ -267,7 +267,7 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
     for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) burn->addItem(qs(label));
     burn->setCurrentIndex(int(s.burn_in));
     form->addRow(QStringLiteral("Screen &burn-in:"), burn);
-    auto* sound = new QCheckBox(QStringLiteral("Play the terminal's &sound"), emulation);
+    auto* sound = new QCheckBox(QStringLiteral("Enable &sound"), emulation);
     sound->setChecked(s.sound);
     form->addRow(sound);
     layout->addWidget(emulation);

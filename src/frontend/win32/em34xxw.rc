@@ -142,7 +142,7 @@ BEGIN
     LTEXT           "Screen &burn-in:", -1, 15, 103, 62, 8
     COMBOBOX        IDC_SET_BURN, 80, 101, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Sound", -1, 7, 123, 266, 30
-    AUTOCHECKBOX    "Play the terminal's &sound", IDC_SET_SOUND, 15, 137, 200, 10
+    AUTOCHECKBOX    "Enable &sound", IDC_SET_SOUND, 15, 137, 200, 10
     GROUPBOX        "Files", -1, 7, 157, 266, 54
     LTEXT           "", IDC_SET_FOLDER, 15, 169, 252, 16
     PUSHBUTTON      "&ROM Images...", IDC_SET_ROMS, 15, 189, 80, 14

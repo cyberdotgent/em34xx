@@ -83,8 +83,7 @@ The 3483 reports its alarm and clicker on `58402` (bringup-3483.md,
 `--no-sound`, or `[sound] enabled = false` in a configuration file, keeps
 the terminal silent and its audio output closed. The GUIs keep it in
 `settings.toml` (`[sound] enabled`, on by default) and show it in Settings
-as "Play the terminal's sound"; a change applies at once
-(`Application::set_sound`). The terminal's own Setup volumes still apply
+as "Enable sound"; a change applies at once (`Application::set_sound`). The terminal's own Setup volumes still apply
 while it is on, the clicker's Off included.
 
 `EM34XX_AUDIO=none` in the environment keeps the output closed whatever

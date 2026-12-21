@@ -708,10 +708,12 @@ Not yet tried: any of it on Windows (written on Linux, not compiled there).
 The terminal's alarm and clicker play on the default audio output
 (WASAPI, or DirectSound or WinMM where it is missing), as the terminal's
 piezo (sound.md); the front end has no sound code of its own. Settings >
-Sound > "Play the terminal's sound" turns it off and on at once; it is
-kept in `settings.toml` (`[sound] enabled`) and passed to the Application
-as `--no-sound` at start. Cross-built for x86 and x64; not yet heard by
-hand.
+Sound > "Enable sound" turns it off and on at once; it is kept in
+`settings.toml` (`[sound] enabled`) and passed to the Application as
+`--no-sound` at start. Validated by hand by the maintainer on Windows 11
+(x64 MinGW release, 3477 on line to an IBM i): the POST chirp, the alarm,
+the clicker, Setup's alarm and clicker volumes Off to High, and the
+switch.
 
 ## Known gaps
 

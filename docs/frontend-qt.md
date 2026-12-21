@@ -255,8 +255,8 @@ pacing and limitations.
 
 The terminal's alarm and clicker play on the default audio output
 (PulseAudio or ALSA), as the terminal's piezo (sound.md); the front end
-has no sound code of its own. Settings > "Play the terminal's sound" turns
-it off and on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
+has no sound code of its own. Settings > "Enable sound" turns it off and
+on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
 to the Application at start). Observed (WSLg): the output opens ("RDP
 Sink"), and with no audio server the terminal is silent and says so in
 the log. Not yet heard by hand.
