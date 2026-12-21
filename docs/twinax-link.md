@@ -203,6 +203,19 @@ the Local Testing Harness at the 8 December speed (about 17M steps a second, aga
 85M on this Mac) changed nothing by itself. So the 2661's timers are not
 what made it skip the download.
 
+After the fix, at full speed and paced alike, the 2661 sends all ten patch
+blocks and then only discovery polls (`70`), answered `00 00` and `01 00`
+by turns; the terminal never starts over, and no screen follows (the stall
+under "Still open on the cable") [obs]. The 8 December run got past it by
+chance: its log shows one 3.42 s gap in the 2661's polling (before message
+364) among gaps of about 1.4 s. A power cycle does the same job: the patch
+sits in battery-backed RAM and takes effect at power-on. Quitting after the
+download (which saves the RAM) and starting again from it, the 2661 reads
+the address-5 record with byte 6 = `08`, skips the download, ends the
+session request with status 01 and writes Sign On (system S1000001,
+DSP02), frame for frame as on 8 December [obs, 21 December]. In the app
+that is Reboot (Power Cycle) once the download is over.
+
 ## Busy after an Activate Read
 
 The link engine used to leave the station busy after every Activate Read
