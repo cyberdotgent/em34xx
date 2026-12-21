@@ -215,18 +215,17 @@ What it uses:
   (per-bridge memory of accepted certificates). Without a handler (SDL,
   monitor) the configured behaviour is unchanged. Details in
   [tn5250.md](tn5250.md).
-- **Sound.** `Machine::set_audio_sink(AudioSink*)` (`machine/peripherals.hpp`):
-  `tone(on, hz)`, `speaker(on)`, `click()` arrive on the emulation thread
-  under the machine lock; queue them for the audio thread. The Application
-  installs a sink on every machine it builds that turns each start of the
-  alarm tone into one `Frontend::alert()`: the GUI front ends play the
-  desktop's own alert sound (`QApplication::beep()`, `MessageBeep(MB_OK)`,
-  `NSBeep()`), whatever the tone's length or pitch, and at most one every
-  250 ms of host time. Clicks and the speaker gate (POST's beep codes) are
-  not played. SDL has no system sound, so em34xx is silent. `--no-alarm`
-  (`[sound] alarm = false` in a configuration file) and
-  `Application::set_alarm()` switch it off; the GUIs keep the choice in
-  `settings.toml` and show it in Settings.
+- **Sound.** Devices report the alarm and clicks with their levels
+  (`AudioSink`, `machine/peripherals.hpp`); the machine stamps them with
+  the emulated time and hands them to its `SoundOutput`
+  (`Machine::set_sound_output`), on the emulation thread under the machine
+  lock. The Application gives every machine it builds, when it has a front
+  end, one `PiezoSynth` played by an `AudioOutput` (`em34xx_sound`,
+  `src/sound`): the terminal's piezo on the host's default output, in
+  every front end alike, with no front-end code. `--no-sound`
+  (`[sound] enabled = false`) and `Application::set_sound()` switch it
+  off; the GUIs keep the choice in `settings.toml` and show it in
+  Settings. Details in [sound.md](sound.md).
 - **Control.** The Application API above.
 
 A new front end (as `em34xxw` and `em34xx.app` were added): an

@@ -253,15 +253,13 @@ pacing and limitations.
 
 ## Sound
 
-The terminal's alarm plays the desktop's alert sound
-(`QApplication::beep()` on the GUI thread: the X11 bell, or on Wayland the
-compositor's system bell where Qt supports it), once each time the alarm
-comes on, at power-on too, as the terminal's own POST beep
-(architecture.md, "Sound"). Settings > "Sound the terminal's alarm" turns
-it off and on at once (`[sound] alarm` in `settings.toml`, `--no-alarm`
-to the Application at start). Observed: the alert reaches the front end
-(`sound` log at debug), and none does with the setting off; on the desktop
-it is still to be heard.
+The terminal's alarm and clicker play on the default audio output
+(PulseAudio or ALSA), as the terminal's piezo (sound.md); the front end
+has no sound code of its own. Settings > "Play the terminal's sound" turns
+it off and on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
+to the Application at start). Observed (WSLg): the output opens ("RDP
+Sink"), and with no audio server the terminal is silent and says so in
+the log. Not yet heard by hand.
 
 ## Ending
 
