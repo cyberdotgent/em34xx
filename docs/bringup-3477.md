@@ -39,8 +39,8 @@ the two Twinax channels the even byte is channel 0 and the odd byte channel 1
 | `20008/9` | W | Twinax station addresses (`20008`) and engine control (`20009`), see below | Observed use, hypothesis meaning. |
 | `2000A` | R | Configuration straps, see below | Observed. |
 | `2000A` | W | Timed output latch, function unknown | Stored. |
-| `20010` | W | Status/alarm latch: bit 7 = alarm tone on, bits 6-0 = tone setting; `9B` while booting or after a fatal error | Hypothesis, strong. Tone changes are logged (`sound` category). |
-| `20011` | W | Alarm companion | Stored. |
+| `20010` | W | Status/alarm latch: bit 7 = alarm on, bits 6-0 = level of the next sound, alarm or click (Setup's volume settings); `9B` while booting or after a fatal error | Observed (sound.md). Logged in the `sound` category. |
+| `20011` | W | Bit 2: one click at the level in `20010`, each write | Observed (sound.md). |
 | `20012-20014` | | Keyboard interface, see below | Observed. |
 | `20015` | W | Bit 1 = speaker gate (click/beep codes); bit 0 set at end of POST; bits 7, 6, 4, 3, 2 = Twinax loop-back test control | Hypothesis. |
 | `20020-2002F` | R/W | Twinax engine loop-back test registers: transmit DMA address (`20020`) and count (`20022`), frame generator (`20024-28`), receive latch (`2002B`) | Hypothesis. |

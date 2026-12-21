@@ -251,6 +251,17 @@ CRT rendering if it is on and without the selection's highlight.
 See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
 pacing and limitations.
 
+## Sound
+
+The terminal's alarm and clicker play on the default audio output
+(PulseAudio or ALSA), as the terminal's piezo (sound.md); the front end
+has no sound code of its own. Settings > "Enable sound" turns it off and
+on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
+to the Application at start). Validated by hand by the maintainer on
+WSLg ("RDP Sink", a 3477 on line to an IBM i): the alarm, the clicker and
+Setup's volumes sound as on em34xxw, and the Settings check box works.
+With no audio server the terminal is silent and says so in the log.
+
 ## Ending
 
 Closing the window asks about an unsaved or changed profile; then the
@@ -367,6 +378,6 @@ than 1.
 
 ## Known gaps
 
-As em34xxw's: no sound (the alarm is silent), no printer sessions, one
-global keymap. The colour 3486/3487's monitor alignment is marked done by
-the model (docs/bringup-3486.md).
+As em34xxw's: no printer sessions, one global keymap. The colour
+3486/3487's monitor alignment is marked done by the model
+(docs/bringup-3486.md).

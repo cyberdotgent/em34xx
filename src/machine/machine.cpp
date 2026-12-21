@@ -191,6 +191,17 @@ void Machine::key_event(const HostKeyEvent& ev) {
     (keyboard_ ? keyboard_ : &fallback_keyboard_)->host_key(ev);
 }
 
+void Machine::AudioForwarder::send(SoundEvent::Kind kind, unsigned level) {
+    if (!target) return;
+    const uint64_t hz = std::max<uint64_t>(1, machine.model_.clock_hz);
+    const uint64_t cycles = machine.cpu_->cycles();
+    SoundEvent e;
+    e.kind = kind;
+    e.level = uint8_t(std::min(level, 127u));
+    e.time_us = cycles / hz * 1000000 + cycles % hz * 1000000 / hz;
+    target->sound(e);
+}
+
 uint64_t Machine::paste_time_ms() const {
     return cpu_->cycles() / std::max<uint64_t>(1, model_.clock_hz / 1000);
 }

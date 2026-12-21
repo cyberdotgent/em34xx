@@ -639,7 +639,14 @@ int main(int argc, char** argv) {
                  QWidget* d = window_titled("Settings");
                  if (!d) return false;
                  shot(d, "settings");
-                 return click(d, "Cancel");
+                 // The sound is on by default; turn it off.
+                 QCheckBox* sound = nullptr;
+                 for (QCheckBox* c : d->findChildren<QCheckBox*>())
+                     if (c->text().contains(QStringLiteral("sound"))) sound = c;
+                 if (!sound) fail("Settings has no sound check box");
+                 else if (!sound->isChecked()) fail("the sound is not on by default");
+                 else sound->setChecked(false);
+                 return click(d, "OK");
              }},
             {"keymap", [] { return trigger("Edit", "Keymap..."); }},
             {"keymap dialog",
@@ -760,6 +767,8 @@ int main(int argc, char** argv) {
             if (!fs::exists(user / "keymap.toml")) fail("no keymap.toml written");
             if (read_file(user / "settings.toml").find("[window]") == std::string::npos)
                 fail("settings.toml has no window placement");
+            if (read_file(user / "settings.toml").find("enabled = false") == std::string::npos)
+                fail("settings.toml does not keep the sound switched off");
         };
     } else if (scenario == "foreign") {
         // A profile from outside the profiles folder is asked about first;

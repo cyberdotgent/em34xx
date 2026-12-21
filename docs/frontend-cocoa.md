@@ -447,7 +447,11 @@ Not yet tried: any of it on macOS (written on Linux, not compiled there).
   CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
-- Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
+- Sound: the terminal's alarm and clicker play on the default output
+  through Core Audio, as the terminal's piezo (sound.md), with no sound
+  code in the front end. Settings > Sound turns it off and on in every
+  open terminal (`[sound] enabled` in `settings.toml`). Written without a
+  Mac: compiled by CI, not yet heard.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings
