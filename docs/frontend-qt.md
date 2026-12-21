@@ -257,9 +257,10 @@ The terminal's alarm and clicker play on the default audio output
 (PulseAudio or ALSA), as the terminal's piezo (sound.md); the front end
 has no sound code of its own. Settings > "Enable sound" turns it off and
 on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
-to the Application at start). Observed (WSLg): the output opens ("RDP
-Sink"), and with no audio server the terminal is silent and says so in
-the log. Not yet heard by hand.
+to the Application at start). Validated by hand by the maintainer on
+WSLg ("RDP Sink", a 3477 on line to an IBM i): the alarm, the clicker and
+Setup's volumes sound as on em34xxw, and the Settings check box works.
+With no audio server the terminal is silent and says so in the log.
 
 ## Ending
 
