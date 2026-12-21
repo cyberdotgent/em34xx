@@ -7,9 +7,11 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <thread>
 
 #include <doctest/doctest.h>
@@ -337,4 +339,33 @@ TEST_CASE("TWX1 codec") {
     const uint8_t empty[] = {'T', 'W', 'X', '1', '\n', 'M', 0, 0};
     zero.feed(empty, sizeof empty);
     CHECK(zero.next(m, err) < 0);
+}
+
+TEST_CASE("remote twinax host: a reconnect adds to the capture file") {
+    const auto path = std::filesystem::temp_directory_path() / "em34xx_test_twx_capture.txt";
+    std::remove(path.string().c_str());
+#ifdef _WIN32
+    _putenv_s("EM34XX_TWX_CAPTURE", path.string().c_str());
+#else
+    setenv("EM34XX_TWX_CAPTURE", path.string().c_str(), 1);
+#endif
+    std::string err;
+    {
+        // As in HostLink::connect(): the new host is built while the old
+        // one still has the file open.
+        auto first = make_remote_twinax_host("127.0.0.1", 47390, err);
+        auto second = make_remote_twinax_host("127.0.0.1", 47389, err);
+        REQUIRE(first);
+        REQUIRE(second);
+    }
+#ifdef _WIN32
+    _putenv_s("EM34XX_TWX_CAPTURE", "");
+#else
+    unsetenv("EM34XX_TWX_CAPTURE");
+#endif
+    std::ifstream f(path);
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK(text == "# TWX1 127.0.0.1:47390\n# TWX1 127.0.0.1:47389\n");
+    f.close();
+    std::remove(path.string().c_str());
 }

@@ -38,9 +38,15 @@ public:
     RemoteTwinaxHost(std::string host, uint16_t port) : host_(std::move(host)), port_(port) {
         // EM34XX_TWX_CAPTURE=FILE records every exchange that is not an idle
         // poll, for replaying a controller's session without the controller.
+        // Appended: a reconnect builds the new host while the old one still
+        // writes, and each connection starts with a comment line.
         if (const char* path = std::getenv("EM34XX_TWX_CAPTURE")) {
-            capture_ = std::fopen(path, "w");
+            capture_ = std::fopen(path, "a");
             if (!capture_) LOG_WARN("twinax", "cannot write the capture file %s", path);
+            else {
+                std::fprintf(capture_, "# TWX1 %s\n", endpoint_name(host_, port_).c_str());
+                std::fflush(capture_);
+            }
         }
         io_ = std::thread([this] { run(); });
     }

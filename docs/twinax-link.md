@@ -135,7 +135,10 @@ IBM's own controller code (station address 0):
 
 `EM34XX_TWX_CAPTURE=FILE` makes the remote host write every exchange that is
 not an idle poll, one line each: `M` and the frames sent (`address:data`,
-hexadecimal), `R` and the frames answered. A stand-in controller can replay
+hexadecimal), `R` and the frames answered. The file is appended to, and each
+connection the terminal makes starts with a line `# TWX1 HOST:PORT`, so a
+reconnect (a profile connected again) adds to it rather than overwriting
+it. A stand-in controller can replay
 such a file to the terminal without the real controller (polling by itself
 and waiting out "busy" after each command). Captures contain what the real
 controller sent, IBM's patch block included: they are research inputs and
