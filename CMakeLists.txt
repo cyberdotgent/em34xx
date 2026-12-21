@@ -228,7 +228,8 @@ endif()
 #   em34xx_coax      CUT controller + TN3270 session           -> host, telnet
 #   em34xx_present   CRT rendering, display profiles           -> emu
 #   em34xx_tray      output tray: stored printer jobs            -> emu (util), pcl
-#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray
+#   em34xx_sound     the terminal's piezo, host audio output   -> emu
+#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray, sound
 #   em34xx_devtools  monitor, console (replxx), GDB stub, probes -> runtime, telnet (sockets)
 #   em34xx_frontend_sdl  SDL3 front end                        -> runtime
 #   em34xx_frontend_qt   Qt 6 front end (Linux, BSD)           -> runtime
@@ -402,6 +403,26 @@ em34xx_library(em34xx_tray
 )
 target_link_libraries(em34xx_tray PUBLIC em34xx_emu em34xx_pcl PRIVATE em34xx_tomlplusplus)
 
+# --- Sound (src/sound): the terminal's piezo and the host's audio output ----
+# miniaudio (header only, from vcpkg) is built in its own source file,
+# playback only and without the project's warnings (docs/sound.md). No null
+# backend (no output is no output) and no JACK (PulseAudio and ALSA serve).
+find_path(EM34XX_MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+em34xx_library(em34xx_sound
+  src/sound/piezo.cpp
+  src/sound/audio_output.cpp
+  src/sound/miniaudio.cpp
+)
+target_include_directories(em34xx_sound SYSTEM PRIVATE ${EM34XX_MINIAUDIO_INCLUDE_DIR})
+target_compile_definitions(em34xx_sound PRIVATE MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION
+  MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_NULL MA_NO_JACK)
+set_source_files_properties(src/sound/miniaudio.cpp PROPERTIES COMPILE_OPTIONS $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+target_link_libraries(em34xx_sound PUBLIC em34xx_emu PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(APPLE)
+  target_link_libraries(em34xx_sound PRIVATE "-framework CoreFoundation" "-framework CoreAudio"
+    "-framework AudioToolbox")
+endif()
+
 # --- Application runtime: what every executable links, GUIs included ------
 # Version header (generated/em34xx_version.h): project version plus the git
 # short hash, regenerated at every build so it follows HEAD (cmake/version.cmake).
@@ -433,7 +454,7 @@ em34xx_library(em34xx_runtime
 target_link_libraries(em34xx_runtime PRIVATE em34xx_version_header)
 target_link_libraries(em34xx_runtime
   PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_pcl em34xx_tray
-    em34xx_tomlplusplus)
+    em34xx_sound em34xx_tomlplusplus)
 
 # --- Developer tooling: SDL and headless executables only ------------------
 em34xx_library(em34xx_devtools

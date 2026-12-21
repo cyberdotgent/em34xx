@@ -21,9 +21,11 @@ add_executable(em34xx_unit_tests
   test_twinax_engine.cpp
   test_wsc.cpp
   test_session_cycle.cpp
+  test_sound.cpp
   fake_station.cpp
 )
-target_link_libraries(em34xx_unit_tests PRIVATE em34xx_machines em34xx_host em34xx_warnings doctest::doctest)
+target_link_libraries(em34xx_unit_tests PRIVATE em34xx_machines em34xx_host em34xx_sound em34xx_warnings
+  doctest::doctest)
 target_compile_definitions(em34xx_unit_tests PRIVATE EM34XX_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME unit COMMAND em34xx_unit_tests)
 
@@ -206,3 +208,8 @@ if(EM34XX_HAVE_QT)
                          ENVIRONMENT "QT_SCALE_FACTOR=2")
   endif()
 endif()
+
+# No test opens the host's audio output: a terminal that boots would sound
+# its POST alarm through the speakers (docs/sound.md).
+get_property(_em34xx_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${_em34xx_tests} APPEND PROPERTY ENVIRONMENT "EM34XX_AUDIO=none")

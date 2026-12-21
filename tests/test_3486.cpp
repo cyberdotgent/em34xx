@@ -719,11 +719,9 @@ TEST_CASE("3486 second serial port: the pointer goes to the host's once the firm
 }
 
 TEST_CASE("3487: the alarm latch 20010 reaches the machine's sound, as on the 3477") {
-    struct Recorder : AudioSink {
-        std::vector<bool> tones;
-        void tone(bool on, double) override { tones.push_back(on); }
-        void speaker(bool) override {}
-        void click() override {}
+    struct Recorder : SoundOutput {
+        std::vector<SoundEvent::Kind> kinds;
+        void sound(const SoundEvent& e) override { kinds.push_back(e.kind); }
     } rec;
     const Model* model = find_model("3487");
     REQUIRE(model);
@@ -734,9 +732,12 @@ TEST_CASE("3487: the alarm latch 20010 reaches the machine's sound, as on the 34
     roms[0].spec = model->info().roms[0];
     roms[0].data.assign(roms[0].spec.size, 0xFF);
     model->build(m, roms);
-    m.set_audio_sink(&rec);
-    m.bus().mem_write8(0x20010, 0x9B);   // as POST: on, setting 1B
+    m.set_sound_output(&rec);
+    m.bus().mem_write8(0x20010, 0x9B);   // as POST: on, level 1B
     m.bus().mem_write8(0x20010, 0x00);
-    const std::vector<bool> want = {true, false};
-    CHECK(rec.tones == want);
+    m.bus().mem_write8(0x20010, 0x1F);   // a click at level 1F
+    m.bus().mem_write8(0x20011, 0x04);
+    using K = SoundEvent::Kind;
+    const std::vector<K> want = {K::ToneOn, K::ToneOff, K::Click};
+    CHECK(rec.kinds == want);
 }

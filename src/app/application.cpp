@@ -5,10 +5,11 @@
 #include "em34xx_version.h"
 
 #include "app/host_link.hpp"
-#include "app/desktop_alert.hpp"
 #include "app/host_printer.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
+#include "sound/audio_output.hpp"
+#include "sound/piezo.hpp"
 #include "models/model.hpp"
 #include "tray/job_recorder.hpp"
 #include "util/log.hpp"
@@ -76,7 +77,10 @@ bool AppTooling::requested(const AppConfig& cfg) {
 
 Application::Application(std::unique_ptr<Frontend> frontend, std::unique_ptr<AppTooling> tooling)
     : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {
-    if (frontend_) sound_ = std::make_unique<DesktopAlertSink>(*frontend_);
+    if (frontend_) {
+        sound_ = std::make_unique<PiezoSynth>();
+        audio_out_ = std::make_unique<AudioOutput>(*sound_);
+    }
 }
 
 Application::~Application() { finish(); }
@@ -102,6 +106,7 @@ bool Application::start(int argc, char** argv) {
     exit_code_ = 0;
     if (!configure(argc, argv)) return false;
     if (!build_machine()) return false;
+    if (audio_out_ && cfg_.sound) audio_out_->start();
     if (tooling_) return tooling_->start(*this, exit_code_);
     emu_->resume();
     return true;
@@ -260,8 +265,8 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
     }
     machine->bus().set_policy(cfg_.unmapped);
     machine->set_parallel_device(printer_.get());
-    if (sound_) sound_->set_enabled(cfg_.alarm);
-    machine->set_audio_sink(sound_.get());
+    if (sound_) sound_->set_enabled(cfg_.sound);
+    machine->set_sound_output(sound_.get());
     return machine;
 }
 
@@ -440,6 +445,7 @@ int Application::finish() {
         tooling_->shutdown();
     }
     if (emu_) emu_->shutdown();
+    if (audio_out_) audio_out_->stop();
     return exit_code_;
 }
 
@@ -578,6 +584,7 @@ bool Application::rebuild(const Model& model, const TerminalOptions& options, st
     machine->reset();
     std::unique_ptr<Machine> old = emu_->replace_machine(std::move(machine));
     old.reset();
+    if (sound_) sound_->silence();   // an alarm the old machine left on
     cfg_.terminal = options;
     // The options name the variant and phosphor that were built.
     const ModelVariant& variant = model.variant_for(options);
@@ -635,9 +642,12 @@ void Application::set_crt(const CrtParams& crt) {
     cfg_.crt_beam = crt.beam_sigma;
 }
 
-void Application::set_alarm(bool on) {
-    cfg_.alarm = on;
+void Application::set_sound(bool on) {
+    cfg_.sound = on;
     if (sound_) sound_->set_enabled(on);
+    if (!audio_out_) return;
+    if (on) audio_out_->start();
+    else audio_out_->stop();
 }
 
 } // namespace em34xx

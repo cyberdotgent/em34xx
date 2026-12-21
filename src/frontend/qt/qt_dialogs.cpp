@@ -267,9 +267,9 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
     for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) burn->addItem(qs(label));
     burn->setCurrentIndex(int(s.burn_in));
     form->addRow(QStringLiteral("Screen &burn-in:"), burn);
-    auto* alarm = new QCheckBox(QStringLiteral("Sound the terminal's &alarm"), emulation);
-    alarm->setChecked(s.alarm);
-    form->addRow(alarm);
+    auto* sound = new QCheckBox(QStringLiteral("Play the terminal's &sound"), emulation);
+    sound->setChecked(s.sound);
+    form->addRow(sound);
     layout->addWidget(emulation);
 
     auto* files = new QGroupBox(QStringLiteral("Files"), dlg.get());
@@ -320,7 +320,7 @@ bool settings_dialog(QWidget* owner, const UserDirs& dirs, AppSettings& s) {
     s.startup_profile = pr > 0 && size_t(pr) <= profiles.size() ? profiles[size_t(pr - 1)] : "";
     if (tls->currentIndex() >= 0) s.tls_min_version = kTlsVersions[tls->currentIndex()];
     if (burn->currentIndex() >= 0) s.burn_in = BurnSpeed(burn->currentIndex());
-    s.alarm = alarm->isChecked();
+    s.sound = sound->isChecked();
     return true;
 }
 

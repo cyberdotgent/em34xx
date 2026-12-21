@@ -156,9 +156,10 @@ public:
     PointerSink* pointer() { return pointer_; }
     void set_nvram(NonVolatileStore* n) { nvram_ = n; }
     // Where the machine's sound goes; null = nowhere. Devices hold audio(),
-    // which forwards to the sink set here, so it can change at any time
-    // (under the machine lock).
-    void set_audio_sink(AudioSink* s) { audio_.target = s; }
+    // which stamps their events with the emulated time and passes them on,
+    // so the output can change at any time (under the machine lock). The
+    // speaker gate is not passed on: no firmware path is seen to set it.
+    void set_sound_output(SoundOutput* s) { audio_.target = s; }
     AudioSink& audio() { return audio_; }
     // What is on the machine's parallel printer port; null = nothing (the
     // status lines then all read low). Devices hold parallel(), as audio().
@@ -249,11 +250,16 @@ private:
     uint64_t seen_display_writes_ = 0;
     uint64_t seen_animation_phase_ = 0;
     struct AudioForwarder : AudioSink {
-        AudioSink* target = nullptr;
-        void tone(bool on, double hz) override { if (target) target->tone(on, hz); }
-        void speaker(bool on) override { if (target) target->speaker(on); }
-        void click() override { if (target) target->click(); }
-    } audio_;
+        explicit AudioForwarder(const Machine& m) : machine(m) {}
+        const Machine& machine;
+        SoundOutput* target = nullptr;
+        void send(SoundEvent::Kind kind, unsigned level);
+        void tone(bool on, unsigned level) override {
+            send(on ? SoundEvent::Kind::ToneOn : SoundEvent::Kind::ToneOff, level);
+        }
+        void speaker(bool) override {}
+        void click(unsigned level) override { send(SoundEvent::Kind::Click, level); }
+    } audio_{*this};
     struct ParallelForwarder : ParallelDevice {
         ParallelDevice* target = nullptr;
         void strobe(uint8_t data) override { if (target) target->strobe(data); }

@@ -27,7 +27,7 @@
 namespace em34xx {
 
 class Application;
-class DesktopAlertSink;
+class AudioOutput;
 class Emulator;
 class HostLink;
 class HostPrinter;
@@ -35,6 +35,7 @@ class JobRecorder;
 class OutputTray;
 class PageSink;
 class ParallelDevice;
+class PiezoSynth;
 class Model;
 struct ModelVariant;
 struct StopEvent;
@@ -145,13 +146,14 @@ public:
     // The current tray, or null. Shared: a window may keep it open.
     std::shared_ptr<OutputTray> output_tray() const;
 
-    // Settings. The speed and the alarm take effect at once; CRT settings
+    // Settings. The speed and the sound take effect at once; CRT settings
     // apply to the next frontend_options() (a front end re-reads them when
     // it wants).
     void set_speed_percent(unsigned pct);
     void set_crt(const CrtParams& crt);
-    // Whether the terminal's alarm plays the desktop's alert sound.
-    void set_alarm(bool on);
+    // Whether the terminal's sound (alarm and clicker) plays; off also
+    // closes the audio output. UI thread.
+    void set_sound(bool on);
     // The current settings (start-up configuration plus changes above).
     const AppConfig& config() const { return cfg_; }
     // Window options for the configured model and display.
@@ -182,12 +184,11 @@ private:
     bool output_tray_wanted_ = false;
     std::unique_ptr<ParallelDevice> printer_;
     HostPrinter* host_printer_ = nullptr;   // printer_, when it is em34xx's printer
-    // The sound of every machine built: the alarm becomes the front end's
-    // alert() (DesktopAlertSink). Outlives the machines. It holds a
-    // reference to *frontend_, which is destroyed before it: safe only
-    // because it is used on the emulation thread alone, and finish() (run
-    // by the destructor) ends that thread before any member is destroyed.
-    std::unique_ptr<DesktopAlertSink> sound_;
+    // The sound of every machine built, with a front end only (tests and
+    // tools stay silent). Outlives the machines; the output that plays it
+    // is destroyed first.
+    std::unique_ptr<PiezoSynth> sound_;
+    std::unique_ptr<AudioOutput> audio_out_;
     std::unique_ptr<Emulator> emu_;
     std::unique_ptr<HostLink> host_link_;
     // The variant new TN5250 bridges announce (its terminal type); the
