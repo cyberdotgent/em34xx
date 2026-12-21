@@ -315,7 +315,8 @@ Debugging:
       --log-file FILE       also write log output to FILE
 
 Host link:
-      --attachment KIND     how the line reaches a host: @ATTACHMENTS@
+      --attachment KIND     how the line reaches a host, one of
+                            @ATTACHMENTS@
                             (default none; docs/architecture.md,
                             "Attachments"); --twinax-host is the old name
       --twinax-remote HOST:PORT

@@ -843,6 +843,14 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     // fields show the selected one.
     NSSegmentedControl* _sessions;
     size_t _session;
+    // How the sessions reach their host (app/attachments.hpp): the kinds
+    // the terminal's line has; the fields follow the chosen one.
+    NSPopUpButton* _protocol;
+    std::vector<const Attachment*> _kinds;
+    NSTextField* _protocolNote;
+    NSGridView* _fields;
+    NSTextField* _hostLabel;
+    NSTextField* _portLabel;
     NSTextField* _host;
     NSTextField* _port;
     NSTextField* _dev;
@@ -863,35 +871,70 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _dev.placeholderString = @"optional";
     _dev.delegate = self;
     _tls = check_box(@"Use TLS", self, @selector(tlsToggled:));
-    NSGridView* g = form(@[
-        @[ label(@"Host:"), hstack(@[ _host, label(@"Port:"), _port ]) ],
+    _protocol = popup({}, self, @selector(protocolChosen:));
+    _protocolNote = wrapping_label(@"", 440);
+    _protocolNote.selectable = NO;
+    _hostLabel = label(@"Host:");
+    _portLabel = label(@"Port:");
+    _fields = form(@[
+        @[ label(@"Protocol:"), _protocol ],
+        @[ _hostLabel, hstack(@[ _host, _portLabel, _port ]) ],
         @[ label(@"Device name:"), hstack(@[ _dev, _tls ], 16) ],
     ]);
-    NSStackView* box = vstack(@[ _sessions, g ], 10);
+    NSStackView* box = vstack(@[ _sessions, _fields, _protocolNote ], 10);
     box.alignment = NSLayoutAttributeLeading;
     return group(@"Sessions", box);
+}
+
+// The kinds the terminal's line has into the Protocol list.
+- (void)fillProtocols {
+    _p.fit_attachment();
+    _kinds = profile_attachments(_p.line());
+    [_protocol removeAllItems];
+    for (const Attachment* a : _kinds) [_protocol addItemWithTitle:ns(a->label)];
 }
 
 // Show session _session in the fields.
 - (void)showSession {
     const ProfileSession& ps = _p.session(_session);
-    _host.placeholderString = _session == 0 ? @"host name or address" : @"optional";
+    const Attachment* kind = _p.attachment();
+    const bool carried = _p.session_carried(_session);
+    for (size_t k = 0; k < _kinds.size(); ++k)
+        if (_kinds[k] == kind) [_protocol selectItemAtIndex:NSInteger(k)];
+    const std::string note = _p.protocol_note(_session);
+    _protocolNote.stringValue = ns(note);
+    _protocolNote.hidden = note.empty();
+    _host.placeholderString = carried ? @"" : _session == 0 ? @"host name or address" : @"optional";
     _host.stringValue = ns(ps.host);
-    _port.stringValue = ps.used() || _session == 0 ? ns(std::to_string(ps.port)) : @"";
+    _port.stringValue = ps.used() || (_session == 0 && ps.port) ? ns(std::to_string(ps.port)) : @"";
     _dev.stringValue = ns(ps.device_name);
     _tls.state = ps.tls ? NSControlStateValueOn : NSControlStateValueOff;
+    _host.enabled = !carried && kind && kind->uses(kFieldHost);
+    _port.enabled = !carried && kind && kind->uses(kFieldPort);
+    _hostLabel.textColor = _host.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
+    _portLabel.textColor = _port.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
+    // The device name row is for kinds that name a device; TLS likewise.
+    [_fields rowAtIndex:2].hidden = !(kind && kind->uses(kFieldDeviceName)) && !(kind && kind->uses(kFieldTls));
+    _dev.hidden = !(kind && kind->uses(kFieldDeviceName));
+    _tls.hidden = !(kind && kind->uses(kFieldTls));
+    _dev.enabled = !carried;
+    _tls.enabled = !carried;
 }
 
 // Read the fields into session _session; false (with a message unless
 // quiet) when the port is invalid.
 - (bool)storeSession:(bool)quiet {
+    if (_p.session_carried(_session)) return true;   // nothing to enter there
+    const Attachment* kind = _p.attachment();
     ProfileSession s = _p.session(_session);
     s.host = trim(str(_host.stringValue));
     s.device_name = trim(str(_dev.stringValue));
-    s.tls = _tls.state == NSControlStateValueOn;
+    s.tls = _tls.state == NSControlStateValueOn && kind && kind->uses(kFieldTls);
+    if (kind) s.protocol = kind->id;
     const std::string port = trim(str(_port.stringValue));
     uint64_t v = 0;
-    if (port.empty()) v = s.tls ? 992 : 23;
+    if (port.empty() && kind && (s.tls ? kind->tls_port : kind->port)) v = s.tls ? kind->tls_port : kind->port;
+    else if (port.empty() && !s.used()) v = 0;
     else if (!parse_uint(port, v) || v == 0 || v > 65535) {
         if (!quiet)
             error_alert(_panel, format("The port of session %zu is not valid.", _session + 1),
@@ -906,6 +949,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
 // The session segments: one per session of the selected terminal, and one
 // for each used session past them (so that it can be cleared).
 - (void)fillSessions {
+    [self fillProtocols];
     const size_t n = _p.session_slots();
     _sessions.segmentCount = NSInteger(n);
     for (size_t i = 0; i < n; ++i) [_sessions setLabel:ns(format("Session %zu", i + 1)) forSegment:NSInteger(i)];
@@ -1134,9 +1178,32 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
 // Switch the session's conventional port along with TLS.
 - (void)tlsToggled:(NSButton*)sender {
     const bool on = sender.state == NSControlStateValueOn;
+    const Attachment* kind = _p.attachment();
     const std::string port = trim(str(_port.stringValue));
-    if (port == (on ? "23" : "992")) _port.stringValue = on ? @"992" : @"23";
+    if (kind && port == std::to_string(on ? kind->port : kind->tls_port))
+        _port.stringValue = ns(std::to_string(on ? kind->tls_port : kind->port));
     [self updateTls];
+}
+
+// A protocol for every session at once: the sessions of one cable share
+// it, and a kind for the whole cable leaves only session 1.
+- (void)protocolChosen:(id)sender {
+    (void)sender;
+    guarded([&] {
+        const NSInteger sel = _protocol.indexOfSelectedItem;
+        if (sel < 0 || size_t(sel) >= _kinds.size()) return;
+        const Attachment& chosen = *_kinds[size_t(sel)];
+        [self storeSession:true];
+        const Attachment* before = _p.attachment();
+        _p.set_attachment(chosen);
+        // The conventional port of the kind left behind becomes the new one's.
+        ProfileSession& s1 = _p.session(0);
+        if (before && s1.port == before->port) s1.port = chosen.port;
+        if (chosen.scope == AttachmentScope::Cable) _session = 0;
+        [self fillSessions];
+        [self updateTls];
+        [self updatePrinter];
+    });
 }
 
 - (void)tlsSettings:(id)sender {

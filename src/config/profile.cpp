@@ -74,6 +74,27 @@ void Profile::set_attachment(const Attachment& a) {
     }
 }
 
+void Profile::fit_attachment() {
+    const Attachment* a = attachment();
+    if (!a || !a->in_profiles || a->line != line()) set_attachment(default_attachment(line()));
+}
+
+bool Profile::session_carried(size_t i) const {
+    const Attachment* a = attachment();
+    return i > 0 && a && a->scope == AttachmentScope::Cable;
+}
+
+std::string Profile::protocol_note(size_t i) const {
+    const Attachment* a = attachment();
+    if (!a) return {};
+    if (session_carried(i))
+        return format("Session %zu goes over session 1's %s connection: the controller at the other end "
+                      "decides what it shows. Choose another protocol on any session to set the sessions up one "
+                      "by one.",
+                      i + 1, a->label);
+    return a->note;
+}
+
 bool Profile::any_tls() const {
     for (const ProfileSession& s : sessions)
         if (s.used() && s.tls) return true;

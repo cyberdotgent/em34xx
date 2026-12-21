@@ -168,6 +168,14 @@ struct Profile {
     // sessions share one; a kind for the whole cable leaves only session 1
     // used (the others are cleared), and TLS goes off where a kind has none.
     void set_attachment(const Attachment& a);
+    // After the terminal type changed: a protocol the line has no use for
+    // becomes the line's default.
+    void fit_attachment();
+    // Whether session `i` goes over session 1's connection (a cable kind):
+    // an editor shows its fields but lets nothing be entered.
+    bool session_carried(size_t i) const;
+    // What an editor says under the Protocol drop-down for session `i`.
+    std::string protocol_note(size_t i) const;
 
     // Fill in `variant` and `phosphor` with what "" stands for (and drop a
     // phosphor the variant does not have), so that two profiles for the same

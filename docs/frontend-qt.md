@@ -182,7 +182,8 @@ terminal types in em34xxw's order, 3270 before 5250 and monochrome before
 colour within each, each naming its protocol, "IBM 3483-V (3270,
 colour)"; a model without its ROM images is grey and says so; one tab per
 session of the selected terminal over one set of fields, and the tabs
-follow the terminal type), TLS Settings (Fetch on a
+follow the terminal type; **Protocol** at the top of the fields, as
+em34xxw's, docs/frontend-win32.md "The profile editor"), TLS Settings (Fetch on a
 worker thread; the dialog may close first), Printer Settings (the selected
 session's paper and fonts, docs/output-tray.md "Fonts"), the name prompt, Untrusted
 Certificate (Stop is the default), Certificate Not Valid (Cancel is the

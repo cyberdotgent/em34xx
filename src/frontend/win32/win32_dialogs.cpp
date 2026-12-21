@@ -710,6 +710,7 @@ struct ProfileDlg {
     int model_sel = 0;                     // the selection to fall back to
     size_t session = 0;                    // the session the fields show (its tab)
     HWND page = nullptr;                   // the fields: IDD_PROFILE_SESSION on the tabs
+    std::vector<const Attachment*> kinds;  // the Protocol list, in order
 };
 
 // The terminal type list: every variant of every model that can be
@@ -839,27 +840,56 @@ void profile_place_page(HWND dlg, const ProfileDlg& d) {
                  SWP_SHOWWINDOW);
 }
 
-// Show session d.session in the fields.
+// The kinds the terminal's line has into the Protocol list.
+void profile_fill_protocols(ProfileDlg& d) {
+    d.p.fit_attachment();
+    d.kinds = profile_attachments(d.p.line());
+    SendDlgItemMessageW(d.page, IDC_PE_PROTOCOL, CB_RESETCONTENT, 0, 0);
+    for (const Attachment* a : d.kinds) combo_add(d.page, IDC_PE_PROTOCOL, a->label);
+}
+
+// Show session d.session in the fields: the ones its protocol uses, enabled
+// unless the session goes over session 1's connection.
 void profile_show_session(HWND, const ProfileDlg& d) {
     const HWND dlg = d.page;
     const ProfileSession& ps = d.p.session(d.session);
+    const Attachment* kind = d.p.attachment();
+    const bool carried = d.p.session_carried(d.session);
+    for (size_t k = 0; k < d.kinds.size(); ++k)
+        if (d.kinds[k] == kind) combo_set_sel(dlg, IDC_PE_PROTOCOL, int(k));
+    set_text(dlg, IDC_PE_PROTOCOL_NOTE, d.p.protocol_note(d.session));
     set_text(dlg, IDC_PE_HOST1, ps.host);
-    set_text(dlg, IDC_PE_PORT1, ps.used() || d.session == 0 ? std::to_string(ps.port) : std::string());
+    set_text(dlg, IDC_PE_PORT1, ps.used() || (d.session == 0 && ps.port) ? std::to_string(ps.port) : std::string());
     set_text(dlg, IDC_PE_DEV1, ps.device_name);
     CheckDlgButton(dlg, IDC_PE_TLS1, ps.tls ? BST_CHECKED : BST_UNCHECKED);
+    auto field = [&](std::initializer_list<int> ids, AttachmentField f) {
+        const bool uses = kind && kind->uses(f);
+        for (int id : ids) {
+            ShowWindow(GetDlgItem(dlg, id), uses ? SW_SHOW : SW_HIDE);
+            EnableWindow(GetDlgItem(dlg, id), uses && !carried);
+        }
+    };
+    field({IDC_PE_HOST_LABEL, IDC_PE_HOST1}, kFieldHost);
+    field({IDC_PE_PORT_LABEL, IDC_PE_PORT1}, kFieldPort);
+    field({IDC_PE_DEV_LABEL, IDC_PE_DEV1, IDC_PE_DEV_HINT}, kFieldDeviceName);
+    field({IDC_PE_TLS1}, kFieldTls);
 }
 
 // Read the fields into session d.session; false (with a message unless
 // quiet) when the port is invalid.
 bool profile_store_session(HWND owner, ProfileDlg& d, bool quiet) {
+    if (d.p.session_carried(d.session)) return true;   // nothing to enter there
     const HWND dlg = d.page;
+    const Attachment* kind = d.p.attachment();
     ProfileSession s = d.p.session(d.session);
     s.host = trim(get_text(dlg, IDC_PE_HOST1));
     s.device_name = trim(get_text(dlg, IDC_PE_DEV1));
-    s.tls = checked(dlg, IDC_PE_TLS1);
+    s.tls = checked(dlg, IDC_PE_TLS1) && kind && kind->uses(kFieldTls);
+    if (kind) s.protocol = kind->id;
     const std::string port = trim(get_text(dlg, IDC_PE_PORT1));
     uint64_t v = 0;
-    if (port.empty()) v = s.tls ? 992 : 23;
+    if (port.empty() && kind && (s.tls ? kind->tls_port : kind->port)) v = s.tls ? kind->tls_port : kind->port;
+    else if (port.empty() && !s.used()) v = 0;
     else if (!parse_uint(port, v) || v == 0 || v > 65535) {
         if (!quiet) error_box(owner, format("Session %zu: the port must be a number from 1 to 65535.", d.session + 1));
         return false;
@@ -872,6 +902,7 @@ bool profile_store_session(HWND owner, ProfileDlg& d, bool quiet) {
 // The session tabs: one per session of the selected terminal, and one for
 // each used session past them (so that it can be cleared).
 void profile_fill_sessions(HWND dlg, ProfileDlg& d) {
+    profile_fill_protocols(d);
     const HWND tabs = GetDlgItem(dlg, IDC_PE_SESSIONS);
     TabCtrl_DeleteAllItems(tabs);
     const size_t n = d.p.session_slots();
@@ -1021,8 +1052,29 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_PE_TLS1: {
             // Switch the session's conventional port along with TLS.
             const bool on = checked(d->page, IDC_PE_TLS1);
+            const Attachment* kind = d->p.attachment();
             const std::string port = trim(get_text(d->page, IDC_PE_PORT1));
-            if (port == (on ? "23" : "992")) set_text(d->page, IDC_PE_PORT1, on ? "992" : "23");
+            if (kind && port == std::to_string(on ? kind->port : kind->tls_port))
+                set_text(d->page, IDC_PE_PORT1, std::to_string(on ? kind->tls_port : kind->port));
+            profile_update_tls(dlg, *d);
+            return TRUE;
+        }
+        case IDC_PE_PROTOCOL: {
+            // A protocol for every session at once: the sessions of one
+            // cable share it, and a kind for the whole cable leaves only
+            // session 1.
+            if (HIWORD(wp) != CBN_SELCHANGE) break;
+            const int sel = combo_sel(d->page, IDC_PE_PROTOCOL);
+            if (sel < 0 || size_t(sel) >= d->kinds.size()) return TRUE;
+            const Attachment& chosen = *d->kinds[size_t(sel)];
+            profile_store_session(dlg, *d, true);
+            const Attachment* before = d->p.attachment();
+            d->p.set_attachment(chosen);
+            // The conventional port of the kind left behind becomes the new one's.
+            ProfileSession& s1 = d->p.session(0);
+            if (before && s1.port == before->port) s1.port = chosen.port;
+            if (chosen.scope == AttachmentScope::Cable) d->session = 0;
+            profile_fill_sessions(dlg, *d);
             profile_update_tls(dlg, *d);
             return TRUE;
         }
@@ -1061,7 +1113,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool profile_editor_dialog(HWND owner, Profile& p, ProfileEditMode mode, const AppSettings& s,
                            const UserDirs& dirs, const std::string& title) {
-    ProfileDlg d{p, mode, &s, &dirs, title, {}, 0};
+    ProfileDlg d{p, mode, &s, &dirs, title, {}, 0, 0, nullptr, {}};
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE), owner, guarded_dialog<profile_proc>,
                         reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;

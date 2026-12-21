@@ -1,16 +1,30 @@
 # The Twinax line over TCP (TWX1)
 
-`--twinax-remote HOST:PORT` puts the emulated terminal on a controller that
-runs somewhere else, at the level of the cable: whole messages of 5250
+The `twx1` attachment puts the emulated terminal on a controller that runs
+somewhere else, at the level of the cable: whole messages of 5250
 workstation frames go out and the station's answer comes back. Nothing of
-the 5250 data stream is interpreted on the way. It is meant for a
+the 5250 data stream is interpreted on the way. The other end can be a
 workstation controller simulated in another program, so that a real
-controller's code can drive the terminal's real firmware.
-In a configuration file the same is `remote = "HOST:PORT"` in `[twinax]`.
+controller's code can drive the terminal's real firmware, or a gateway to a
+real cable (below).
 
-Status: prototype (`src/host/remote/`). Tested against a stand-in
-controller script and against the 2661 workstation controller card in the
-Local Testing Harness, running IBM's controller code (see "With a real controller's code" below). No released controller speaks TWX1 yet.
+Selecting it:
+
+- in a profile, **Protocol: TWX1** on session 1, with the controller's host
+  and port; TWX1 carries the whole cable, so the terminal's other sessions
+  go over that connection and are not set up in the profile
+  (docs/architecture.md, "Attachments");
+- on the command line, `--attachment twx1 --twinax-remote HOST:PORT`
+  (`[IPV6]:PORT` for an IPv6 address);
+- in a configuration file, `attachment = "twx1"` and `remote = "HOST:PORT"`
+  in `[twinax]`.
+
+Status: `src/host/remote/` (the terminal's end) and
+`src/host/twinax/twx1.hpp` (the records, without sockets). Tested against a
+stand-in controller in the tests, and, on the earlier prototype branch,
+against the 2661 workstation controller card in the Local Testing Harness, running IBM's
+controller code (see "With a real controller's code" below). No released
+controller speaks TWX1 yet.
 
 ## Protocol
 
@@ -32,11 +46,62 @@ while the controller is away. Each side first sends the five bytes
 - The terminal answers when its own emulated line has carried the message
   and the response, so the controller must wait for the `R`; the wait is
   short in real time but not zero.
-- One connection is one cable. The terminal answers on the station
-  addresses its setup gives it and stays silent on the others.
+- One connection carries a cable's messages. The terminal answers on the
+  station addresses its setup gives it and stays silent on the others.
 
 Timing is the terminal's: the controller does not learn how long a message
 took on the emulated line.
+
+The terminal's end does all its network work on a thread of its own: name
+lookup, connecting (and retrying once a second while the controller is
+away) and sending. The emulation thread takes whole messages from a queue
+and leaves its answers in another, so a controller that is down, slow or
+unreachable never holds up the terminal. The one wait it keeps is the
+3 ms for the controller's next message after a command or a write (below,
+"Busy seen by the next poll"), a wait on that queue.
+
+## The other end: a simulator or a gateway
+
+TWX1 does not say what plays the controller. Besides a controller simulated
+in another program, the other end can be a **gateway**: a program on a
+machine with a Twinax adapter that listens for TWX1 and puts the emulated
+terminal on a real cable, to a real system's workstation controller. The
+IBM PCI Twinax adapters are candidates (the installers of Personal
+Communications 6.x carry a Windows driver for them). em34xx needs no change
+for that: to the terminal a gateway is a controller like any other. The
+gateway itself is not part of em34xx yet.
+
+What a gateway does:
+
+- listens on a TCP port; the terminal connects (Protocol TWX1 in a profile,
+  or `--attachment twx1 --twinax-remote gateway:PORT`) and reconnects when
+  the gateway restarts;
+- sends each message the real controller puts on the cable as an `M`, and
+  puts the frames of the terminal's `R` back on the cable;
+- takes the records from `src/host/twinax/twx1.hpp`: `twx1::encode('M',
+  ...)` writes a message and a `twx1::Reader('R')` reads the answers. That
+  file and `machine/twinax_port.hpp` (the frame) are all it needs of
+  em34xx; neither uses sockets, threads or the emulator.
+
+What it has to deal with [hypothesis: no adapter has been tried]:
+
+- **Turnaround.** On the cable a station answers within the line's
+  response time. An `R` comes a network round trip later, plus the time the
+  terminal's emulated line takes. How the adapter and its driver handle the
+  response window decides how the gateway meets it: an adapter that answers
+  polls itself from status the driver keeps up to date needs only the
+  messages that carry data, one that waits for the driver needs the round
+  trip to be short (the same machine, or a LAN). TWX1 leaves this to the
+  gateway.
+- **The adapter's end of the cable.** An adapter that makes a PC a
+  workstation sits at the station's end of the cable, where the terminal's
+  answers must go out: the gateway answers for the emulated terminal at the
+  addresses the terminal answers on, and leaves the other addresses alone.
+- **Several terminals on one cable.** A connection carries every address's
+  messages, and the terminal answers only on its own. A gateway that puts
+  several emulated terminals on one cable sends each message to every
+  connection and puts back the answer that has frames; at most one station
+  answers an address.
 
 ## With a real controller's code
 
