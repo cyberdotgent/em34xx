@@ -1301,7 +1301,7 @@ void MainWindow::follow_tray() {
 
 void MainWindow::update_status() {
     const std::vector<TwinaxSessionStatus> sessions = app_.host_link().sessions();
-    profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("no profile"));
+    profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("No profile"));
     {
         const std::shared_ptr<OutputTray> tray = app_.output_tray();
         const std::string note = tray ? tray_status_text(tray->unread_count()) : std::string();
@@ -1863,6 +1863,12 @@ void MainWindow::changeEvent(QEvent* e) {
     if (e->type() == QEvent::ActivationChange) {
         if (!isActiveWindow()) screen_->release_keys();
         else if (!QApplication::activeModalWidget()) screen_->setFocus();
+    }
+    // The toolbar's glyphs pick their drawing as they paint; the status bar's
+    // are pixmaps, so draw them again for a light or dark palette.
+    if (e->type() == QEvent::PaletteChange && session_icons_[0]) {
+        first_status_ = true;
+        update_status();
     }
     QMainWindow::changeEvent(e);
 }
