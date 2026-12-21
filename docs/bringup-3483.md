@@ -472,6 +472,20 @@ zeros to `62000-620FF` (unmapped).
    settings). It runs against the emulated 3483 and a TN3270 host: the screen
    lands from coax cell 80 and the status line from cells 0-79, through the
    firmware's status row at `0:0A00` (observed, 2026-11-27).
+   - **Screen geometry.** The CUT controller waits for the terminal ID before
+     opening the TN3270 session. Its detected model (2/3/4/5: 24x80, 32x80,
+     43x80, 27x132) determines the model digit in the default terminal type
+     and the engine's alternate presentation space and Query Reply. The
+     primary Erase/Write size remains 24x80. An explicit terminal-type
+     override is still sent as configured; its model should match the
+     firmware setting. Changing the firmware's size requires a new session
+     after terminal identification. The protocol is covered by synthetic
+     identification, negotiation, Query Reply and Erase/Write Alternate
+     tests. Observed on Linux Qt with Hercules and OS/390 V2R10 (2026-12-16):
+     after a warm IPL with model 4 connected, the MCS input cursor moved from
+     row 22 to row 41. Reconnect restored the larger console by issuing the
+     Hercules external interrupt (`ext`) before sending terminal input.
+     Other GUI platforms and live hosts with models 3 and 5 remain untested.
    - **TN3270E.** The TN3270 client accepts TN3270E (RFC 2355) when the host
      offers it. It asks for the configured device name as its LU (`CONNECT`,
      the same setting as a TN5250 session's DEVNAME), and asks again

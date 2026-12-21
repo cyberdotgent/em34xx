@@ -16,6 +16,13 @@
 #define IDB_STATUS16            104
 #define IDB_STATUS24            105
 #define IDB_STATUS32            106
+/* The same for a dark theme: light outlines (tools/gen_win32_assets.py) */
+#define IDB_TOOLBAR16_DARK      107
+#define IDB_TOOLBAR24_DARK      108
+#define IDB_TOOLBAR32_DARK      109
+#define IDB_STATUS16_DARK       110
+#define IDB_STATUS24_DARK       111
+#define IDB_STATUS32_DARK       112
 
 /* Menu and accelerators */
 #define IDR_MAINMENU            200
@@ -36,6 +43,7 @@
 #define ID_EDIT_COPY            1014
 #define ID_EDIT_COPY_SCREEN     1015
 #define ID_EDIT_SELECT_ALL      1016
+#define ID_EDIT_COPY_IMAGE      1017
 #define ID_VIEW_ZOOM_100        1020
 #define ID_VIEW_ZOOM_150        1021
 #define ID_VIEW_ZOOM_200        1022
@@ -87,6 +95,7 @@
 #define IDC_SET_STARTUP         2027
 #define IDC_SET_STARTUP_PROFILE 2028
 #define IDC_SET_BURN            2029
+#define IDC_SET_SOUND           2030
 
 #define IDC_PROF_LIST           2040
 #define IDC_PROF_CONNECT        2041
@@ -110,6 +119,7 @@
 #define IDC_PE_CRT              2092
 #define IDC_PE_SESSIONS         2093
 #define IDC_PE_PRINTER_SETTINGS 2094
+#define IDC_PE_MOUSE            2095
 
 /* Printer Settings: the paper, then a label and a list per font */
 #define IDC_PRN_PAPER           2300
@@ -205,5 +215,7 @@
 #define IDS_FILE_TYPE_NAME      4047
 #define IDS_ROMS_NONE           4048
 #define IDS_MODEL_RESET_CONFIRM 4049
+#define IDS_MOUSE_PLUG_CONFIRM  4050
+#define IDS_MOUSE_UNPLUG_CONFIRM 4051
 
 #endif

@@ -8,6 +8,8 @@
 #include "app/host_printer.hpp"
 #include "host/twinax/wsc/tn5250_bridge.hpp"
 #include "machine/emulator.hpp"
+#include "sound/audio_output.hpp"
+#include "sound/piezo.hpp"
 #include "models/model.hpp"
 #include "tray/job_recorder.hpp"
 #include "util/log.hpp"
@@ -74,7 +76,12 @@ bool AppTooling::requested(const AppConfig& cfg) {
 }
 
 Application::Application(std::unique_ptr<Frontend> frontend, std::unique_ptr<AppTooling> tooling)
-    : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {}
+    : frontend_(std::move(frontend)), tooling_(std::move(tooling)) {
+    if (frontend_) {
+        sound_ = std::make_unique<PiezoSynth>();
+        audio_out_ = std::make_unique<AudioOutput>(*sound_);
+    }
+}
 
 Application::~Application() { finish(); }
 
@@ -99,6 +106,7 @@ bool Application::start(int argc, char** argv) {
     exit_code_ = 0;
     if (!configure(argc, argv)) return false;
     if (!build_machine()) return false;
+    if (audio_out_ && cfg_.sound) audio_out_->start();
     if (tooling_) return tooling_->start(*this, exit_code_);
     emu_->resume();
     return true;
@@ -225,6 +233,21 @@ std::string tube_name(const Model& model, const TerminalOptions& options) {
 std::unique_ptr<Machine> Application::make_machine(const Model& model, const TerminalOptions& options,
                                                    std::string& error) {
     const ModelInfo& info = model.info();
+    error = pointing_device_error(info, options.pointing_device);
+    if (!error.empty()) {
+        // An invalid configuration: name the models the device does fit.
+        std::vector<std::string> fits;
+        for (const Model* m : all_models())
+            for (const std::string& d : m->info().pointing_devices)
+                if (d == options.pointing_device) fits.push_back(m->info().name);
+        if (!fits.empty()) {
+            error += " (only a ";
+            for (size_t i = 0; i < fits.size(); ++i)
+                error += (i == 0 ? "" : i + 1 == fits.size() ? " or " : ", ") + fits[i];
+            error += " takes one)";
+        }
+        return nullptr;
+    }
     std::vector<LoadedRom> roms;
     std::vector<std::string> warnings;
     if (!load_roms(cfg_.rom_dir, info.roms_of(model.variant_for(options)), info.known_bad_roms, cfg_.allow_bad_rom, roms, warnings, error))
@@ -242,6 +265,8 @@ std::unique_ptr<Machine> Application::make_machine(const Model& model, const Ter
     }
     machine->bus().set_policy(cfg_.unmapped);
     machine->set_parallel_device(printer_.get());
+    if (sound_) sound_->set_enabled(cfg_.sound);
+    machine->set_sound_output(sound_.get());
     return machine;
 }
 
@@ -319,16 +344,15 @@ bool Application::build_machine() {
         }
         // The variant's type (a monochrome 3472 is a 3278, a colour 3483 a
         // 3279) unless the configuration names one.
-        TelnetConfig cfg = tn;
-        if (cfg.terminal_type.empty()) cfg.terminal_type = bridge_variant->load()->tn5250_type;
         auto ask = trust->for_new_bridge();
-        // A new client for every session (the controller reconnects).
-        CutController::ClientFactory make = [cfg, ask]() {
-            auto session = std::make_unique<tn3270::Client>(cfg);
+        // The controller identifies the terminal before creating a session.
+        CutController::ClientFactory make = [ask](const TelnetConfig& cfg, int rows, int cols) {
+            auto session = std::make_unique<tn3270::Client>(cfg, nullptr, rows, cols);
             if (ask) session->set_tls_trust_handler(ask);
             return session;
         };
-        return std::make_unique<CutController>(std::move(make), cfg);
+        return std::make_unique<CutController>(std::move(make), tn, SessionCycleOptions(),
+                                               bridge_variant->load()->tn5250_type);
     };
     // The controller for the model's line.
     std::unique_ptr<LineHost> host;
@@ -421,6 +445,7 @@ int Application::finish() {
         tooling_->shutdown();
     }
     if (emu_) emu_->shutdown();
+    if (audio_out_) audio_out_->stop();
     return exit_code_;
 }
 
@@ -452,6 +477,7 @@ void Application::power_off() {
     emu_->with_machine([](Machine& m) {
         if (m.line_host()) m.line_host()->terminal_reset();
     });
+    if (sound_) sound_->silence();   // an alarm sounding when it went off
 }
 
 void Application::reset() {
@@ -559,6 +585,7 @@ bool Application::rebuild(const Model& model, const TerminalOptions& options, st
     machine->reset();
     std::unique_ptr<Machine> old = emu_->replace_machine(std::move(machine));
     old.reset();
+    if (sound_) sound_->silence();   // an alarm the old machine left on
     cfg_.terminal = options;
     // The options name the variant and phosphor that were built.
     const ModelVariant& variant = model.variant_for(options);
@@ -614,6 +641,14 @@ void Application::set_speed_percent(unsigned pct) {
 void Application::set_crt(const CrtParams& crt) {
     cfg_.crt = crt.enabled;
     cfg_.crt_beam = crt.beam_sigma;
+}
+
+void Application::set_sound(bool on) {
+    cfg_.sound = on;
+    if (sound_) sound_->set_enabled(on);
+    if (!audio_out_) return;
+    if (on) audio_out_->start();
+    else audio_out_->stop();
 }
 
 } // namespace em34xx

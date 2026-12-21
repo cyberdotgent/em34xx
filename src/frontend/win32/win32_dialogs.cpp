@@ -279,6 +279,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) combo_add(dlg, IDC_SET_BURN, label);
         combo_set_sel(dlg, IDC_SET_BURN, int(d->s.burn_in));
+        CheckDlgButton(dlg, IDC_SET_SOUND, d->s.sound ? BST_CHECKED : BST_UNCHECKED);
         set_text(dlg, IDC_SET_FOLDER, "User folder: " + d->dirs->root());
         return TRUE;
     }
@@ -311,6 +312,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (tv >= 0 && tv < 5) d->s.tls_min_version = kTlsVersions[tv];
             const int burn = combo_sel(dlg, IDC_SET_BURN);
             if (burn >= 0 && burn <= int(BurnSpeed::Hyper)) d->s.burn_in = BurnSpeed(burn);
+            d->s.sound = IsDlgButtonChecked(dlg, IDC_SET_SOUND) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -764,7 +766,9 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
     const bool selected = (di.itemState & ODS_SELECTED) != 0;
     const bool ready = di.itemID == UINT(-1) || di.itemID >= d.choices.size() || d.choices[di.itemID].ready;
     const bool disabled = (di.itemState & ODS_DISABLED) != 0;
-    FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    const bool dark = dialog_is_dark(di.hwndItem);
+    if (dark) fill(di.hDC, di.rcItem, selected ? kDarkHighlight : kDarkField);
+    else FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
     if (di.itemID != UINT(-1)) {
         wchar_t text[128] = L"";
         if (SendMessageW(di.hwndItem, CB_GETLBTEXTLEN, di.itemID, 0) < 127)
@@ -772,7 +776,11 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
         // Grey for a model that cannot run yet; on the selection bar the
         // highlight colours keep it readable, and its text still says why.
         const int colour = selected ? COLOR_HIGHLIGHTTEXT : (!ready || disabled) ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT;
-        const COLORREF old = SetTextColor(di.hDC, GetSysColor(colour));
+        const COLORREF fore = !dark                    ? GetSysColor(colour)
+                              : selected                 ? kDarkText
+                              : (!ready || disabled)     ? kDarkTextDisabled
+                                                         : kDarkText;
+        const COLORREF old = SetTextColor(di.hDC, fore);
         const int mode = SetBkMode(di.hDC, TRANSPARENT);
         RECT r = di.rcItem;
         r.left += 3;
@@ -808,8 +816,9 @@ INT_PTR CALLBACK profile_page_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
 
 // The session page, with the tab's themed background.
 void profile_make_page(HWND dlg, ProfileDlg& d) {
-    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg, profile_page_proc, 0);
-    if (d.page) EnableThemeDialogTexture(d.page, ETDT_ENABLETAB);
+    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg,
+                                guarded_dialog<profile_page_proc>, 0);
+    if (d.page) EnableThemeDialogTexture(d.page, dialog_is_dark(dlg) ? ETDT_DISABLE : ETDT_ENABLETAB);
 }
 
 // Lay the page on the tab control's display area (below the tab row, which
@@ -880,6 +889,17 @@ void profile_fill_sessions(HWND dlg, ProfileDlg& d) {
     profile_show_session(dlg, d);
 }
 
+// The mouse box follows the terminal type: a type without the
+// pointing-device port takes no mouse.
+void profile_fit_mouse(HWND dlg, ProfileDlg& d) {
+    const int m = combo_sel(dlg, IDC_PE_MODEL);
+    const bool port = m >= 0 && size_t(m) < d.choices.size() &&
+                      pointing_device_error(d.choices[size_t(m)].model->info(), "mouse").empty();
+    if (!port) d.p.pointing_device.clear();
+    EnableWindow(GetDlgItem(dlg, IDC_PE_MOUSE), port);
+    CheckDlgButton(dlg, IDC_PE_MOUSE, port && d.p.pointing_device == "mouse" ? BST_CHECKED : BST_UNCHECKED);
+}
+
 // Read the fields into d.p; false (with a message) when a port is invalid.
 bool profile_read(HWND dlg, ProfileDlg& d, bool quiet) {
     const int m = combo_sel(dlg, IDC_PE_MODEL);
@@ -889,6 +909,7 @@ bool profile_read(HWND dlg, ProfileDlg& d, bool quiet) {
         d.p.phosphor = profile_phosphor(dlg, d);
     }
     d.p.crt = checked(dlg, IDC_PE_CRT);
+    d.p.pointing_device = checked(dlg, IDC_PE_MOUSE) ? "mouse" : "";
     return profile_store_session(dlg, d, quiet);
 }
 
@@ -923,6 +944,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         profile_fill_models(dlg, *d, d->p.variant);
         profile_fill_phosphors(dlg, *d, d->p.phosphor);
         CheckDlgButton(dlg, IDC_PE_CRT, d->p.crt ? BST_CHECKED : BST_UNCHECKED);
+        profile_fit_mouse(dlg, *d);
         profile_make_page(dlg, *d);
         SendDlgItemMessageW(d->page, IDC_PE_DEV1, EM_LIMITTEXT, 10, 0);
         SendDlgItemMessageW(d->page, IDC_PE_PORT1, EM_LIMITTEXT, 5, 0);
@@ -970,6 +992,10 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             const TerminalChoice choice = d->choices[size_t(sel)];
             // The session tabs follow the terminal's sessions.
             auto follow = [&] {
+                // Keep a tick made before the type changed.
+                if (IsWindowEnabled(GetDlgItem(dlg, IDC_PE_MOUSE)))
+                    d->p.pointing_device = IsDlgButtonChecked(dlg, IDC_PE_MOUSE) == BST_CHECKED ? "mouse" : "";
+                profile_fit_mouse(dlg, *d);
                 profile_read(dlg, *d, true);
                 profile_fill_sessions(dlg, *d);
                 profile_update_tls(dlg, *d);

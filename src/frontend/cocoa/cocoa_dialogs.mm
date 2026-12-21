@@ -385,6 +385,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     NSPopUpButton* _startupProfile;
     NSPopUpButton* _tlsMin;
     NSPopUpButton* _burn;
+    NSButton* _sound;
 }
 
 - (void)build {
@@ -402,6 +403,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     [_startupProfile.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
     _tlsMin = popup(tls_version_items(""), self, @selector(changed:));
     _burn = popup({"Off", "Slow", "Fast", "Hyper"}, self, @selector(changed:));
+    _sound = check_box(@"Enable sound", self, @selector(changed:));
     NSButton* roms = push_button(@"ROM Images…", self, @selector(roms:));
     NSTextField* folder = small_label(ns(_dirs->root()));
     folder.selectable = YES;
@@ -413,10 +415,11 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         @[ label(@"Startup:"), hstack(@[ _startup, _startupProfile ]) ],
         @[ label(@"Minimum TLS version:"), _tlsMin ],
         @[ label(@"Screen burn-in:"), _burn ],
+        @[ label(@"Sound:"), _sound ],
         @[ label(@"ROM images:"), roms ],
         @[ label(@"User folder:"), vstack(@[ folder, show ], 4) ],
     ]);
-    [g rowAtIndex:3].topPadding = 8;
+    [g rowAtIndex:4].topPadding = 8;
     set_content(_window, g);
 }
 
@@ -437,6 +440,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (kTlsVersions[i] == _settings->tls_min_version) tls = NSInteger(i);
     [_tlsMin selectItemAtIndex:tls];
     [_burn selectItemAtIndex:NSInteger(_settings->burn_in)];
+    _sound.state = _settings->sound ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (void)changed:(id)sender {
@@ -454,6 +458,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (tv >= 0 && size_t(tv) < kTlsVersionCount) s.tls_min_version = kTlsVersions[tv];
         const NSInteger burn = _burn.indexOfSelectedItem;
         if (burn >= 0 && burn <= NSInteger(BurnSpeed::Hyper)) s.burn_in = BurnSpeed(burn);
+        s.sound = _sound.state == NSControlStateValueOn;
         if (_changed) _changed(before);
     });
 }
@@ -833,6 +838,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     NSPopUpButton* _model;
     NSPopUpButton* _subtype;
     NSButton* _crt;
+    NSButton* _mouse;   // a mouse on the pointing-device port (Profile::pointing_device)
     // One segment per session of the terminal (ModelInfo::sessions); the
     // fields show the selected one.
     NSSegmentedControl* _sessions;
@@ -1012,8 +1018,22 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     });
 }
 
-// The session segments follow the terminal's sessions.
+// The mouse box follows the terminal type: a type without the
+// pointing-device port takes no mouse.
+- (void)fitMouse {
+    const NSInteger m = _model.indexOfSelectedItem;
+    const bool port = m >= 0 && size_t(m) < _models.size() &&
+                      pointing_device_error(_models[size_t(m)]->info(), "mouse").empty();
+    if (!port) _p.pointing_device.clear();
+    _mouse.enabled = port;
+    _mouse.state = port && _p.pointing_device == "mouse" ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+// The session segments (and the mouse box) follow the terminal.
 - (void)followModel {
+    // Keep a tick made before the type changed.
+    if (_mouse.enabled) _p.pointing_device = _mouse.state == NSControlStateValueOn ? "mouse" : "";
+    [self fitMouse];
     [self read:true];
     [self fillSessions];
     [self updateTls];
@@ -1045,9 +1065,11 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _model = popup({}, self, @selector(modelChosen:));
     _subtype = popup({}, self, @selector(phosphorChosen:));
     _crt = check_box(@"Scan lines", nil, nil);
+    _mouse = check_box(@"Enable mouse support", nil, nil);
     NSGridView* terminal = form(@[
         @[ label(@"Terminal type:"), _model ],
         @[ label(@"CRT type:"), hstack(@[ _subtype, _crt ], 16) ],
+        @[ empty(), _mouse ],
     ]);
     NSView* sessions = [self sessionBox];
     _tlsSummary = wrapping_label(@"", 340);
@@ -1072,6 +1094,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     [self fillModels:_p.variant];
     [self fillPhosphors:_p.phosphor];
     _crt.state = _p.crt ? NSControlStateValueOn : NSControlStateValueOff;
+    [self fitMouse];
     _session = 0;
     [self fillSessions];
     _panel.initialFirstResponder = _host;
@@ -1094,6 +1117,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         _p.phosphor = [self selectedPhosphor];
     }
     _p.crt = _crt.state == NSControlStateValueOn;
+    _p.pointing_device = _mouse.state == NSControlStateValueOn ? "mouse" : "";
     return [self storeSession:quiet];
 }
 

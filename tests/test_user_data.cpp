@@ -319,16 +319,19 @@ TEST_CASE("settings: defaults, round trip, tolerance") {
     CHECK(s.zoom == 1.0);
     CHECK_FALSE(s.window.valid);
     CHECK(s.burn_in == BurnSpeed::Slow);   // on unless turned off
+    CHECK(s.sound);
 
     s.startup_open = true;
     s.startup_profile = "PUB400";
     s.tls_min_version = TlsVersion::Tls1_0;
     s.zoom = 1.5;
     s.burn_in = BurnSpeed::Off;
+    s.sound = false;
     s.window = {true, -20, 30, 1024, 800, true};
     AppSettings back;
     REQUIRE(parse_settings(settings_to_toml(s), "rt", back, err));
     CHECK(back.burn_in == BurnSpeed::Off);
+    CHECK_FALSE(back.sound);
     CHECK(back.startup_open);
     CHECK(back.startup_profile == "PUB400");
     CHECK(back.tls_min_version == TlsVersion::Tls1_0);
@@ -489,6 +492,38 @@ TEST_CASE("profile: a session's printer settings") {
     p.session(1).printer.paper = "blue";
     p.session(1).printer.univers = "Arial\nBold";
     CHECK(p.validate().find("font") != std::string::npos);
+}
+
+TEST_CASE("profile: a mouse on the terminal's pointing-device port") {
+    Profile p;
+    p.model = "3487";
+    p.session(0).host = "slonky";
+    CHECK(profile_to_toml(p).find("pointing_device") == std::string::npos);   // none is not written
+
+    p.pointing_device = "mouse";
+    CHECK(p.validate().empty());
+    const std::string text = profile_to_toml(p);
+    CHECK(text.find("pointing_device = 'mouse'") != std::string::npos);
+    Profile back;
+    std::string error;
+    REQUIRE(parse_profile(text, "x", back, error));
+    CHECK(back.pointing_device == "mouse");
+    CHECK(back == p);
+    Profile none = p;
+    none.pointing_device.clear();
+    CHECK(none != p);
+
+    // "none" is no device; a model without the port, or another device, is
+    // not a valid profile.
+    REQUIRE(parse_profile("model = '3487'\npointing_device = 'none'\n[[session]]\nhost = 'slonky'\n", "x", back,
+                          error));
+    CHECK(back.pointing_device.empty());
+    p.model = "3477";
+    p.variant.clear();
+    CHECK(p.validate().find("pointing-device port") != std::string::npos);
+    p.model = "3486";
+    p.pointing_device = "light pen";
+    CHECK(p.validate().find("light pen") != std::string::npos);
 }
 
 TEST_CASE("profile: the connect configuration and trusting a certificate") {

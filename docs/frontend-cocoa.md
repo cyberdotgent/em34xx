@@ -232,6 +232,11 @@ Commands are disabled while a sheet or dialog is up.
   configured; closed lock TLS, dimmed closed lock TLS without verification,
   open lock plain telnet). Left of them, "3 new printouts" (a link-coloured
   button, hidden when nothing is unread) opens the output tray.
+- **Light and dark**: the toolbar's SF Symbols are templates and the
+  status bar draws its orbs and locks in system colours at paint time
+  (`systemGreenColor`, `secondaryLabelColor`...), so both follow the
+  appearance, switched while running included, without glyphs of their
+  own (em34xxw and em34xx-qt have light and dark PNG/BMP glyphs).
 
 ## Output tray
 
@@ -379,7 +384,10 @@ usages by position (`hid_from_keycode()`); modifiers come from
 
 **Edit > Copy (Command+C), Paste (Command+V), Select All (Command+A)**
 and Copy Screen reach the terminal view through the
-normal responder chain. Text fields keep their ordinary Paste behavior.
+normal responder chain. Copy Screen as Image (also in the view's contextual
+menu) puts the picture as drawn on the pasteboard as PNG and TIFF: the status
+row and cursor included, at the window's size, with the CRT rendering if it is
+on and without the selection's highlight. Text fields keep their ordinary Paste behavior.
 Forced key releases do not invoke tap actions. See
 [keyboard.md](keyboard.md#clipboard-paste) for supported text, pacing and
 limitations.
@@ -394,6 +402,40 @@ SIGTERM ends the app as a quit without questions. A terminal that asks to
 end (the emulator's quit request) closes its window without questions,
 once any sheet or dialog on it has gone.
 
+## Mouse (experimental)
+
+A connection profile can plug a PS/2 mouse into a 3486/3487's
+pointing-device port: Connection Settings, "Enable mouse support"
+(`pointing_device = "mouse"` in the profile; docs/bringup-3486.md).
+Only a terminal type that has the port offers it. Plugging the mouse in or
+out restarts the terminal, as another terminal type does (Connection
+Settings asks first), and its sessions reconnect. A profile that names a
+mouse for a model without the port is refused (`Profile::validate`).
+
+Without the mouse, the host's mouse selects text and the right button opens
+the Copy and Paste menu. With it, the buttons are the
+terminal's: Shift+drag selects text and Shift+right click opens the menu
+(the 5494's own shifted button events, copy and paste, are not
+implemented). The terminal view forwards the host's
+mouse to the terminal's. While the host's pointer is over the picture (the
+raster, not the tube's border or the black around it) the terminal's
+pointer follows it to the cell underneath (`PointerSink::pointer_at`; the
+emulated mouse still sends only relative movement, worked out from where
+the terminal's pointer is). When the host's pointer leaves the picture the
+terminal's is parked in the bottom right cell of the main window, and
+comes straight back from there (docs/bringup-3486.md). Left, right and
+middle are passed on; a press outside the picture is not, a release always
+is. A double click goes on as two presses: the terminal times its own. The
+host's pointer is neither hidden nor confined.
+
+Cocoa specifics: event locations are converted to view points and mapped
+through the picture's rectangle (`_imgRect`, y up), so window size and
+Retina scaling follow; a tracking area reports movement and leaving the
+view (in the key window only); the middle button is `otherMouseDown` with
+button number 2. A click still makes the view first responder.
+
+Not yet tried: any of it on macOS (written on Linux, not compiled there).
+
 ## Not done / known gaps
 
 - Written without a Mac, compiled by CI only, and not yet run by hand:
@@ -405,7 +447,11 @@ once any sheet or dialog on it has gone.
   CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
-- Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
+- Sound: the terminal's alarm and clicker play on the default output
+  through Core Audio, as the terminal's piezo (sound.md), with no sound
+  code in the front end. Settings > Sound turns it off and on in every
+  open terminal (`[sound] enabled` in `settings.toml`). Written without a
+  Mac: compiled by CI, not yet heard.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings

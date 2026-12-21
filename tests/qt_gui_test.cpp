@@ -29,6 +29,7 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPalette>
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -151,6 +152,57 @@ bool toolbar(const std::string& text) {
         }
     fail("no toolbar command " + text);
     return false;
+}
+
+// Whether the toolbar's Save glyph and the first session's lock in the status
+// bar (open: no TLS) are the light or the dark drawings (qt_util.cpp glyph()).
+QPalette g_light_palette;
+
+QImage argb(const QPixmap& p) { return p.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied); }
+
+// The light or dark drawings of a glyph, as a plain icon of the PNGs.
+QIcon glyph_pngs(const std::string& name, bool dark) {
+    QIcon icon;
+    for (int n : {16, 24, 32, 48})
+        icon.addFile(QStringLiteral(":/glyphs/%1%2-%3.png")
+                         .arg(QString::fromStdString(name), dark ? QStringLiteral("-dark") : QString())
+                         .arg(n),
+                     QSize(n, n));
+    return icon;
+}
+
+bool glyphs_are(bool dark) {
+    QMainWindow* w = main_window();
+    QToolBar* bar = w ? w->findChild<QToolBar*>() : nullptr;
+    if (!bar) return false;
+    // The toolbar glyph at each ratio its drawings are made for: the PNG
+    // of that many device pixels, unscaled, whatever the screens' ratio
+    // (run under QT_SCALE_FACTOR=2 as well as at 1).
+    bool tool_ok = false;
+    for (QAction* a : bar->actions())
+        if (plain(a->text()) == QStringLiteral("Save")) {
+            tool_ok = true;
+            for (qreal scale : {1.0, 1.5, 2.0, 3.0}) {
+                const int px = qRound(16 * scale);
+                const QPixmap pm = a->icon().pixmap(QSize(16, 16), scale);
+                const QImage want(QStringLiteral(":/glyphs/save%1-%2.png")
+                                      .arg(dark ? QStringLiteral("-dark") : QString())
+                                      .arg(px));
+                if (pm.size() != QSize(px, px) || pm.devicePixelRatio() != scale ||
+                    argb(pm) != want.convertToFormat(QImage::Format_ARGB32_Premultiplied))
+                    tool_ok = false;
+            }
+        }
+    // The status glyphs are pixmaps at the text height, 16 to 32 px; the
+    // lock is the second of a session's two.
+    std::vector<QLabel*> icons;
+    for (QLabel* l : w->statusBar()->findChildren<QLabel*>())
+        if (!l->pixmap().isNull()) icons.push_back(l);
+    if (icons.size() < 2) return false;
+    const QPixmap shown = icons[1]->pixmap();
+    const QSize size = shown.deviceIndependentSize().toSize();
+    const bool lock_ok = argb(shown) == argb(glyph_pngs("lock-open", dark).pixmap(size, shown.devicePixelRatio()));
+    return tool_ok && lock_ok;
 }
 
 // The status bar's session indicators: the tooltips of the visible orbs.
@@ -385,7 +437,7 @@ std::string status_text() {
     QMainWindow* w = main_window();
     if (!w) return {};
     for (QLabel* l : w->statusBar()->findChildren<QLabel*>())
-        if (l->text().startsWith(QStringLiteral("Profile:")) || l->text() == QStringLiteral("no profile"))
+        if (l->text().startsWith(QStringLiteral("Profile:")) || l->text() == QStringLiteral("No profile"))
             return l->text().toStdString();
     return {};
 }
@@ -419,8 +471,8 @@ int main(int argc, char** argv) {
     std::function<void()> after;   // checks once the program has ended
 
     if (scenario == "first-start") {
-        // No ROM images: the ROM manager opens before any window and says one
-        // model's images are needed; closing it with none ends the program.
+        // No ROM images: the ROM manager opens before any window and says
+        // none were found; closing it with none ends the program.
         want_exit = 1;
         steps = {
             {"ROM dialog at first start",
@@ -429,8 +481,8 @@ int main(int argc, char** argv) {
                  if (!d) return false;
                  bool says = false;
                  for (QLabel* l : d->findChildren<QLabel*>())
-                     says = says || l->text().contains(QStringLiteral("No terminal can run yet"));
-                 if (!says) fail("the first-start ROM dialog does not ask for one model's images");
+                     says = says || l->text().contains(QStringLiteral("No ROM images found"));
+                 if (!says) fail("the first-start ROM dialog does not say that no ROM images were found");
                  shot(d, "first-start-roms");
                  return click(d, "Close");
              }},
@@ -522,6 +574,27 @@ int main(int argc, char** argv) {
                  if (status_text() != "Profile: Local test") fail("status bar: " + status_text());
                  return true;
              }},
+            {"light glyphs", [] { return glyphs_are(false); }},
+            {"dark palette",
+             [] {
+                 g_light_palette = QApplication::palette();
+                 QPalette dark(QColor(53, 53, 53));   // Window, and the rest derived from it
+                 dark.setColor(QPalette::WindowText, Qt::white);
+                 QApplication::setPalette(dark);
+                 return true;
+             }},
+            {"dark glyphs",
+             [] {
+                 if (!glyphs_are(true)) fail("the dark palette did not bring the dark glyphs");
+                 shot(main_window(), "main-dark");
+                 QApplication::setPalette(g_light_palette);
+                 return true;
+             }},
+            {"light glyphs again",
+             [] {
+                 if (!glyphs_are(false)) fail("the light palette did not bring the light glyphs back");
+                 return true;
+             }},
             {"POST runs", wait_ms(4000)},
             {"main window shot",
              [] {
@@ -538,6 +611,12 @@ int main(int argc, char** argv) {
                      fail("no session 2 tab");
                      return true;
                  }
+                 // The 3477 has no pointing-device port: no mouse to plug in.
+                 QCheckBox* mouse = nullptr;
+                 for (QCheckBox* b : d->findChildren<QCheckBox*>())
+                     if (b->text().contains(QStringLiteral("mouse support"))) mouse = b;
+                 if (!mouse) fail("no mouse box");
+                 else if (mouse->isEnabled() || mouse->isChecked()) fail("the 3477 offers a mouse");
                  tabs->setCurrentIndex(1);
                  e[0]->setText(QStringLiteral("127.0.0.2"));   // session 2 host
                  tabs->setCurrentIndex(0);                       // stored on leaving the tab
@@ -560,7 +639,14 @@ int main(int argc, char** argv) {
                  QWidget* d = window_titled("Settings");
                  if (!d) return false;
                  shot(d, "settings");
-                 return click(d, "Cancel");
+                 // The sound is on by default; turn it off.
+                 QCheckBox* sound = nullptr;
+                 for (QCheckBox* c : d->findChildren<QCheckBox*>())
+                     if (c->text().contains(QStringLiteral("sound"))) sound = c;
+                 if (!sound) fail("Settings has no sound check box");
+                 else if (!sound->isChecked()) fail("the sound is not on by default");
+                 else sound->setChecked(false);
+                 return click(d, "OK");
              }},
             {"keymap", [] { return trigger("Edit", "Keymap..."); }},
             {"keymap dialog",
@@ -681,6 +767,8 @@ int main(int argc, char** argv) {
             if (!fs::exists(user / "keymap.toml")) fail("no keymap.toml written");
             if (read_file(user / "settings.toml").find("[window]") == std::string::npos)
                 fail("settings.toml has no window placement");
+            if (read_file(user / "settings.toml").find("enabled = false") == std::string::npos)
+                fail("settings.toml does not keep the sound switched off");
         };
     } else if (scenario == "foreign") {
         // A profile from outside the profiles folder is asked about first;
@@ -705,7 +793,7 @@ int main(int argc, char** argv) {
             {"idle, no profile",
              [] {
                  if (QApplication::activeModalWidget()) return false;
-                 if (status_text() != "no profile") fail("status bar: " + status_text());
+                 if (status_text() != "No profile") fail("status bar: " + status_text());
                  return trigger("File", "Exit");
              }},
         };
@@ -832,6 +920,14 @@ int main(int argc, char** argv) {
                      if (list->item(i)->text() == QStringLiteral("Mainframe")) list->setCurrentRow(i);
                  return click(d, "Connect");
              }},
+            // A first boot with an empty battery-backed RAM: POST stops at its
+            // setup check (test 10) until Reset (docs/bringup-3483.md).
+            {"POST reaches its setup check", wait_ms(15000), 30000},
+            {"Reset continues",
+             [] {
+                 shot(main_window(), "tn3270-post");
+                 return toolbar("Reset");
+             }},
             {"one session, connected, plain telnet",
              [connected] {
                  if (!connected()) return false;
@@ -842,14 +938,6 @@ int main(int argc, char** argv) {
              },
              90000},
             {"the host's screen is written", [] { return host.connections() == 1 && host.received(1, {0xFF, 0xFA, 24, 0}); }},
-            // A first boot with an empty battery-backed RAM: POST stops at its
-            // setup check (test 10) until Reset (docs/bringup-3483.md).
-            {"POST reaches its setup check", wait_ms(15000), 30000},
-            {"Reset continues",
-             [] {
-                 shot(main_window(), "tn3270-post");
-                 return toolbar("Reset");
-             }},
             {"the controller writes the host's screen", wait_ms(20000), 40000},
             {"the screen before typing",
              [] {
