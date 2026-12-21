@@ -149,7 +149,8 @@ What the real controller needed from the model:
 - **Poll status bit 5.** The engine alternated it on every poll response,
   which the firmware's loop-back self-test requires. The controller's code
   takes a changed status as news and identified the station over and over.
-  The bit now alternates in loop-back only (hypothesis).
+  The bit now alternates in loop-back only (hypothesis); see the 21 December
+  run below for what the 2661 does when it alternates on the line.
 - **Busy seen by the next poll.** The controller polls right after a
   command and expects "busy" until the terminal is done. Between two TCP
   messages the terminal used to run on for milliseconds of its own time and
@@ -192,15 +193,15 @@ Where the runs part [obs, from the Local Testing Harness's traces of both runs]:
   self-test. So the first poll probably caught the terminal still in its
   self-test [hyp].
 
-Why [hyp]: this host runs the Local Testing Harness about five times faster than the
-8 December one (about 85M against 16-18M steps a second), and the 2661's
-timers count machine steps. Against a terminal running in real time, the
-2661 polls about five times as soon and its timeouts expire about five
-times sooner. That would explain both the early first contact and a
-different path after the locate request. The test is to pace the Local Testing Harness
-down to the 8 December rate, or to run it on that host. `9C` drawing
-"invalid command" from an unpatched 3487 is consistent with Read Registers
-being one of the commands the patch adds [hyp].
+The cause was poll status bit 5 [obs]. The bullet above ("alternates in
+loop-back only") was fixed on the 8 December test branches, but the fix
+never reached the engine: `src/hw/twinax_engine.cpp` alternated the bit
+on every poll on the line. With it shown in loop-back only, the first
+answers are `0E`, `0E`, `8E`, the 2661 goes straight from setup to
+`09 09 01 62` / `AB 80` and sends the patch, as on 8 December. Running
+the Local Testing Harness at the 8 December speed (about 17M steps a second, against about
+85M on this Mac) changed nothing by itself. So the 2661's timers are not
+what made it skip the download.
 
 ## Busy after an Activate Read
 
