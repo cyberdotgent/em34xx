@@ -207,8 +207,11 @@ endif()
 find_package(Threads REQUIRED)
 
 # MSVC reads a source without a BOM in the ANSI code page; ours are UTF-8.
+# The portable C library calls (fopen, sscanf, strerror) stay; MSVC's _s
+# replacements are not portable.
 if(MSVC)
   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
 add_library(em34xx_warnings INTERFACE)
