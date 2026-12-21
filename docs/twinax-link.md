@@ -156,6 +156,52 @@ What the real controller needed from the model:
   looked idle too soon, so after answering a command or a write the remote
   host now waits up to 3 ms for the controller's next message.
 
+## A 2661 that skips the patch download (21 December run)
+
+Against the same Local Testing Harness, system disk and configuration that painted
+Sign On on 8 December, a 3487 on TWX1 is identified and set up but never
+gets the code-patch download or a screen. The current branch and commit
+`3413e32` behave the same, byte for byte, with the 8 December NVRAM
+[obs]. The 2661's side was followed from its cable frames and its traffic
+with the system only, without reading its code.
+
+The loop [obs; command names from the PAI tables in `device_commands.hpp`]:
+
+| Controller sends | Command | Terminal |
+| --- | --- | --- |
+| `9C` | device 100, Read Registers (`1C`) | no answer; the next poll shows exception `08`, invalid command |
+| `05 04 62` | Write Control Data, Reset Exception, End of Queue | clears the exception |
+
+The controller then polls until busy clears (bit 5 alternates meanwhile and
+is ignored), sends `9C` again, and every ~0.5 s drops and re-finds the
+station (Set Mode, then `0C`, `8C`, `2C`). It never sends an Activate Read
+after `9C`, and it reports nothing to the system. On 8 December it never
+sent `9C` at all.
+
+Where the runs part [obs, from the Local Testing Harness's traces of both runs]:
+
+- 8 December: after the system's workstation-locate request the 2661 asks
+  for buffers, writes ten blocks of about 1025 frames (the patch), drops
+  the session until the terminal restarts unpolled (`70 -> 0F`), and only
+  then completes the session request and writes the screen.
+- 21 December: the 2661 completes the session request at once, with no
+  download, and the loop follows.
+- The only terminal-side difference before the fork is the first poll
+  answers: `2E`, `0E`, then `30 -> AE` against `0E`, `0E`, `30 -> 8E`. That
+  is poll status bit 5, which the model alternates only during the loop-back
+  self-test. So the first poll probably caught the terminal still in its
+  self-test [hyp].
+
+Why [hyp]: this host runs the Local Testing Harness about five times faster than the
+8 December one (about 85M against 16-18M steps a second), and the 2661's
+timers count machine steps. Against a terminal running in real time, the
+2661 polls about five times as soon and its timeouts expire about five
+times sooner. That would explain both the early first contact and a
+different path after the locate request. The test is to pace the Local Testing Harness
+down to the 8 December rate, or to run it on that host. `9C` drawing
+"invalid command" from an unpatched 3487 is consistent with Read Registers
+being one of the commands the patch adds [hyp].
+
 ## Busy after an Activate Read
 
 The link engine used to leave the station busy after every Activate Read
