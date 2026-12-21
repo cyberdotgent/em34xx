@@ -216,6 +216,31 @@ session request with status 01 and writes Sign On (system S1000001,
 DSP02), frame for frame as on 8 December [obs, 21 December]. In the app
 that is Reboot (Power Cycle) once the download is over.
 
+### Poll status bit 0 after the patch [obs, 3487 firmware 54g0010]
+
+After the download, the terminal's answers to the `70` probes flip the
+response level about every 180 ms. Reproduced without the Local Testing Harness by
+replaying the controller's side of the download, then probing with `70`:
+
+- Every flip is a post of byte 2 = `00` (control bit 4), made by the
+  firmware's tick (E000:027D for station 0): when the station's 9-tick
+  counter (`[00D8:1516]`) runs out, it writes the channel's control copy
+  with bit 4 clear, posts `00`, and sets bit 7 of `[1515]`.
+- That bit makes the station's Twinax interrupt handler (E000:0860) run
+  its dispatcher on the next poll. With no command received (`[1509]` zero)
+  and no other work, the dispatcher clears bit 7 and re-arms the counter
+  to 9 (E000:0A02). So the post repeats until the controller sends the
+  station a command; before the patch the station never entered this loop.
+- The engine flips the level on every post, as it does for the `00` that
+  clears a keystroke about 100 ms after it. So bit 0 is the firmware's own
+  doing under the engine's existing rule, not a stray bit like bit 5 was.
+  Whether real line hardware flips the level for a post of `00` is not
+  known [hyp].
+- It does not decide the stall: the 2661 ignores the level of a station it
+  has not found (the Local Testing Harness's board notes), and the terminal waits for a
+  command while the controller waits for it to start over. On 8 December
+  the 3.42 s gap ended that; a power cycle does too.
+
 ## Busy after an Activate Read
 
 The link engine used to leave the station busy after every Activate Read
