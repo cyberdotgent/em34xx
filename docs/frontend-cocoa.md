@@ -328,7 +328,8 @@ and timers keep running meanwhile.
   `keymap-templates` branch, a separate `EM34XX_USER_DIR`):
   - a `keymap.toml` in the earlier editors' full form (`base =
     "positional"` and the 41 rules of `mac`) opens as the Mac layout with no
-    changes; choosing Unicomp PC/5250 changes the line under the pop-up,
+    changes, and Cancel leaves the file as it was; choosing Unicomp PC/5250
+    changes the line under the pop-up,
     and OK writes `base = "unicomp"` alone;
   - Restore Defaults asks first, then shows the Mac layout with no changes,
     and OK writes `base = "mac"` alone;
@@ -337,9 +338,6 @@ and timers keep running meanwhile.
     with exactly those three changes, the removed key as `positional`;
     choosing Unicomp keeps them, and OK writes `base = "unicomp"` and the
     three rules, the `positional` one first.
-
-  Not tried: Cancel leaving an older file as it was (checked on Qt and
-  Win32).
 - **Untrusted Certificate**: an alert with the certificate details and
   Stop (the default), Connect, Trust Permanently.
 - **Certificate Not Valid**: a critical alert listing every error and the
