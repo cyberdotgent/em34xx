@@ -45,6 +45,7 @@ bool AudioOutput::start() {
     config.sampleRate = PiezoSynth::kSampleRate;
     config.dataCallback = callback;
     config.pUserData = &synth_;
+    synth_.silence();   // nothing played what was queued while it was closed
     auto d = std::make_unique<Device>();
     bool ok = false;
     off_thread([&] {

@@ -477,6 +477,7 @@ void Application::power_off() {
     emu_->with_machine([](Machine& m) {
         if (m.line_host()) m.line_host()->terminal_reset();
     });
+    if (sound_) sound_->silence();   // an alarm sounding when it went off
 }
 
 void Application::reset() {

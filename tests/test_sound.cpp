@@ -159,6 +159,11 @@ TEST_CASE("piezo: silence() stops an alarm the old machine left on; the next mac
     synth.silence();
     auto out = play(synth, {}, 20);
     CHECK(std::fabs(out.back()) == 0.0f);
+    // Events queued while nothing played (no output open) are dropped too.
+    synth.sound(event(K::ToneOn, 700000, 0x1F));
+    synth.sound(event(K::ToneOff, 960000));
+    synth.silence();
+    CHECK(bursts(play(synth, {}, 400)).empty());
     // A new machine: its first alarm at 10 ms of its own time still plays.
     out = play(synth, {event(K::ToneOn, 10000, 0x1F), event(K::ToneOff, 60000)}, 200);
     const auto b = bursts(out);
