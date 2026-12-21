@@ -534,7 +534,7 @@ TEST_CASE("profile: the connect configuration and trusting a certificate") {
     AppConfig c;
     std::string err;
     REQUIRE(profile_connect_config(p, base, TlsVersion::Tls1_2, c, err));
-    CHECK(c.twinax.host == TwinaxHostKind::Tn5250);
+    CHECK(c.attachment == "tn5250");
     REQUIRE(c.twinax.stations.size() == 1);
     CHECK(c.twinax.stations[0].address == 0);
     CHECK(c.tn5250.host == "pub400.com");

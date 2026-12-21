@@ -351,6 +351,7 @@ em34xx_library(em34xx_host
   src/host/host_config.cpp
   src/host/session_cycle.cpp
   src/host/twinax/twinax_link.cpp
+  src/host/twinax/twx1.cpp
   src/host/twinax/wsc/device_commands.cpp
   src/host/twinax/wsc/idle_host.cpp
   src/host/twinax/wsc/keyboard_map.cpp
@@ -456,6 +457,7 @@ em34xx_library(em34xx_runtime
   src/config/settings.cpp
   src/config/user_dirs.cpp
   src/app/application.cpp
+  src/app/attachments.cpp
   src/app/host_link.cpp
   src/app/host_printer.cpp
 )

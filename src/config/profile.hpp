@@ -32,9 +32,14 @@
 //   min_version = "1.2"            optional; absent = the application default
 //
 //   [[session]]                    session 1 (station 0); host required
+//   protocol = "tn5250"            how the session reaches its host: an
+//                                  attachment kind for profiles
+//                                  (app/attachments.hpp); absent = the
+//                                  line's default, TN5250 or TN3270 (every
+//                                  profile before format 4)
 //   host = "pub400.com"
 //   port = 992
-//   tls = true
+//   tls = true                     only for a kind that has TLS
 //   device_name = ""               optional DEVNAME (TN5250) or LU name (TN3270E)
 //
 //   [[session]]                    session 2 (station 1), and so on up to
@@ -54,6 +59,13 @@
 //   cg_times = ""                  "" = the platform's default
 //   univers = ""                   (docs/output-tray.md, "Fonts")
 //
+// Every used session has the same protocol. A kind that carries the whole
+// cable (TWX1) is session 1's alone: the terminal's other sessions go over
+// that connection, and no other session may be used.
+//
+// Format 4 is written when a session names a protocol other than the
+// line's default (an older em34xx would connect it as TN5250); else 3.
+//
 // Whether a session that can be a display or the printer is one or the
 // other is the terminal's own setup: the profile does not say, and the
 // controller takes what the device reports (StationType::Auto).
@@ -62,6 +74,7 @@
 // [display]; it still loads (a session without `tls` takes tls.enabled).
 #pragma once
 
+#include "app/attachments.hpp"
 #include "config/config.hpp"
 #include "machine/display_subtype.hpp"
 #include "machine/model_info.hpp"
@@ -107,11 +120,12 @@ struct ProfileSession {
     std::string cert_sha256;       // per-session trusted certificate (another host)
     bool tls = false;              // TLS for this session (settings in Profile)
     ProfilePrinter printer;
+    std::string protocol{};        // attachment id; "" = the line's default
     bool used() const { return !host.empty(); }
 };
 
 struct Profile {
-    static constexpr int kFormat = 3;
+    static constexpr int kFormat = 4;
     static constexpr size_t kMaxSessions = 7;   // a cable's station addresses
 
     std::string model = "3477";    // model name, without the variant
@@ -143,12 +157,24 @@ struct Profile {
     // the defaults.
     const ProfilePrinter& printer_for(const std::string& source) const;
 
-    // Whether any used session connects with TLS.
+    // The terminal's line (Twinax for a model this build does not know).
+    LineKind line() const;
+    // The kind session `i` names (its protocol, else the line's default);
+    // null for an id this build does not know.
+    const Attachment* session_attachment(size_t i) const;
+    // The kind the profile connects with: session 1's.
+    const Attachment* attachment() const { return session_attachment(0); }
+    // Set every session's protocol to `a`, the way the editor does: all
+    // sessions share one; a kind for the whole cable leaves only session 1
+    // used (the others are cleared), and TLS goes off where a kind has none.
+    void set_attachment(const Attachment& a);
+
     // Fill in `variant` and `phosphor` with what "" stands for (and drop a
     // phosphor the variant does not have), so that two profiles for the same
     // unit compare equal. Nothing changes for a model this build does not
     // know.
     void normalize();
+    // Whether any used session connects with TLS.
     bool any_tls() const;
     // Empty when the profile can be connected; else what is wrong.
     std::string validate() const;
@@ -162,9 +188,11 @@ bool load_profile(const std::string& path, Profile& out, std::string& error);
 bool save_profile(const std::string& path, const Profile& p, std::string& error);
 
 // The configuration HostLink::connect() takes for a profile: `base` (the
-// running application's settings) with the TN5250 bridge, one station per
-// used session (at address session - 1; display, printer or auto as the
-// terminal's session can be), and the profile's TLS settings.
+// running application's settings) with the profile's attachment. For a
+// per-session kind, one station per used session (at address session - 1;
+// display, printer or auto as the terminal's session can be) and the
+// profile's TLS settings; for a cable kind, session 1's host and port as
+// the controller's (TwinaxConfig::remote_host).
 // default_tls_min: the application default when the profile sets none.
 bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion default_tls_min, AppConfig& out,
                             std::string& error);
