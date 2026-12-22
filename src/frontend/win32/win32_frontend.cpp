@@ -1037,7 +1037,7 @@ void Win32Frontend::paint() {
             const int x1 = std::min(img_w_, int(a.x + a.w + 0.5) - int(img_rect_.left));
             const int y1 = std::min(img_h_, int(a.y + a.h + 0.5) - int(img_rect_.top));
             shaded = image_;
-            constexpr unsigned kAlpha = 95, kR = 100, kG = 170, kB = 255;   // of 255
+            static constexpr unsigned kAlpha = 95, kR = 100, kG = 170, kB = 255;   // of 255
             for (int y = y0; y < y1; ++y)
                 for (int x = x0; x < x1; ++x) {
                     uint32_t& p = shaded[size_t(y) * size_t(img_w_) + size_t(x)];
