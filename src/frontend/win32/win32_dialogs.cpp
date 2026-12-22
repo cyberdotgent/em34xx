@@ -279,6 +279,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         }
         for (const char* label : {"Off", "Slow", "Fast", "Hyper"}) combo_add(dlg, IDC_SET_BURN, label);
         combo_set_sel(dlg, IDC_SET_BURN, int(d->s.burn_in));
+        CheckDlgButton(dlg, IDC_SET_SOUND, d->s.sound ? BST_CHECKED : BST_UNCHECKED);
         set_text(dlg, IDC_SET_FOLDER, "User folder: " + d->dirs->root());
         return TRUE;
     }
@@ -311,6 +312,7 @@ INT_PTR CALLBACK settings_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (tv >= 0 && tv < 5) d->s.tls_min_version = kTlsVersions[tv];
             const int burn = combo_sel(dlg, IDC_SET_BURN);
             if (burn >= 0 && burn <= int(BurnSpeed::Hyper)) d->s.burn_in = BurnSpeed(burn);
+            d->s.sound = IsDlgButtonChecked(dlg, IDC_SET_SOUND) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -764,7 +766,9 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
     const bool selected = (di.itemState & ODS_SELECTED) != 0;
     const bool ready = di.itemID == UINT(-1) || di.itemID >= d.choices.size() || d.choices[di.itemID].ready;
     const bool disabled = (di.itemState & ODS_DISABLED) != 0;
-    FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+    const bool dark = dialog_is_dark(di.hwndItem);
+    if (dark) fill(di.hDC, di.rcItem, selected ? kDarkHighlight : kDarkField);
+    else FillRect(di.hDC, &di.rcItem, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW));
     if (di.itemID != UINT(-1)) {
         wchar_t text[128] = L"";
         if (SendMessageW(di.hwndItem, CB_GETLBTEXTLEN, di.itemID, 0) < 127)
@@ -772,7 +776,11 @@ void profile_draw_model(const ProfileDlg& d, const DRAWITEMSTRUCT& di) {
         // Grey for a model that cannot run yet; on the selection bar the
         // highlight colours keep it readable, and its text still says why.
         const int colour = selected ? COLOR_HIGHLIGHTTEXT : (!ready || disabled) ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT;
-        const COLORREF old = SetTextColor(di.hDC, GetSysColor(colour));
+        const COLORREF fore = !dark                    ? GetSysColor(colour)
+                              : selected                 ? kDarkText
+                              : (!ready || disabled)     ? kDarkTextDisabled
+                                                         : kDarkText;
+        const COLORREF old = SetTextColor(di.hDC, fore);
         const int mode = SetBkMode(di.hDC, TRANSPARENT);
         RECT r = di.rcItem;
         r.left += 3;
@@ -808,8 +816,9 @@ INT_PTR CALLBACK profile_page_proc(HWND page, UINT msg, WPARAM wp, LPARAM lp) {
 
 // The session page, with the tab's themed background.
 void profile_make_page(HWND dlg, ProfileDlg& d) {
-    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg, profile_page_proc, 0);
-    if (d.page) EnableThemeDialogTexture(d.page, ETDT_ENABLETAB);
+    d.page = CreateDialogParamW(instance(), MAKEINTRESOURCEW(IDD_PROFILE_SESSION), dlg,
+                                guarded_dialog<profile_page_proc>, 0);
+    if (d.page) EnableThemeDialogTexture(d.page, dialog_is_dark(dlg) ? ETDT_DISABLE : ETDT_ENABLETAB);
 }
 
 // Lay the page on the tab control's display area (below the tab row, which
@@ -1452,9 +1461,16 @@ bool entry_dialog(HWND owner, KeymapEntry& e) {
 
 struct KeymapDlg {
     KeymapFile file;
+    std::vector<const KeymapTemplate*> choices;
 };
 
 void keymap_fill(HWND dlg, KeymapDlg& d, int select) {
+    d.choices = keymap_layout_choices(d.file.base);
+    SendDlgItemMessageW(dlg, IDC_KM_LAYOUT, CB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < d.choices.size(); ++i) {
+        combo_add(dlg, IDC_KM_LAYOUT, d.choices[i]->name);
+        if (find_keymap_template(d.file.base) == d.choices[i]) combo_set_sel(dlg, IDC_KM_LAYOUT, int(i));
+    }
     HWND lv = GetDlgItem(dlg, IDC_KM_LIST);
     ListView_DeleteAllItems(lv);
     int row = 0;
@@ -1518,17 +1534,21 @@ INT_PTR CALLBACK keymap_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             d->file.entries.erase(d->file.entries.begin() + sel);
             keymap_fill(dlg, *d, sel);
             return TRUE;
+        case IDC_KM_LAYOUT: {
+            if (HIWORD(wp) != CBN_SELCHANGE) break;
+            const int i = combo_sel(dlg, IDC_KM_LAYOUT);
+            if (i < 0 || size_t(i) >= d->choices.size()) return TRUE;
+            d->file.base = d->choices[size_t(i)]->id;
+            keymap_fill(dlg, *d, sel);
+            return TRUE;
+        }
         case IDC_KM_RESET:
-            if (message_box(dlg, "Replace the keymap with the default IBM Personal Communications (PCOMM) layout?",
+            if (message_box(dlg,
+                            "Restore the default keymap? Your changes are removed and the layout becomes IBM "
+                            "Personal Communications.",
                             MB_YESNO | MB_ICONQUESTION) != IDYES)
                 return TRUE;
-            d->file = pcomm_keymap_file();
-            keymap_fill(dlg, *d, 0);
-            return TRUE;
-        case IDC_KM_TN5250:
-            if (message_box(dlg, "Replace the keymap with the tn5250 layout?", MB_YESNO | MB_ICONQUESTION) != IDYES)
-                return TRUE;
-            d->file = tn5250_keymap_file();
+            d->file = KeymapFile();   // base "pcomm", no changes
             keymap_fill(dlg, *d, 0);
             return TRUE;
         case IDOK:
@@ -1547,7 +1567,7 @@ INT_PTR CALLBACK keymap_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 } // namespace
 
 bool keymap_dialog(HWND owner, KeymapFile& file) {
-    KeymapDlg d{file};
+    KeymapDlg d{file, {}};
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_KEYMAP), owner, guarded_dialog<keymap_proc>,
                         reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;

@@ -206,6 +206,14 @@ else()
 endif()
 find_package(Threads REQUIRED)
 
+# MSVC reads a source without a BOM in the ANSI code page; ours are UTF-8.
+# The portable C library calls (fopen, sscanf, strerror) stay; MSVC's _s
+# replacements are not portable.
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+endif()
+
 add_library(em34xx_warnings INTERFACE)
 if(MSVC)
   target_compile_options(em34xx_warnings INTERFACE /W4)
@@ -228,7 +236,8 @@ endif()
 #   em34xx_coax      CUT controller + TN3270 session           -> host, telnet
 #   em34xx_present   CRT rendering, display profiles           -> emu
 #   em34xx_tray      output tray: stored printer jobs            -> emu (util), pcl
-#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray
+#   em34xx_sound     the terminal's piezo, host audio output   -> emu
+#   em34xx_runtime   config, Application, HostLink             -> machines, bridge, present, tray, sound
 #   em34xx_devtools  monitor, console (replxx), GDB stub, probes -> runtime, telnet (sockets)
 #   em34xx_frontend_sdl  SDL3 front end                        -> runtime
 #   em34xx_frontend_qt   Qt 6 front end (Linux, BSD)           -> runtime
@@ -402,6 +411,26 @@ em34xx_library(em34xx_tray
 )
 target_link_libraries(em34xx_tray PUBLIC em34xx_emu em34xx_pcl PRIVATE em34xx_tomlplusplus)
 
+# --- Sound (src/sound): the terminal's piezo and the host's audio output ----
+# miniaudio (header only, from vcpkg) is built in its own source file,
+# playback only and without the project's warnings (docs/sound.md). No null
+# backend (no output is no output) and no JACK (PulseAudio and ALSA serve).
+find_path(EM34XX_MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+em34xx_library(em34xx_sound
+  src/sound/piezo.cpp
+  src/sound/audio_output.cpp
+  src/sound/miniaudio.cpp
+)
+target_include_directories(em34xx_sound SYSTEM PRIVATE ${EM34XX_MINIAUDIO_INCLUDE_DIR})
+target_compile_definitions(em34xx_sound PRIVATE MA_NO_DECODING MA_NO_ENCODING MA_NO_GENERATION
+  MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_NULL MA_NO_JACK)
+set_source_files_properties(src/sound/miniaudio.cpp PROPERTIES COMPILE_OPTIONS $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>)
+target_link_libraries(em34xx_sound PUBLIC em34xx_emu PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(APPLE)
+  target_link_libraries(em34xx_sound PRIVATE "-framework CoreFoundation" "-framework CoreAudio"
+    "-framework AudioToolbox")
+endif()
+
 # --- Application runtime: what every executable links, GUIs included ------
 # Version header (generated/em34xx_version.h): project version plus the git
 # short hash, regenerated at every build so it follows HEAD (cmake/version.cmake).
@@ -433,7 +462,7 @@ em34xx_library(em34xx_runtime
 target_link_libraries(em34xx_runtime PRIVATE em34xx_version_header)
 target_link_libraries(em34xx_runtime
   PUBLIC em34xx_machines em34xx_host em34xx_bridge em34xx_coax em34xx_present em34xx_pcl em34xx_tray
-    em34xx_tomlplusplus)
+    em34xx_sound em34xx_tomlplusplus)
 
 # --- Developer tooling: SDL and headless executables only ------------------
 em34xx_library(em34xx_devtools
@@ -518,6 +547,7 @@ if(WIN32)
   enable_language(RC)
   em34xx_library(em34xx_frontend_win32
     src/frontend/win32/win32_frontend.cpp
+    src/frontend/win32/win32_dark.cpp
     src/frontend/win32/win32_dialogs.cpp
     src/frontend/win32/win32_output_tray.cpp
     src/frontend/win32/win32_printer_fonts.cpp
@@ -531,6 +561,10 @@ if(WIN32)
   add_executable(${EM34XX_EXE_WIN32} WIN32 src/main_win32.cpp src/frontend/win32/em34xxw.rc)
   target_link_libraries(${EM34XX_EXE_WIN32} PRIVATE em34xx_frontend_win32 em34xx_warnings)
   target_link_libraries(${EM34XX_EXE_WIN32} PRIVATE em34xx_version_header)
+  # em34xxw.rc embeds em34xxw.manifest; MSVC's link would add a second one.
+  if(MSVC)
+    target_link_options(${EM34XX_EXE_WIN32} PRIVATE /MANIFEST:NO)
+  endif()
   # The resource script includes resource.h and the files under res/.
   set_property(SOURCE src/frontend/win32/em34xxw.rc APPEND PROPERTY OBJECT_DEPENDS
     ${PROJECT_SOURCE_DIR}/src/frontend/win32/resource.h
@@ -541,7 +575,16 @@ if(WIN32)
     ${PROJECT_BINARY_DIR}/generated/em34xx_version.h
     ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar16.bmp
     ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar24.bmp
-    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32.bmp)
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status16.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status24.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status32.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar16-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar24-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/toolbar32-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status16-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status24-dark.bmp
+    ${PROJECT_SOURCE_DIR}/src/frontend/win32/res/status32-dark.bmp)
 endif()
 
 # em34xx.app: the Cocoa GUI (APPLE only; docs/frontend-cocoa.md). Built as a

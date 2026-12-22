@@ -26,7 +26,7 @@ set(allowed_bridge ${emu} host telnet tn5250)
 set(allowed_coax ${emu} host telnet tn3270)
 set(allowed_present ${emu} present)
 # The runtime: everything an end-user GUI build links. No monitor, no GDB.
-set(app_layer ${emu} input hw models host telnet ebcdic tn5250 tn3270 coax present pcl tray config app)
+set(app_layer ${emu} input hw models host telnet ebcdic tn5250 tn3270 coax present pcl tray sound config app)
 set(allowed_config ${app_layer})
 set(allowed_app ${app_layer} frontend/frontend.hpp)
 # Front ends see the runtime (Application, HostLink, everything it links:
@@ -40,6 +40,8 @@ set(allowed_devtools ${devtools_layer})
 set(allowed_tools ${emu} host telnet ebcdic tn5250)
 # The PCL printer is standalone (docs/pcl.md): nothing from the rest of the tree.
 set(allowed_pcl pcl)
+# The terminal's sound: the machine's sound events and util only.
+set(allowed_sound ${emu} sound)
 # The output tray: the PCL printer and util only, no machine, no front end.
 set(allowed_tray ${emu} pcl tray)
 

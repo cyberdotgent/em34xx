@@ -47,6 +47,18 @@ application icon (16 to 64 px its own drawings, 96 to 512 px whole-number
 enlargements, so no size is smoothed), the toolbar and status glyphs at 16,
 24, 32 and 48 px, and the document icon.
 
+Each glyph but the session orbs also has a dark drawing,
+`glyphs/<name>-dark-<n>.png`: its neutral colours (outline, paper, grey
+fill) turned over in lightness, so the outlines are light; green, red, amber
+and blue stay. `glyph()` (`qt_util.cpp`) draws the dark one while the
+application palette's window colour is dark, choosing at each paint, so a
+desktop switched between light and dark while em34xx runs is followed; the
+status bar's glyphs are pixmaps, drawn again on the window's palette change.
+The orbs are lamps, one drawing on either background. em34xxw uses the same
+dark drawings in Windows' dark app mode (docs/frontend-win32.md, "Dark
+mode"); em34xx.app's are SF Symbols and system colours, which follow the
+appearance themselves.
+
 ## Start-up
 
 As em34xxw's ("Start-up" in [frontend-win32.md](frontend-win32.md)):
@@ -239,6 +251,17 @@ CRT rendering if it is on and without the selection's highlight.
 See [keyboard.md](keyboard.md#clipboard-paste) for the supported text,
 pacing and limitations.
 
+## Sound
+
+The terminal's alarm and clicker play on the default audio output
+(PulseAudio or ALSA), as the terminal's piezo (sound.md); the front end
+has no sound code of its own. Settings > "Enable sound" turns it off and
+on at once (`[sound] enabled` in `settings.toml`, `--no-sound`
+to the Application at start). Validated by hand by the maintainer on
+WSLg ("RDP Sink", a 3477 on line to an IBM i): the alarm, the clicker and
+Setup's volumes sound as on em34xxw, and the Settings check box works.
+With no audio server the terminal is silent and says so in the log.
+
 ## Ending
 
 Closing the window asks about an unsaved or changed profile; then the
@@ -278,7 +301,8 @@ screenshot of each screen.
 | Scenario | What |
 | --- | --- |
 | `first-start` | no ROM images: the ROM dialog before any window says one model's images are needed; closed, the error box, exit code 1 |
-| `profiles` | Connect to Profile at start; New (name prompt, editor), Copy, Delete (asked); Connect (title, status bar, POST); Connection Settings marks the profile modified, Save clears it; Settings, Keymap and Key Mapping (Ctrl+F5 captured from a synthetic key event with its XKB keycode), About and its notices, ROM Images; the file association (desktop entry and file type written); Zoom; Disconnect turns the button into Reconnect; Exit writes the profile, NVRAM, keymap and window placement |
+| `profiles` | Connect to Profile at start; New (name prompt, editor), Copy, Delete (asked); Connect (title, status bar; the Save and lock glyphs light, dark under a dark palette, light again; POST); Connection Settings marks the profile modified, Save clears it; Settings, Keymap and Key Mapping (Ctrl+F5 captured from a synthetic key event with its XKB keycode), About and its notices, ROM Images; the file association (desktop entry and file type written); Zoom; Disconnect turns the button into Reconnect; Exit writes the profile, NVRAM, keymap and window placement |
+| `keymap` | the keymap editor's Layout choice: an unchanged PCOMM copy saved in full by an earlier version opens as IBM Personal Communications with no changes, and Cancel leaves the file; a copy with a rule edited, one removed and one added opens as PCOMM with those three changes; choosing Unicomp keeps them, and OK writes `base = "unicomp"` and three rules; reopened as saved, Restore Defaults (asked) leaves PCOMM with no changes, written on OK |
 | `foreign` | a profile from outside the profiles folder: the question names the host and "TLS, certificate NOT VERIFIED", No is the default and leaves the terminal idle |
 | `trust` | two local `openssl s_server`s: a self-signed certificate brings Untrusted Certificate (the orb orange meanwhile), Trust Permanently pins it in the saved profile; an expired one brings Certificate Not Valid with Connect Anyway disabled, and Cancel holds the session (no second prompt). Skipped without the `openssl` command |
 | `placement` | a saved window exactly as wide as the screen's available area is restored at its size, at the screen's edge (an inverted `std::clamp` range aborted every start under `_GLIBCXX_ASSERTIONS`) |
@@ -293,6 +317,10 @@ Facts and their standing:
 - observed (2026-11-28, same system): all seven pass, `tn3270` among
   them, and its screenshots were looked at (the host's screen on the 3483,
   the editor with one session tab).
+- observed (2026-12-18, Fedora 45, Qt 6.12.1, `offscreen` platform): the
+  `keymap` scenario passes and its screenshots were looked at (the edited
+  old copy as PCOMM with three changes, the same changes under Unicomp,
+  the Restore Defaults question, PCOMM with no changes).
 - observed (2026-11-26, same system): with `QT_QPA_PLATFORM=bogus`, with
   `xcb` and `DISPLAY=:97`, with `wayland` and no socket, and with no display
   variables and an empty `XDG_RUNTIME_DIR`, the program writes Qt's reason
@@ -355,6 +383,6 @@ than 1.
 
 ## Known gaps
 
-As em34xxw's: no sound (the alarm is silent), no printer sessions, one
-global keymap. The colour 3486/3487's monitor alignment is marked done by
-the model (docs/bringup-3486.md).
+As em34xxw's: no printer sessions, one global keymap. The colour
+3486/3487's monitor alignment is marked done by the model
+(docs/bringup-3486.md).

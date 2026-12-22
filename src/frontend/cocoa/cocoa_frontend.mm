@@ -360,6 +360,8 @@ private:
 - (void)setKeymapSpec:(const std::string&)spec;
 // The burn-in setting or the tube changed: draw the picture again.
 - (void)tubeChanged;
+// Settings > Sound changed.
+- (void)setSound:(bool)on;
 - (void)displayChanged;
 - (void)titleChanged;
 - (void)quitRequested;
@@ -849,6 +851,10 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     _tubeVersion = _launch->tube.version();
     _dirty = true;
     [self scheduleRender];
+}
+
+- (void)setSound:(bool)on {
+    if (_appOwner) _app->set_sound(on);
 }
 
 - (void)shutdownTerminal {
@@ -2479,6 +2485,7 @@ void CocoaFrontend::changed() {
         args.push_back(log_file);
     }
     if (!start.crt) args.push_back("--no-crt");
+    if (!L.settings.sound) args.push_back("--no-sound");
     if (start.model == model->info().name && !start.phosphor.empty() && variant->phosphor(start.phosphor)) {
         args.push_back("--phosphor");
         args.push_back(start.phosphor);
@@ -2716,6 +2723,8 @@ void CocoaFrontend::changed() {
             const AppSettings& now = d->_launch->settings;
             if (now.burn_in != before.burn_in)
                 for (EMMainController* t in d->_terminals) [t tubeChanged];
+            if (now.sound != before.sound)
+                for (EMMainController* t in d->_terminals) [t setSound:now.sound];
             std::string error;
             if (!save_settings(d->_launch->dirs->settings_file(), now, error))
                 error_alert(nil, "Cannot save the settings", error);
@@ -2760,7 +2769,9 @@ void CocoaFrontend::changed() {
         EMMainController* front = [self frontTerminal];
         [front releaseKeys];
         const UserDirs& dirs = *_launch->dirs;
-        KeymapFile file = mac_keymap_file();
+        KeymapFile defaults;
+        defaults.base = "mac";
+        KeymapFile file = defaults;
         std::string text, error;
         std::error_code ec;
         if (std::filesystem::exists(std::filesystem::u8path(dirs.keymap_file()), ec)) {
@@ -2768,10 +2779,11 @@ void CocoaFrontend::changed() {
                 !parse_keymap_file(text, dirs.keymap_file(), file, error)) {
                 error_alert(front.window, "The keymap file cannot be read",
                             error + "\n\nThe keymap editor starts from the default keymap.");
-                file = mac_keymap_file();
+                file = defaults;
             }
+            simplify_keymap_file(file);   // a full copy, as saved before layouts
         }
-        if (!keymap_dialog(front.window, file, mac_keymap_file())) return;
+        if (!keymap_dialog(front.window, file, defaults)) return;
         if (!write_text_file(dirs.keymap_file(),
                              keymap_file_to_toml(file, "em34xx host keymap (written by em34xx.app; "
                                                        "docs/keyboard.md).\nApplies to every profile."),

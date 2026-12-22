@@ -1307,7 +1307,7 @@ void MainWindow::follow_tray() {
 
 void MainWindow::update_status() {
     const std::vector<TwinaxSessionStatus> sessions = app_.host_link().sessions();
-    profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("no profile"));
+    profile_label_->setText(cur_.active ? qs("Profile: " + profile_display_name()) : QStringLiteral("No profile"));
     {
         const std::shared_ptr<OutputTray> tray = app_.output_tray();
         const std::string note = tray ? tray_status_text(tray->unread_count()) : std::string();
@@ -1727,15 +1727,16 @@ void MainWindow::handle_trust_requests() {
 }
 
 void MainWindow::edit_keymap() {
-    KeymapFile file = pcomm_keymap_file();
+    KeymapFile file;   // base "pcomm", no changes: the default
     std::string text, error;
     std::error_code ec;
     if (std::filesystem::exists(dirs().keymap_file(), ec)) {
         if (!read_text_file(dirs().keymap_file(), text, error) ||
             !parse_keymap_file(text, dirs().keymap_file(), file, error)) {
             error_box(this, error + "\n\nThe keymap editor starts from the default (PCOMM) keymap.");
-            file = pcomm_keymap_file();
+            file = KeymapFile();
         }
+        simplify_keymap_file(file);   // a full copy, as saved before layouts
     }
     if (!keymap_dialog(this, file)) return;
     if (!write_text_file(dirs().keymap_file(),
@@ -1757,6 +1758,7 @@ void MainWindow::edit_settings() {
     s.zoom = settings().zoom;
     settings() = s;
     screen_->set_tube(settings().burn_in == BurnSpeed::Off ? nullptr : &tube_);
+    app_.set_sound(settings().sound);
     std::string error;
     if (!save_settings(dirs().settings_file(), settings(), error)) error_box(this, error);
 }
@@ -1869,6 +1871,12 @@ void MainWindow::changeEvent(QEvent* e) {
     if (e->type() == QEvent::ActivationChange) {
         if (!isActiveWindow()) screen_->release_keys();
         else if (!QApplication::activeModalWidget()) screen_->setFocus();
+    }
+    // The toolbar's glyphs pick their drawing as they paint; the status bar's
+    // are pixmaps, so draw them again for a light or dark palette.
+    if (e->type() == QEvent::PaletteChange && session_icons_[0]) {
+        first_status_ = true;
+        update_status();
     }
     QMainWindow::changeEvent(e);
 }
@@ -2185,6 +2193,7 @@ bool qt_prepare(int argc, char** argv, QtLaunch& launch) {
                    "--log-file",
                    launch.dirs->root() + "/em34xx-qt.log"};
     if (!start.crt) launch.args.push_back("--no-crt");
+    if (!launch.settings.sound) launch.args.push_back("--no-sound");
     if (start.model == model->info().name && !start.phosphor.empty() && variant.phosphor(start.phosphor)) {
         launch.args.push_back("--phosphor");
         launch.args.push_back(start.phosphor);

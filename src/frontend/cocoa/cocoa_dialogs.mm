@@ -385,6 +385,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     NSPopUpButton* _startupProfile;
     NSPopUpButton* _tlsMin;
     NSPopUpButton* _burn;
+    NSButton* _sound;
 }
 
 - (void)build {
@@ -402,6 +403,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
     [_startupProfile.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
     _tlsMin = popup(tls_version_items(""), self, @selector(changed:));
     _burn = popup({"Off", "Slow", "Fast", "Hyper"}, self, @selector(changed:));
+    _sound = check_box(@"Enable sound", self, @selector(changed:));
     NSButton* roms = push_button(@"ROM Images…", self, @selector(roms:));
     NSTextField* folder = small_label(ns(_dirs->root()));
     folder.selectable = YES;
@@ -413,10 +415,11 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         @[ label(@"Startup:"), hstack(@[ _startup, _startupProfile ]) ],
         @[ label(@"Minimum TLS version:"), _tlsMin ],
         @[ label(@"Screen burn-in:"), _burn ],
+        @[ label(@"Sound:"), _sound ],
         @[ label(@"ROM images:"), roms ],
         @[ label(@"User folder:"), vstack(@[ folder, show ], 4) ],
     ]);
-    [g rowAtIndex:3].topPadding = 8;
+    [g rowAtIndex:4].topPadding = 8;
     set_content(_window, g);
 }
 
@@ -437,6 +440,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (kTlsVersions[i] == _settings->tls_min_version) tls = NSInteger(i);
     [_tlsMin selectItemAtIndex:tls];
     [_burn selectItemAtIndex:NSInteger(_settings->burn_in)];
+    _sound.state = _settings->sound ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (void)changed:(id)sender {
@@ -454,6 +458,7 @@ bool em34xx::cocoa::ensure_model_roms(NSWindow* parent, const UserDirs& dirs, co
         if (tv >= 0 && size_t(tv) < kTlsVersionCount) s.tls_min_version = kTlsVersions[tv];
         const NSInteger burn = _burn.indexOfSelectedItem;
         if (burn >= 0 && burn <= NSInteger(BurnSpeed::Hyper)) s.burn_in = BurnSpeed(burn);
+        s.sound = _sound.state == NSControlStateValueOn;
         if (_changed) _changed(before);
     });
 }
@@ -1722,6 +1727,8 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
     KeymapFile _file;
     KeymapFile _default;
     NSPanel* _panel;
+    NSPopUpButton* _layout;
+    std::vector<const KeymapTemplate*> _choices;
     NSTableView* _table;
     NSTextField* _base;
     NSSegmentedControl* _addRemove;
@@ -1729,7 +1736,8 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
 }
 
 - (void)build {
-    _panel = make_panel(@"Keymap", NSMakeSize(640, 440));
+    _panel = make_panel(@"Keymap", NSMakeSize(640, 480));
+    _layout = popup({}, self, @selector(layoutChanged:));
     _table = [NSTableView new];
     [_table addTableColumn:column(@"host", @"Mac key", 120)];
     [_table addTableColumn:column(@"mods", @"Modifiers", 100)];
@@ -1752,20 +1760,41 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
     _addRemove.translatesAutoresizingMaskIntoConstraints = NO;
     _edit = push_button(@"Edit…", self, @selector(edit:));
     NSButton* reset = push_button(@"Restore Defaults", self, @selector(reset:));
-    NSButton* tn5250 = push_button(@"Use tn5250 Layout", self, @selector(useTn5250:));
     NSButton* cancel = push_button(@"Cancel", self, @selector(cancel:));
     make_cancel(cancel);
     NSButton* ok = push_button(@"OK", self, @selector(ok:));
     make_default(ok);
-    NSStackView* content =
-        vstack(@[ sv, _base, button_row(@[ _addRemove, _edit, reset, tn5250 ], @[ cancel, ok ]) ], 10);
+    NSStackView* content = vstack(@[
+        hstack(@[ label(@"Layout:"), _layout ]), _base, label(@"Your changes:"), sv,
+        button_row(@[ _addRemove, _edit, reset ], @[ cancel, ok ])
+    ],
+                                  10);
     [content.arrangedSubviews.lastObject.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     [sv.widthAnchor constraintEqualToAnchor:content.widthAnchor].active = YES;
     set_content(_panel, content);
     [self fill:0];
 }
 
+// The layout choices, with the file's base selected.
+- (void)fillLayouts {
+    _choices = keymap_layout_choices(_file.base);
+    [_layout removeAllItems];
+    for (const KeymapTemplate* t : _choices) {
+        [_layout.menu addItem:[[NSMenuItem alloc] initWithTitle:ns(t->name) action:nil keyEquivalent:@""]];
+        if (find_keymap_template(_file.base) == t) [_layout selectItemAtIndex:_layout.numberOfItems - 1];
+    }
+}
+
+- (void)layoutChanged:(id)sender {
+    (void)sender;
+    const NSInteger i = _layout.indexOfSelectedItem;
+    if (i < 0 || size_t(i) >= _choices.size()) return;
+    _file.base = _choices[size_t(i)]->id;
+    [self fill:_table.selectedRow];
+}
+
 - (void)fill:(NSInteger)select {
+    [self fillLayouts];
     [_table reloadData];
     select_row(_table, std::min(select, NSInteger(_file.entries.size()) - 1));
     _base.stringValue = ns(keymap_base_text(_file.base));
@@ -1836,22 +1865,13 @@ bool entry_dialog(NSWindow* parent, KeymapEntry& e) {
 - (void)reset:(id)sender {
     (void)sender;
     guarded([&] {
+        const KeymapTemplate* t = find_keymap_template(_default.base);
         if (!ask(_panel, "Restore the default keymap?",
-                 "The default is the IBM Personal Communications (PCOMM) layout for Mac keyboards: Return is "
-                 "Enter, and the key labelled enter (fn+Return on laptops) is Field Exit.",
+                 "Your changes are removed and the layout becomes " +
+                     std::string(t ? t->name : _default.base.c_str()) + ".",
                  "Restore Defaults", "Cancel"))
             return;
         _file = _default;
-        [self fill:0];
-    });
-}
-
-- (void)useTn5250:(id)sender {
-    (void)sender;
-    guarded([&] {
-        if (!ask(_panel, "Replace the keymap with the tn5250 layout?", "", "Replace", "Cancel"))
-            return;
-        _file = tn5250_keymap_file();
         [self fill:0];
     });
 }

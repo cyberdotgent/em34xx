@@ -232,6 +232,11 @@ Commands are disabled while a sheet or dialog is up.
   configured; closed lock TLS, dimmed closed lock TLS without verification,
   open lock plain telnet). Left of them, "3 new printouts" (a link-coloured
   button, hidden when nothing is unread) opens the output tray.
+- **Light and dark**: the toolbar's SF Symbols are templates and the
+  status bar draws its orbs and locks in system colours at paint time
+  (`systemGreenColor`, `secondaryLabelColor`...), so both follow the
+  appearance, switched while running included, without glyphs of their
+  own (em34xxw and em34xx-qt have light and dark PNG/BMP glyphs).
 
 ## Output tray
 
@@ -314,11 +319,25 @@ and timers keep running meanwhile.
   seen.
 - **ROM Images**: as em34xxw's, plus files dropped on the list are
   imported; Show in Finder for the ROM folder.
-- **Keymap** and **Key Mapping**: as em34xxw's; Mac key names in the
-  capture box (Control, Option), Command is never captured. **Restore
-  Defaults** restores the **mac** map (Return Enter, fn+Return Field Exit);
-  **Use tn5250 Layout** replaces the entries with the built-in `tn5250`
-  map, after a question.
+- **Keymap** and **Key Mapping**: as em34xxw's (a Layout pop-up and your
+  changes); Mac key names in the capture box (Control, Option), Command is
+  never captured. The default layout, and the one **Restore Defaults**
+  sets, is IBM Personal Communications for Mac keyboards (`mac`: Return
+  Enter, fn+Return Field Exit).
+  Observed (2026-12-21, by hand, macOS 27.3 on arm64, debug build of the
+  `keymap-templates` branch, a separate `EM34XX_USER_DIR`):
+  - a `keymap.toml` in the earlier editors' full form (`base =
+    "positional"` and the 41 rules of `mac`) opens as the Mac layout with no
+    changes, and Cancel leaves the file as it was; choosing Unicomp PC/5250
+    changes the line under the pop-up,
+    and OK writes `base = "unicomp"` alone;
+  - Restore Defaults asks first, then shows the Mac layout with no changes,
+    and OK writes `base = "mac"` alone;
+  - a full copy with one rule edited (Shift+Escape to Attn), one removed
+    (Alt+Pause, Test) and one added (Ctrl+F1, Help) opens as the Mac layout
+    with exactly those three changes, the removed key as `positional`;
+    choosing Unicomp keeps them, and OK writes `base = "unicomp"` and the
+    three rules, the `positional` one first.
 - **Untrusted Certificate**: an alert with the certificate details and
   Stop (the default), Connect, Trust Permanently.
 - **Certificate Not Valid**: a critical alert listing every error and the
@@ -434,7 +453,7 @@ Not yet tried: any of it on macOS (written on Linux, not compiled there).
 ## Not done / known gaps
 
 - Written without a Mac, compiled by CI only, and not yet run by hand:
-  Use tn5250 Layout in the keymap editor, New Connection taking the model,
+  New Connection taking the model,
   variant and tube of the terminal in front, the profile manager after
   declined ROM images at launch, the quit request waiting for a sheet, and
   the exception guards on quitting, drawing and menu validation.
@@ -442,7 +461,11 @@ Not yet tried: any of it on macOS (written on Linux, not compiled there).
   CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
-- Sound: no `AudioSink` yet (the alarm is silent), as in em34xxw.
+- Sound: the terminal's alarm and clicker play on the default output
+  through Core Audio, as the terminal's piezo (sound.md), with no sound
+  code in the front end. Settings > Sound turns it off and on in every
+  open terminal (`[sound] enabled` in `settings.toml`). Written without a
+  Mac: compiled by CI, not yet heard.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings

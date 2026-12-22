@@ -16,6 +16,13 @@
 #define IDB_STATUS16            104
 #define IDB_STATUS24            105
 #define IDB_STATUS32            106
+/* The same for a dark theme: light outlines (tools/gen_win32_assets.py) */
+#define IDB_TOOLBAR16_DARK      107
+#define IDB_TOOLBAR24_DARK      108
+#define IDB_TOOLBAR32_DARK      109
+#define IDB_STATUS16_DARK       110
+#define IDB_STATUS24_DARK       111
+#define IDB_STATUS32_DARK       112
 
 /* Menu and accelerators */
 #define IDR_MAINMENU            200
@@ -89,6 +96,7 @@
 #define IDC_SET_STARTUP         2027
 #define IDC_SET_STARTUP_PROFILE 2028
 #define IDC_SET_BURN            2029
+#define IDC_SET_SOUND           2030
 
 #define IDC_PROF_LIST           2040
 #define IDC_PROF_CONNECT        2041
@@ -153,7 +161,7 @@
 #define IDC_KM_REMOVE           2143
 #define IDC_KM_RESET            2144
 #define IDC_KM_BASE             2145
-#define IDC_KM_TN5250           2146
+#define IDC_KM_LAYOUT           2146
 
 #define IDC_KE_CAPTURE          2160
 #define IDC_KE_HOST             2161

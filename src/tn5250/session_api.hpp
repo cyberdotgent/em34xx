@@ -182,6 +182,7 @@ enum class Key : uint8_t {
     Attention,
     SysReq,
     Hex,               // hexadecimal entry: the next two data keys are hex digits (FR 16.2.3.5)
+    TestRequest,
 };
 
 inline const char* key_name(Key k) {
@@ -209,6 +210,7 @@ inline const char* key_name(Key k) {
     case Key::Attention: return "Attention";
     case Key::SysReq: return "SysReq";
     case Key::Hex: return "Hex";
+    case Key::TestRequest: return "TestRequest";
     }
     return "?";
 }

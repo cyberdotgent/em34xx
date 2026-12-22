@@ -22,6 +22,12 @@ IDB_TOOLBAR32 BITMAP "res/toolbar32.bmp"
 IDB_STATUS16 BITMAP "res/status16.bmp"
 IDB_STATUS24 BITMAP "res/status24.bmp"
 IDB_STATUS32 BITMAP "res/status32.bmp"
+IDB_TOOLBAR16_DARK BITMAP "res/toolbar16-dark.bmp"
+IDB_TOOLBAR24_DARK BITMAP "res/toolbar24-dark.bmp"
+IDB_TOOLBAR32_DARK BITMAP "res/toolbar32-dark.bmp"
+IDB_STATUS16_DARK BITMAP "res/status16-dark.bmp"
+IDB_STATUS24_DARK BITMAP "res/status24-dark.bmp"
+IDB_STATUS32_DARK BITMAP "res/status32-dark.bmp"
 
 // --- Menu ---------------------------------------------------------------------
 IDR_MAINMENU MENU
@@ -121,7 +127,7 @@ BEGIN
     DEFPUSHBUTTON   "Close", IDOK, 313, 201, 60, 14
 END
 
-IDD_SETTINGS DIALOGEX 0, 0, 280, 202
+IDD_SETTINGS DIALOGEX 0, 0, 280, 236
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Settings"
 FONT 8, "MS Shell Dlg", 400, 0, 1
@@ -136,12 +142,14 @@ BEGIN
     GROUPBOX        "Display", -1, 7, 89, 266, 30
     LTEXT           "Screen &burn-in:", -1, 15, 103, 62, 8
     COMBOBOX        IDC_SET_BURN, 80, 101, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    GROUPBOX        "Files", -1, 7, 123, 266, 54
-    LTEXT           "", IDC_SET_FOLDER, 15, 135, 252, 16
-    PUSHBUTTON      "&ROM Images...", IDC_SET_ROMS, 15, 155, 80, 14
-    PUSHBUTTON      "Open .em34xx files with &em34xxw...", IDC_SET_ASSOC, 101, 155, 140, 14
-    DEFPUSHBUTTON   "OK", IDOK, 159, 181, 54, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 219, 181, 54, 14
+    GROUPBOX        "Sound", -1, 7, 123, 266, 30
+    AUTOCHECKBOX    "Enable &sound", IDC_SET_SOUND, 15, 137, 200, 10
+    GROUPBOX        "Files", -1, 7, 157, 266, 54
+    LTEXT           "", IDC_SET_FOLDER, 15, 169, 252, 16
+    PUSHBUTTON      "&ROM Images...", IDC_SET_ROMS, 15, 189, 80, 14
+    PUSHBUTTON      "Open .em34xx files with &em34xxw...", IDC_SET_ASSOC, 101, 189, 140, 14
+    DEFPUSHBUTTON   "OK", IDOK, 159, 215, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 219, 215, 54, 14
 END
 
 IDD_PROFILES DIALOGEX 0, 0, 260, 170
@@ -282,20 +290,22 @@ BEGIN
     DEFPUSHBUTTON   "Cancel", IDCANCEL, 259, 209, 54, 14
 END
 
-IDD_KEYMAP DIALOGEX 0, 0, 380, 240
+IDD_KEYMAP DIALOGEX 0, 0, 380, 268
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Keymap"
 FONT 8, "MS Shell Dlg", 400, 0, 1
 BEGIN
-    CONTROL         "", IDC_KM_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 7, 300, 194
-    PUSHBUTTON      "&Add...", IDC_KM_ADD, 313, 7, 60, 14
-    PUSHBUTTON      "&Edit...", IDC_KM_EDIT, 313, 25, 60, 14
-    PUSHBUTTON      "&Remove", IDC_KM_REMOVE, 313, 43, 60, 14
-    PUSHBUTTON      "Reset to &Default (PCOMM)", IDC_KM_RESET, 313, 73, 60, 28, BS_MULTILINE
-    PUSHBUTTON      "Use &tn5250 Layout", IDC_KM_TN5250, 313, 105, 60, 28, BS_MULTILINE
-    LTEXT           "", IDC_KM_BASE, 7, 204, 366, 16
-    DEFPUSHBUTTON   "OK", IDOK, 259, 222, 54, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 319, 222, 54, 14
+    LTEXT           "&Layout:", -1, 7, 9, 30, 8
+    COMBOBOX        IDC_KM_LAYOUT, 40, 7, 267, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "", IDC_KM_BASE, 7, 25, 366, 24
+    LTEXT           "Your &changes:", -1, 7, 53, 100, 8
+    CONTROL         "", IDC_KM_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 64, 300, 176
+    PUSHBUTTON      "&Add...", IDC_KM_ADD, 313, 64, 60, 14
+    PUSHBUTTON      "&Edit...", IDC_KM_EDIT, 313, 82, 60, 14
+    PUSHBUTTON      "&Remove", IDC_KM_REMOVE, 313, 100, 60, 14
+    PUSHBUTTON      "Restore &Defaults", IDC_KM_RESET, 313, 130, 60, 14
+    DEFPUSHBUTTON   "OK", IDOK, 259, 247, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 319, 247, 54, 14
 END
 
 IDD_KEYMAP_ENTRY DIALOGEX 0, 0, 260, 147
@@ -375,14 +385,14 @@ BEGIN
     IDS_TB_RECONNECT     "Reconnect"
     IDS_TB_REBOOT        "Reboot (Power Cycle)"
     IDS_TB_SETUP         "Setup"
-    IDS_NOT_CONNECTED    "not connected"
-    IDS_NO_PROFILE       "no profile"
+    IDS_NOT_CONNECTED    "Not connected"
+    IDS_NO_PROFILE       "No profile"
     IDS_TLS_OFF          "TLS off"
     IDS_ROMS_MISSING     "The ROM images for this terminal are missing or damaged."
     IDS_ASSOC_CONFIRM    "Open .em34xx profile files with this copy of em34xxw when you double-click them?\n\nThis writes file-type entries for your user account only (HKEY_CURRENT_USER\\Software\\Classes)."
     IDS_ASSOC_DONE       ".em34xx files now open with em34xxw."
-    IDS_SAVE_CHANGES     "Save the changes to the profile \"%s\"?"
-    IDS_DELETE_CONFIRM   "Delete the profile \"%s\"?"
+    IDS_SAVE_CHANGES     "Save the changes to the profile ""%s""?"
+    IDS_DELETE_CONFIRM   "Delete the profile ""%s""?"
     IDS_FILTER_ROMS      "ROM images (*.bin;*.rom)|*.bin;*.rom|All files (*.*)|*.*|"
     IDS_FILE_TYPE_NAME   "em34xx connection profile"
     IDS_ROMS_NONE        "No ROM images found. Import them to continue."

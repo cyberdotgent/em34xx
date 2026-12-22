@@ -84,6 +84,7 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
             for (auto&& kv : *o)
                 if (auto v = kv.second.value<bool>()) cfg.terminal.switches[std::string(kv.first.str())] = *v;
     }
+    if (auto* t = root["sound"].as_table()) get(*t, "enabled", cfg.sound);
     if (auto* t = root["display"].as_table()) {
         get(*t, "crt", cfg.crt);
         if (auto v = (*t)["crt_beam"].value<double>()) cfg.crt_beam = *v;
@@ -216,6 +217,8 @@ Unit options:
                             variant; color = its colour variant
       --green, --amber, --paperwhite, --color   shorthands for --display
       --no-crt              sharp pixels instead of CRT scan-line rendering
+      --no-sound            the terminal's alarm and clicker make no sound (by
+                            default a GUI plays them on the host's audio output)
       --keyboard TYPE       122 (terminal, default) or enhanced
       --keyboard-layout L   keyboard country/layout, selects the terminal's
                             language (default us; see docs/keyboard.md)
@@ -224,10 +227,11 @@ Unit options:
       --keymap MAP          host keymap: pcomm (default; IBM Personal
                             Communications 5250 layout), mac (pcomm with
                             Return as Enter and keypad Enter as Field
-                            Exit), tn5250 (Return as Enter, functions on
-                            Ctrl and Alt chords: no Right Ctrl or keypad
-                            needed), positional, or a TOML file (see
-                            keymaps/ and docs/keyboard.md)
+                            Exit), unicomp (pcomm plus the keys of the
+                            Unicomp PC/5250 keyboard), tn5250 (Return as
+                            Enter, functions on Ctrl and Alt chords: no
+                            Right Ctrl or keypad needed), positional, or a
+                            TOML file (see keymaps/ and docs/keyboard.md)
       --straps HEX          override the configuration strap byte (display
                             type and boot mode; see docs/bringup-3477.md and
                             docs/bringup-3486.md)
@@ -375,6 +379,7 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
             cfg.legacy_display = display_subtype_name(legacy);
         } else if (a == "--phosphor") { if (!need(cfg.terminal.phosphor)) return false; }
         else if (a == "--no-crt") cfg.crt = false;
+        else if (a == "--no-sound") cfg.sound = false;
         else if (a == "--green") cfg.legacy_display = "green";
         else if (a == "--amber") cfg.legacy_display = "amber";
         else if (a == "--paperwhite" || a == "--white") cfg.legacy_display = "paperwhite";
@@ -514,6 +519,7 @@ std::string config_to_toml(const AppConfig& cfg) {
                                 {"subtype", cfg.legacy_display},
                                 {"crt", cfg.crt},
                                 {"crt_beam", cfg.crt_beam}}},
+        {"sound", toml::table{{"enabled", cfg.sound}}},
         {"keyboard", toml::table{
             {"type", cfg.terminal.keyboard_type},
             {"layout", cfg.terminal.keyboard_layout},

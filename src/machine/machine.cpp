@@ -175,7 +175,7 @@ bool Machine::remove_breakpoint_at(uint32_t linear) {
 
 void Machine::clear_breakpoints() {
     breakpoints_.clear();
-    std::fill(bp_bitmap_.begin(), bp_bitmap_.end(), 0);
+    std::fill(bp_bitmap_.begin(), bp_bitmap_.end(), uint8_t(0));
 }
 
 void Machine::render(Framebuffer& fb) {
@@ -189,6 +189,17 @@ ScreenText Machine::screen_text() const {
 void Machine::key_event(const HostKeyEvent& ev) {
     if (ev.pressed && paste_flow_.working()) cancel_paste();
     (keyboard_ ? keyboard_ : &fallback_keyboard_)->host_key(ev);
+}
+
+void Machine::AudioForwarder::send(SoundEvent::Kind kind, unsigned level) {
+    if (!target) return;
+    const uint64_t hz = std::max<uint64_t>(1, machine.model_.clock_hz);
+    const uint64_t cycles = machine.cpu_->cycles();
+    SoundEvent e;
+    e.kind = kind;
+    e.level = uint8_t(std::min(level, 127u));
+    e.time_us = cycles / hz * 1000000 + cycles % hz * 1000000 / hz;
+    target->sound(e);
 }
 
 uint64_t Machine::paste_time_ms() const {
