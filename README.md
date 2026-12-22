@@ -141,9 +141,11 @@ controller [docs/bringup-3483.md](docs/bringup-3483.md) and
   types and the 3486/3487 Two-Display-Printer mode are not supported.
   Status: [docs/printing.md](docs/printing.md).
 - **v0.5.1, mouse and clipboard.** A mouse on the 3486 and 3487
-  (a per-connection setting), text selection with copy and paste, Copy
-  Screen as Image, printer status reported to the 5250 host, and TN3270
-  screen sizes negotiated from the terminal.
+  (a per-connection setting), text selection with copy and paste
+  (multiline paste included), Copy Screen as Image, printer status
+  reported to the 5250 host, TN3270 screen sizes negotiated from the
+  terminal, the terminal's piezo on the host's audio output, a Unicomp
+  PC/5250 keymap, and builds with Visual Studio.
 - **v0.5.2, 3270 printing.** Printer sessions (TN3270E) on the 3270
   terminals, into the same built-in printer.
 - **v0.6, graphics.** Graphics on the 5250 terminals, together with test
