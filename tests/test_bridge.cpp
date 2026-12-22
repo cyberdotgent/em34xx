@@ -819,7 +819,7 @@ TEST_CASE("tn5250 bridge: block paste preserves source columns on a two-field-pe
         // Three rows of editable command and source fields with an
         // attribute gap. Source starts at zero-based column 9.
         Bytes panel{0x04, 0x40, 0x04, 0x11, 0x00, 0x08};
-        for (uint8_t r : {6, 7, 8}) {
+        for (uint8_t r : {uint8_t(6), uint8_t(7), uint8_t(8)}) {
             const Bytes fields{0x11, r, 0x01, 0x1d, 0x40, 0x20, 0x24, 0, 6,
                                0x11, r, 0x09, 0x1d, 0x40, 0x20, 0x24, 0, 30};
             panel.insert(panel.end(), fields.begin(), fields.end());
