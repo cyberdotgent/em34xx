@@ -15,7 +15,7 @@ ARC, AppKit, everything built in code: no nib or storyboard):
 | File | What |
 | --- | --- |
 | `cocoa_frontend.*` | the app delegate (menus, launch, Finder's open requests, the Dock, quitting), one window controller per terminal (picture, keyboard, toolbar, status bar, profiles and connections, the TLS trust queue) |
-| `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written without a Mac, compiled by CI, not yet run) |
+| `cocoa_output_tray.*` | View > Output Tray: the printouts of the terminal's printer, preview, printing, Save Raw, read/unread, delete (written without a Mac; validated by hand on a Mac before 2026-12-22, as reported by the maintainer) |
 | `cocoa_dialogs.*` | ROM images, Settings, profile manager and editor, TLS Settings, Printer Settings, the trust prompt, the invalid-certificate prompt, Keymap, About |
 | `cocoa_util.*` | UTF-8/NSString, sheets run to completion, alerts, Auto Layout helpers, the key code -> HID table, folders, the exception guard |
 | `Info.plist.in` | bundle identity `gent.cyber.em34xx`, the `.em34xx` document type, the local-network usage text, minimum macOS |
@@ -241,7 +241,8 @@ Commands are disabled while a sheet or dialog is up.
 ## Output tray
 
 **Status: written without a Mac (2026-12-01); compiled by CI (macos-15,
-universal, no warnings), not yet run or validated on a Mac.** It mirrors em34xx-qt's window (`src/frontend/qt/qt_output_tray.cpp`)
+universal, no warnings). Validated by hand on a Mac before 2026-12-22
+(reported by the maintainer; no details recorded).** It mirrors em34xx-qt's window (`src/frontend/qt/qt_output_tray.cpp`)
 over the shared core in `src/tray` ([output-tray.md](output-tray.md)).
 
 - Each terminal's `Application` gets `enable_output_tray()` before
@@ -405,6 +406,10 @@ on and without the selection's highlight. Text fields keep their ordinary Paste 
 Forced key releases do not invoke tap actions. See
 [keyboard.md](keyboard.md#clipboard-paste) for supported text, pacing and
 limitations.
+Observed (2026-12-22, by hand, macOS 26.6.2 on arm64, universal release
+build of `b79923c`, a 3477-FC on line to OS/400 over TN5250): a copy
+of the OfficeVision menu comes out as its text, and pasting into the terminal
+completes in the adaptive mode, multiline paste included.
 
 ## Ending
 
@@ -415,6 +420,10 @@ battery-backed RAM is written, with the settings and the tube's wear
 SIGTERM ends the app as a quit without questions. A terminal that asks to
 end (the emulator's quit request) closes its window without questions,
 once any sheet or dialog on it has gone.
+Observed (2026-12-22, by hand, macOS 26.6.2 on arm64): Quit with a
+dialog open waits for it ("quit requested while a
+dialog is open"), then ends with the NVRAM, `settings.toml` and
+`tube.burn` written.
 
 ## Mouse (experimental)
 
@@ -448,28 +457,36 @@ Retina scaling follow; a tracking area reports movement and leaving the
 view (in the key window only); the middle button is `otherMouseDown` with
 button number 2. A click still makes the view first responder.
 
-Not yet tried: any of it on macOS (written on Linux, not compiled there).
+Observed (2026-12-22, by hand, macOS 26.6.2 on arm64, universal release
+build of `b79923c`, a 3487-HC on line to OS/400 over TN5250): with the mouse
+on, the terminal reports a 348x with a pointing device and pointer button
+events enabled, and Shift+drag selects text that Copy puts on the
+pasteboard. Not yet tried on macOS: the pointer following the host's,
+and clicks reaching the host.
 
 ## Not done / known gaps
 
 - Written without a Mac, compiled by CI only, and not yet run by hand:
   New Connection taking the model,
   variant and tube of the terminal in front, the profile manager after
-  declined ROM images at launch, the quit request waiting for a sheet, and
+  declined ROM images at launch, and
   the exception guards on quitting, drawing and menu validation.
-- The output tray window (above) was written without a Mac: compiled by
-  CI, not yet run or validated on a Mac.
 - Screen burn-in (docs/burn-in.md) was written without a Mac: compiled by
   CI, not yet run by hand.
 - Sound: the terminal's alarm and clicker play on the default output
   through Core Audio, as the terminal's piezo (sound.md), with no sound
   code in the front end. Settings > Sound turns it off and on in every
   open terminal (`[sound] enabled` in `settings.toml`). Written without a
-  Mac: compiled by CI, not yet heard.
+  Mac; observed (2026-12-22, by hand, macOS 26.6.2 on arm64, universal
+  release build): the power-on alarm, the host's alarms and the Settings
+  switch are all heard as expected.
 - Signing with a Developer ID and notarisation are release steps
   (`tools/macos-release.sh`); CI builds are signed ad hoc only, and
   Gatekeeper refuses them on another Mac until allowed in System Settings
   > Privacy & Security.
 - Not sandboxed (no Mac App Store build).
-- Not yet tested by hand on macOS 11–15 or on an Intel Mac (the x86_64
-  slice was run under Rosetta for `em34xx-headless --version` only).
+- Not yet tested by hand on macOS 11–15 or on an Intel Mac. The x86_64
+  slice was run under Rosetta on macOS 26.6.2 (observed, 2026-12-22,
+  universal release build of `b79923c`): the app starts, a 3487-HC goes
+  on line to OS/400 over TN5250 with the mouse on, and Quit and SIGTERM
+  both end it with its NVRAM and settings written.
