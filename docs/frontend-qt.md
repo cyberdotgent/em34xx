@@ -183,7 +183,8 @@ colour within each, each naming its protocol, "IBM 3483-V (3270,
 colour)"; a model without its ROM images is grey and says so; one tab per
 session of the selected terminal over one set of fields, and the tabs
 follow the terminal type; **Protocol** at the top of the fields, as
-em34xxw's, docs/frontend-win32.md "The profile editor"), TLS Settings (Fetch on a
+em34xxw's, docs/frontend-win32.md "The profile editor"; validated by hand,
+December 2026: the drop-down opens, TWX1 can be chosen and its note shows), TLS Settings (Fetch on a
 worker thread; the dialog may close first), Printer Settings (the selected
 session's paper and fonts, docs/output-tray.md "Fonts"), the name prompt, Untrusted
 Certificate (Stop is the default), Certificate Not Valid (Cancel is the
