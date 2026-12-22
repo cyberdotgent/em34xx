@@ -380,7 +380,7 @@ private:
 - (bool)terminalMouse;
 - (bool)selecting;
 - (unsigned)mouseButtons;
-- (void)pasteClipboard;
+- (void)pasteClipboard:(BOOL)fields;
 - (void)copyScreen:(bool)entire;
 - (void)copyImage;
 - (void)selectAllText;
@@ -423,7 +423,11 @@ private:
 }
 - (void)paste:(id)sender {
     (void)sender;
-    [self.controller pasteClipboard];
+    [self.controller pasteClipboard:NO];
+}
+- (void)pasteFields:(id)sender {
+    (void)sender;
+    [self.controller pasteClipboard:YES];
 }
 - (void)keyDown:(NSEvent*)e {
     [self.controller keyEvent:e down:true];
@@ -477,6 +481,7 @@ private:
     };
     add(@"Copy", @selector(copy:));
     add(@"Paste", @selector(paste:));
+    add(@"Paste Fields", @selector(pasteFields:));
     [menu addItem:NSMenuItem.separatorItem];
     add(@"Copy Screen", @selector(copyScreenText:));
     add(@"Copy Screen as Image", @selector(copyScreenImage:));
@@ -1215,7 +1220,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     });
 }
 
-- (void)pasteClipboard {
+- (void)pasteClipboard:(BOOL)fields {
     guarded([&] {
         [self clearSelection];
         [self releaseKeys];
@@ -1225,7 +1230,8 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         NSData* bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
         if (!bytes || !bytes.length) return;
         ClipboardPaste queue;
-        if (!queue.start(std::string_view(static_cast<const char*>(bytes.bytes), bytes.length))) {
+        if (!queue.start(std::string_view(static_cast<const char*>(bytes.bytes), bytes.length),
+                         fields ? PasteMode::Field : PasteMode::Auto)) {
             error_alert(_win, kClipboardPasteError);
             return;
         }
@@ -2158,6 +2164,7 @@ void CocoaFrontend::changed() {
     [self add:@"Copy Screen" action:@selector(copyScreenText:) key:nil to:edit];
     [self add:@"Copy Screen as Image" action:@selector(copyScreenImage:) key:nil to:edit];
     [self add:@"Paste" action:@selector(paste:) key:@"v" to:edit];
+    [self add:@"Paste Fields" action:@selector(pasteFields:) key:nil to:edit];
     [self add:@"Select All" action:@selector(selectAll:) key:@"a" to:edit];
 
     NSMenu* view = [self menu:@"View" in:bar];

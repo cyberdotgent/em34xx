@@ -54,8 +54,10 @@ void Tn5250DisplayAdapter::operator_action(const OperatorAction& a) {
     paste_feedback_.position = a.position;
     paste_feedback_.shift = a.shift;
     paste_feedback_.accepted = false;
+    paste_feedback_.action = PasteAction::Other;
     switch (a.kind) {
     case K::Character: {
+        paste_feedback_.action = PasteAction::Character;
         const auto result = session_.key_data(a.ebcdic);
         paste_feedback_.accepted = result == tn5250::KeyResult::Accepted && !a.alt;
         return;
@@ -101,7 +103,23 @@ void Tn5250DisplayAdapter::operator_action(const OperatorAction& a) {
     case KeyFunction::Test: k = Key::TestRequest; break;
     default: return;   // Record/Play, Set CP: not modelled by the engine
     }
-    session_.key_function(k);
+    const int before = session_.cursor_row() * session_.cols() + session_.cursor_col();
+    const auto result = session_.key_function(k);
+    if (k == Key::CursorLeft || k == Key::CursorRight || k == Key::CursorDown) {
+        paste_feedback_.action = k == Key::CursorLeft ? PasteAction::Left :
+            k == Key::CursorRight ? PasteAction::Right : PasteAction::Down;
+        const int after = session_.cursor_row() * session_.cols() + session_.cursor_col();
+        paste_feedback_.accepted = result == tn5250::KeyResult::Accepted && !a.alt &&
+            after != before && !session_.indicators().input_inhibited;
+    } else if (k == Key::NewLine || k == Key::FieldAdvance || k == Key::FieldExit) {
+        paste_feedback_.action = k == Key::NewLine ? PasteAction::NewLine :
+            k == Key::FieldExit ? PasteAction::FieldExit : PasteAction::Tab;
+        const int after = session_.cursor_row() * session_.cols() + session_.cursor_col();
+        // Tab/New Line must move forward. Field Exit may wrap only at
+        // the end of a form; the scheduler validates the exact target.
+        paste_feedback_.accepted = result == tn5250::KeyResult::Accepted && !a.alt &&
+            (k == Key::FieldExit || after > before) && !session_.indicators().input_inhibited;
+    }
 }
 
 } // namespace wsc

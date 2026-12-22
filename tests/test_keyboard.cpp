@@ -572,9 +572,8 @@ TEST_CASE("clipboard paste: validate, queue, replace and cancel without Enter") 
     CHECK_FALSE(p.next().has_value());
 
     REQUIRE(p.start(std::wstring_view(L"ABC")));
-    CHECK_FALSE(p.start(std::string_view("X\nY")));
+    CHECK_FALSE(p.start(std::string_view("X\n^")));
     CHECK(p.empty());
-    CHECK_FALSE(p.start(std::string_view("a\tb")));
     CHECK_FALSE(p.start(std::string_view("ABC^DEF")));
     CHECK(p.empty());
     CHECK_FALSE(p.start(std::u16string_view(u"A\u00e9")));
@@ -857,4 +856,178 @@ TEST_CASE("queued paste is discarded when the outstanding stroke is rejected or 
         CHECK_FALSE(flow.working());
         CHECK(count == 1);
     }
+}
+
+TEST_CASE("multiline clipboard normalizes CRLF and never queues Enter") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::u16string_view(u"A\r\nB\rC\n\nD\tE\r\n"), PasteMode::Field));
+    CHECK(q.needs_navigation());
+    CHECK(q.needs_newline());
+    q.resolve_newlines(0x4c, false);
+    const PasteAction expected[] = {PasteAction::Character, PasteAction::NewLine,
+        PasteAction::Character, PasteAction::NewLine, PasteAction::Character,
+        PasteAction::NewLine, PasteAction::NewLine, PasteAction::Character,
+        PasteAction::Tab, PasteAction::Character};
+    for (auto action : expected) {
+        auto s = q.next();
+        REQUIRE(s);
+        CHECK(s->action == action);
+        CHECK(s->hid != 0xe4);
+        if (action == PasteAction::NewLine) CHECK(s->hid == 0x4c);
+        if (action == PasteAction::Tab) CHECK(s->hid == 0x2b);
+    }
+    CHECK(q.empty());
+    CHECK_FALSE(q.start(std::string_view("A\nB^")));
+    CHECK(q.empty());
+    REQUIRE(q.start(std::string_view("A\nB")));
+    PasteFlow flow;
+    CHECK_FALSE(flow.start(std::move(q), 0, PasteFeedback{}));
+    CHECK_FALSE(flow.working());
+}
+
+TEST_CASE("multiline clipboard resolves the physical New Line key for both keyboards") {
+    for (auto type : {KeyboardType::Terminal122, KeyboardType::Enhanced}) {
+        uint8_t id1 = 0, id2 = 0;
+        REQUIRE(keyboard_id_bytes(type, "us", id1, id2));
+        KeyboardInterface interface(12000000, type, id1, id2);
+        auto& k = interface.keyboard();
+        k.power_on();
+        drain(k);
+        uint32_t hid = 0;
+        bool shift = false;
+        REQUIRE(interface.paste_newline(hid, shift));
+        REQUIRE(interface.paste_key(hid, shift));
+        if (type == KeyboardType::Enhanced)
+            CHECK(drain(k) == Bytes{0x12, 0x5a, 0xf0, 0x12});
+        else
+            CHECK(drain(k) == Bytes{0x64});
+    }
+}
+
+TEST_CASE("navigation requires the correct accepted operator action") {
+    for (bool wrong : {false, true}) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("\tB")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.rows = 3; f.cols = 20; f.cursor = 5;
+        f.form_start = 5; f.form_end = 15; f.form_next = 25; f.form_newline = 25;
+        REQUIRE(flow.start(std::move(q), 0, f));
+        unsigned count = 0;
+        auto pos = [](uint32_t hid) -> uint8_t { return hid == 0x2b ? 0x0d : 0x32; };
+        auto inject = [&](PasteStroke) { ++count; return true; };
+        flow.advance(40, f, true, pos, inject);
+        REQUIRE(count == 1);
+        f.events++;
+        f.accepted = true;
+        f.position = 0x0d;
+        f.action = wrong ? PasteAction::Character : PasteAction::Tab;
+        f.cursor = f.form_start = 25; f.form_end = 35; f.form_next = 45;
+        flow.advance(41, f, true, pos, inject);
+        if (wrong) {
+            CHECK(flow.status() == PasteStatus::Failed);
+            CHECK(count == 1);
+        } else {
+            REQUIRE(count == 2);
+            f.events++;
+            f.position = 0x32;
+            f.shift = true; // uppercase B requires the Shift acknowledgment
+            f.action = PasteAction::Character;
+            ++f.cursor;
+            flow.advance(42, f, true, pos, inject);
+            CHECK(flow.status() == PasteStatus::Complete);
+        }
+    }
+}
+
+TEST_CASE("block clipboard keeps the starting column and leaves line commands untouched") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("aa\r\n b\n\nc")));
+    REQUIRE(q.block());
+    PasteFlow flow;
+    PasteFeedback f;
+    f.supported = f.online = f.modifiers_clear = true;
+    f.inhibited = false;
+    f.rows = 5; f.cols = 20; f.cursor = 5;
+    auto field = [&] {
+        const int row = f.cursor / f.cols, col = f.cursor % f.cols;
+        f.field_start = col >= 5 && col < 18 ? row * f.cols + 5 : -1;
+        f.field_end = f.field_start < 0 ? -1 : row * f.cols + 18;
+    };
+    field();
+    REQUIRE(flow.start(std::move(q), 0, f));
+    std::vector<int> written;
+    auto pos = [](uint32_t hid) { return uint8_t(hid); };
+    auto inject = [&](PasteStroke s) {
+        f.events++;
+        f.position = uint8_t(s.hid);
+        f.shift = s.shift;
+        f.action = s.action;
+        f.accepted = true;
+        switch (s.action) {
+        case PasteAction::Character: written.push_back(f.cursor++); break;
+        case PasteAction::Left: --f.cursor; break;
+        case PasteAction::Right: ++f.cursor; break;
+        case PasteAction::Down: f.cursor += f.cols; break;
+        default: return false;
+        }
+        field();
+        return true;
+    };
+    // Feedback is sampled by value, as in Machine::tick_paste.
+    for (uint64_t now = 40; now < 200 && flow.working(); ++now) {
+        const auto snapshot = f;
+        flow.advance(now, snapshot, true, pos, inject);
+    }
+    CHECK(flow.status() == PasteStatus::Complete);
+    CHECK(written == std::vector<int>{5, 6, 25, 26, 65});
+}
+
+TEST_CASE("block paste rejects field overflow and stops on a new host record") {
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        ClipboardPaste q;
+        REQUIRE(q.start(std::string_view("abc\nx")));
+        PasteFlow flow;
+        PasteFeedback f;
+        f.supported = f.online = f.modifiers_clear = true;
+        f.inhibited = false;
+        f.rows = 2; f.cols = 20; f.cursor = 5;
+        f.field_start = 5; f.field_end = scenario == 0 ? 7 : 15;
+        REQUIRE(flow.start(std::move(q), 0, f));
+        unsigned count = 0;
+        auto pos = [](uint32_t hid) { return uint8_t(hid); };
+        auto inject = [&](PasteStroke s) {
+            ++count;
+            f.events++; f.position = uint8_t(s.hid); f.shift = s.shift;
+            f.action = s.action; f.accepted = true; ++f.cursor;
+            return true;
+        };
+        auto snapshot = f;
+        flow.advance(40, snapshot, true, pos, inject);
+        if (scenario != 0) {
+            REQUIRE(count == 1);
+            if (scenario == 1) ++f.host_epoch;
+            else f.cursor = 0; // unexpected auto-advance
+            snapshot = f;
+            flow.advance(41, snapshot, true, pos, inject);
+        }
+        CHECK(flow.status() == PasteStatus::Failed);
+        CHECK(count == (scenario == 0 ? 0 : 1));
+    }
+}
+
+TEST_CASE("field mode remains explicit and tabs retain field navigation") {
+    ClipboardPaste q;
+    REQUIRE(q.start(std::string_view("A\nB"), PasteMode::Field));
+    CHECK_FALSE(q.block());
+    CHECK_FALSE(q.start(std::string_view("A\tB\nC")));
+    CHECK(q.empty());
+    REQUIRE(q.start(std::string_view("A\tB\nC"), PasteMode::Field));
+    CHECK_FALSE(q.block());
+    REQUIRE(q.start(std::string_view("A\tB")));
+    CHECK_FALSE(q.block());
+    REQUIRE(q.start(std::string_view("A\nB")));
+    CHECK(q.block());
 }
