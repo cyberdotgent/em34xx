@@ -618,7 +618,6 @@ TEST_CASE("tn5250 bridge: multiline navigation is confirmed without submitting a
     for (bool enhanced : {false, true}) {
         for (bool tab : {false, true}) {
             TwinaxConfig tw;
-            tw.host = TwinaxHostKind::Tn5250;
             TelnetConfig tn;
             tn.host = "ibmi.example";
             auto server = std::make_shared<ServerScript>();
@@ -783,7 +782,6 @@ TEST_CASE("field paste: CRTLIB exact-width values consume tabs and replace defau
 TEST_CASE("tn5250 bridge: block paste preserves source columns on a two-field-per-row screen") {
     for (bool enhanced : {false, true}) {
         TwinaxConfig tw;
-        tw.host = TwinaxHostKind::Tn5250;
         TelnetConfig tn;
         tn.host = "ibmi.example";
         auto server = std::make_shared<ServerScript>();
