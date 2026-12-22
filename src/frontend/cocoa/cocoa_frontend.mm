@@ -2762,7 +2762,9 @@ void CocoaFrontend::changed() {
         EMMainController* front = [self frontTerminal];
         [front releaseKeys];
         const UserDirs& dirs = *_launch->dirs;
-        KeymapFile file = mac_keymap_file();
+        KeymapFile defaults;
+        defaults.base = "mac";
+        KeymapFile file = defaults;
         std::string text, error;
         std::error_code ec;
         if (std::filesystem::exists(std::filesystem::u8path(dirs.keymap_file()), ec)) {
@@ -2770,10 +2772,11 @@ void CocoaFrontend::changed() {
                 !parse_keymap_file(text, dirs.keymap_file(), file, error)) {
                 error_alert(front.window, "The keymap file cannot be read",
                             error + "\n\nThe keymap editor starts from the default keymap.");
-                file = mac_keymap_file();
+                file = defaults;
             }
+            simplify_keymap_file(file);   // a full copy, as saved before layouts
         }
-        if (!keymap_dialog(front.window, file, mac_keymap_file())) return;
+        if (!keymap_dialog(front.window, file, defaults)) return;
         if (!write_text_file(dirs.keymap_file(),
                              keymap_file_to_toml(file, "em34xx host keymap (written by em34xx.app; "
                                                        "docs/keyboard.md).\nApplies to every profile."),

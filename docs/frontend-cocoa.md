@@ -319,11 +319,25 @@ and timers keep running meanwhile.
   seen.
 - **ROM Images**: as em34xxw's, plus files dropped on the list are
   imported; Show in Finder for the ROM folder.
-- **Keymap** and **Key Mapping**: as em34xxw's; Mac key names in the
-  capture box (Control, Option), Command is never captured. **Restore
-  Defaults** restores the **mac** map (Return Enter, fn+Return Field Exit);
-  **Use tn5250 Layout** replaces the entries with the built-in `tn5250`
-  map, after a question.
+- **Keymap** and **Key Mapping**: as em34xxw's (a Layout pop-up and your
+  changes); Mac key names in the capture box (Control, Option), Command is
+  never captured. The default layout, and the one **Restore Defaults**
+  sets, is IBM Personal Communications for Mac keyboards (`mac`: Return
+  Enter, fn+Return Field Exit).
+  Observed (2026-12-21, by hand, macOS 27.3 on arm64, debug build of the
+  `keymap-templates` branch, a separate `EM34XX_USER_DIR`):
+  - a `keymap.toml` in the earlier editors' full form (`base =
+    "positional"` and the 41 rules of `mac`) opens as the Mac layout with no
+    changes, and Cancel leaves the file as it was; choosing Unicomp PC/5250
+    changes the line under the pop-up,
+    and OK writes `base = "unicomp"` alone;
+  - Restore Defaults asks first, then shows the Mac layout with no changes,
+    and OK writes `base = "mac"` alone;
+  - a full copy with one rule edited (Shift+Escape to Attn), one removed
+    (Alt+Pause, Test) and one added (Ctrl+F1, Help) opens as the Mac layout
+    with exactly those three changes, the removed key as `positional`;
+    choosing Unicomp keeps them, and OK writes `base = "unicomp"` and the
+    three rules, the `positional` one first.
 - **Untrusted Certificate**: an alert with the certificate details and
   Stop (the default), Connect, Trust Permanently.
 - **Certificate Not Valid**: a critical alert listing every error and the
@@ -439,7 +453,7 @@ Not yet tried: any of it on macOS (written on Linux, not compiled there).
 ## Not done / known gaps
 
 - Written without a Mac, compiled by CI only, and not yet run by hand:
-  Use tn5250 Layout in the keymap editor, New Connection taking the model,
+  New Connection taking the model,
   variant and tube of the terminal in front, the profile manager after
   declined ROM images at launch, the quit request waiting for a sheet, and
   the exception guards on quitting, drawing and menu validation.
