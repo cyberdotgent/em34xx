@@ -179,7 +179,7 @@ BEGIN
     PUSHBUTTON      "Cancel", IDCANCEL, 159, 45, 54, 14
 END
 
-IDD_PROFILE DIALOGEX 0, 0, 290, 252
+IDD_PROFILE DIALOGEX 0, 0, 290, 286
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Connection Profile"
 FONT 8, "MS Shell Dlg", 400, 0, 1
@@ -195,31 +195,37 @@ BEGIN
     AUTOCHECKBOX    "Enable &mouse support", IDC_PE_MOUSE, 72, 51, 200, 10
     // One tab per session of the terminal (ModelInfo::sessions); the page
     // on it (IDD_PROFILE_SESSION) shows the selected one.
-    CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 72, 276, 54
-    GROUPBOX        "TLS", -1, 7, 130, 276, 54
-    LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 144, 260, 18
-    PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 164, 76, 14
-    GROUPBOX        "Printing", -1, 7, 188, 276, 38
-    PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 199, 202, 76, 14
-    DEFPUSHBUTTON   "Connect", IDOK, 169, 232, 54, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 229, 232, 54, 14
+    CONTROL         "", IDC_PE_SESSIONS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 72, 276, 88
+    GROUPBOX        "TLS", -1, 7, 164, 276, 54
+    LTEXT           "", IDC_PE_TLS_SUMMARY, 15, 178, 260, 18
+    PUSHBUTTON      "TLS S&ettings...", IDC_PE_TLS_SETTINGS, 199, 198, 76, 14
+    GROUPBOX        "Printing", -1, 7, 222, 276, 38
+    PUSHBUTTON      "&Printer Settings...", IDC_PE_PRINTER_SETTINGS, 199, 236, 76, 14
+    DEFPUSHBUTTON   "Connect", IDOK, 169, 266, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 229, 266, 54, 14
 END
 
 // The fields of one session, a page on the profile editor's session tabs
-// (placed in the tab's display area; coordinates relative to it).
-IDD_PROFILE_SESSION DIALOGEX 0, 0, 268, 38
+// (placed in the tab's display area; coordinates relative to it). The
+// protocol's kinds come from app/attachments.hpp; the fields it does not use
+// are hidden, and the note says what the chosen kind does (moved up over
+// the device row when the kind leaves that row out; win32_dialogs.cpp).
+IDD_PROFILE_SESSION DIALOGEX 0, 0, 268, 72
 STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8, "MS Shell Dlg", 400, 0, 1
 BEGIN
-    LTEXT           "&Host:", -1, 4, 6, 30, 8
-    EDITTEXT        IDC_PE_HOST1, 39, 4, 150, 13, ES_AUTOHSCROLL
-    LTEXT           "Port:", -1, 197, 6, 20, 8
-    EDITTEXT        IDC_PE_PORT1, 221, 4, 42, 13, ES_NUMBER
-    LTEXT           "De&vice:", -1, 4, 22, 30, 8
-    EDITTEXT        IDC_PE_DEV1, 39, 20, 80, 13, ES_AUTOHSCROLL | ES_UPPERCASE
-    LTEXT           "(optional)", -1, 125, 22, 50, 8
-    AUTOCHECKBOX    "Use TL&S", IDC_PE_TLS1, 197, 21, 66, 10
+    LTEXT           "Pr&otocol:", -1, 4, 6, 34, 8
+    COMBOBOX        IDC_PE_PROTOCOL, 39, 4, 80, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Host:", IDC_PE_HOST_LABEL, 4, 22, 30, 8
+    EDITTEXT        IDC_PE_HOST1, 39, 20, 150, 13, ES_AUTOHSCROLL
+    LTEXT           "Port:", IDC_PE_PORT_LABEL, 197, 22, 20, 8
+    EDITTEXT        IDC_PE_PORT1, 221, 20, 42, 13, ES_NUMBER
+    LTEXT           "De&vice:", IDC_PE_DEV_LABEL, 4, 38, 30, 8
+    EDITTEXT        IDC_PE_DEV1, 39, 36, 80, 13, ES_AUTOHSCROLL | ES_UPPERCASE
+    LTEXT           "(optional)", IDC_PE_DEV_HINT, 125, 38, 50, 8
+    AUTOCHECKBOX    "Use TL&S", IDC_PE_TLS1, 197, 37, 66, 10
+    LTEXT           "", IDC_PE_PROTOCOL_NOTE, 4, 52, 260, 18
 END
 
 IDD_TLS DIALOGEX 0, 0, 300, 220

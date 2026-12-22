@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Configuration of the controller side of the emulated terminal's line:
-// which host drives the Twinax line and the station addresses it serves.
+// the station addresses the controller on the Twinax line serves. Which
+// controller that is, is the attachment (app/attachments.hpp).
 // The session settings each station's host session starts from
 // (TelnetConfig: endpoint, TLS, terminal type, ...) are the telnet
 // library's (telnet/telnet_config.hpp).
@@ -14,17 +15,6 @@
 #include <vector>
 
 namespace em34xx {
-
-// Which controller-side implementation drives the emulated Twinax line.
-enum class TwinaxHostKind {
-    None,     // nothing on the line: the terminal sees no controller
-    Script,   // frames are injected from the monitor ("twinax send")
-    Tn5250,   // the workstation controller bridged to TN5250 sessions (em34xx_bridge)
-    Wsc,      // the workstation controller with a local screen, no TN5250 session
-};
-
-const char* twinax_host_kind_name(TwinaxHostKind kind);
-bool parse_twinax_host_kind(const std::string& text, TwinaxHostKind& out);
 
 // What a station address of the terminal presents to the controller.
 enum class StationType {
@@ -80,11 +70,13 @@ void apply_station_tls(TelnetConfig& cfg, const StationConfig& station);
 bool parse_station_spec(const std::string& text, StationConfig& out, std::string& error);
 
 struct TwinaxConfig {
-    TwinaxHostKind host = TwinaxHostKind::None;
     // Legacy single-station form (--station-address, twinax.station_address):
     // used only while `stations` is empty.
     unsigned station_address = 0;
     std::vector<StationConfig> stations;
+    // A controller elsewhere at the cable level (TWX1): where it listens.
+    std::string remote_host;
+    uint16_t remote_port = 0;
 
     // The configured stations, or the legacy single display station.
     std::vector<StationConfig> effective_stations() const;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config/config.hpp"
 
+#include "app/attachments.hpp"
 #include "input/keyboard_ids.hpp"
 #include "util/fingerprint.hpp"
 #include "util/strings.hpp"
@@ -18,6 +19,30 @@ bool parse_port(const std::string& text, uint16_t& out) {
     uint64_t v;
     if (!parse_uint(text, v) || v == 0 || v > 65535) return false;
     out = uint16_t(v);
+    return true;
+}
+
+// "HOST:PORT" or "[IPV6]:PORT": where a cable-level controller listens.
+bool parse_twinax_remote(const std::string& text, TwinaxConfig& twinax) {
+    const size_t colon = text.rfind(':');
+    uint16_t port = 0;
+    if (colon == std::string::npos || colon == 0 || !parse_port(text.substr(colon + 1), port)) return false;
+    std::string host = text.substr(0, colon);
+    if (host.front() == '[') {
+        if (host.size() < 3 || host.back() != ']') return false;
+        host = host.substr(1, host.size() - 2);
+    } else if (host.find(':') != std::string::npos) {
+        return false;   // an IPv6 address needs its brackets
+    }
+    twinax.remote_host = host;
+    twinax.remote_port = port;
+    return true;
+}
+
+bool parse_attachment(const std::string& text, std::string& out) {
+    const Attachment* a = find_attachment(text);
+    if (!a) return false;
+    out = a->id;
     return true;
 }
 
@@ -124,9 +149,18 @@ bool load_config_file(const std::string& path, AppConfig& cfg, std::string& erro
         get(*t, "levels", cfg.log_spec);
         get(*t, "file", cfg.log_file);
     }
+    // `attachment`, or `host` in [twinax] as before there were attachments.
+    if (get(root, "attachment", s) && !parse_attachment(s, cfg.attachment)) {
+        error = path + ": attachment must be one of " + attachment_ids();
+        return false;
+    }
     if (auto* t = root["twinax"].as_table()) {
-        if (get(*t, "host", s) && !parse_twinax_host_kind(s, cfg.twinax.host)) {
-            error = path + ": twinax.host must be none, script, tn5250 or wsc";
+        if (get(*t, "host", s) && !parse_attachment(s, cfg.attachment)) {
+            error = path + ": twinax.host must be one of " + attachment_ids();
+            return false;
+        }
+        if (get(*t, "remote", s) && !parse_twinax_remote(s, cfg.twinax)) {
+            error = path + ": twinax.remote must be HOST:PORT or [IPV6]:PORT";
             return false;
         }
         if (get(*t, "station_address", i)) cfg.twinax.station_address = unsigned(i);
@@ -280,9 +314,17 @@ Debugging:
       --log SPEC            log levels, e.g. "info" or "bus=debug,mmio=trace"
       --log-file FILE       also write log output to FILE
 
-Host link (configuration only; the TN5250 bridge is not implemented yet):
-      --twinax-host KIND    none (default), script, tn5250, wsc (controller
-                            with a local screen, no TN5250 session)
+Host link:
+      --attachment KIND     how the line reaches a host, one of
+                            @ATTACHMENTS@
+                            (default none; docs/architecture.md,
+                            "Attachments"); --twinax-host is the old name
+      --twinax-remote HOST:PORT
+                            where the controller of a cable-level
+                            attachment listens ([IPV6]:PORT for an IPv6
+                            address), e.g. --attachment twx1
+                            --twinax-remote ctl.example:9720
+                            (docs/twinax-link.md)
       --station ADDR[:TYPE[:DEVNAME]]
                             a station address the terminal answers on, 0..6;
                             TYPE display (default) or printer; repeatable,
@@ -316,6 +358,8 @@ Other:
   -h, --help                this text
   -V, --version             version
 )";
+    const size_t at = u.find("@ATTACHMENTS@");
+    u.replace(at, std::strlen("@ATTACHMENTS@"), attachment_ids());
     return u;
 }
 
@@ -437,9 +481,12 @@ bool parse_command_line(int argc, char** argv, AppConfig& cfg, std::string& erro
         }
         else if (a == "--log") { if (!need(cfg.log_spec)) return false; }
         else if (a == "--log-file") { if (!need(cfg.log_file)) return false; }
-        else if (a == "--twinax-host") {
+        else if (a == "--attachment" || a == "--twinax-host") {
             if (!need(v)) return false;
-            if (!parse_twinax_host_kind(v, cfg.twinax.host)) { error = "--twinax-host must be none, script, tn5250 or wsc"; return false; }
+            if (!parse_attachment(v, cfg.attachment)) { error = a + " must be one of " + attachment_ids(); return false; }
+        } else if (a == "--twinax-remote") {
+            if (!need(v)) return false;
+            if (!parse_twinax_remote(v, cfg.twinax)) { error = "--twinax-remote wants HOST:PORT or [IPV6]:PORT"; return false; }
         } else if (a == "--station-address") {
             if (!need(v)) return false;
             uint64_t n;
@@ -530,10 +577,10 @@ std::string config_to_toml(const AppConfig& cfg) {
         {"gdb", toml::table{{"enabled", cfg.gdb}, {"port", int64_t(cfg.gdb_port)}, {"wait", cfg.gdb_wait}}},
         {"log", toml::table{{"levels", cfg.log_spec}, {"file", cfg.log_file}}},
         {"twinax", toml::table{
-            {"host", twinax_host_kind_name(cfg.twinax.host)},
             {"station_address", int64_t(cfg.twinax.station_address)},
         }},
     };
+    root.insert("attachment", cfg.attachment);
     toml::table env;
     for (const auto& kv : cfg.tn5250.env) env.insert(kv.first, kv.second);
     if (!cfg.terminal.switches.empty()) {
@@ -555,6 +602,10 @@ std::string config_to_toml(const AppConfig& cfg) {
         {"codepage", cfg.tn5250.codepage},
         {"env", env},
     });
+    if (cfg.twinax.remote_port)
+        root["twinax"].as_table()->insert(
+            "remote", format(cfg.twinax.remote_host.find(':') != std::string::npos ? "[%s]:%u" : "%s:%u",
+                             cfg.twinax.remote_host.c_str(), cfg.twinax.remote_port));
     if (!cfg.twinax.stations.empty()) {
         toml::array stations;
         for (const StationConfig& sc : cfg.twinax.stations) {

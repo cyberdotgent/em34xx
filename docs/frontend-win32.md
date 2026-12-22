@@ -195,7 +195,8 @@ TOML, read and written by `config/profile.*`. A profile never contains a
 password.
 
 ```toml
-format = 3
+format = 3                      # 4 when a session names a protocol other
+                                # than the line's default (below)
 model = "3477-FG"               # terminal type: a model's variant (docs/models.md)
 pointing_device = "mouse"       # optional: a mouse on a 3486/3487's port ("Mouse")
 
@@ -210,6 +211,9 @@ cert_sha256 = "93:71:D2:...:31:95"   # with "fingerprint"
 min_version = "1.2"             # optional; absent = the settings' default
 
 [[session]]                     # session 1: Twinax station 0 (required)
+protocol = "tn5250"             # optional: how it reaches its host, an
+                                # attachment id; absent = the line's
+                                # default, "tn5250" or "tn3270"
 host = "pub400.com"
 port = 992
 tls = true                      # each session with or without TLS
@@ -232,8 +236,17 @@ on the 3486/3487, five on the 3489. A used session past them is an error
 can be a display or the printer is one or the other is the terminal's own
 setup; the profile does not say (`auto` stations, docs/twinax-bridge.md).
 
-A profile becomes the bridge configuration through
-`profile_connect_config()`: the TN5250 bridge on the line, one station
+Every used session has the same `protocol`, one of the kinds
+`profile_attachments()` offers for the terminal's line (docs/architecture.md,
+"Attachments"). A kind that carries the whole cable (`twx1`) is session 1's
+alone: no other session may be used, its `tls` is false, and session 1's
+host and port are the controller's ("TWX1 carries the whole cable over
+session 1's connection: clear session 2"). A profile written before there
+were protocols has none and connects as before.
+
+A profile becomes the connection configuration through
+`profile_connect_config()`. With `twx1`, the attachment and the
+controller's host and port; with the default, the TN5250 bridge on the line, one station
 per used session, `[tn5250]` from session 1 and the TLS settings, and for
 each further session a station with its own `host`/`port` when it differs,
 its own `tls` on or off and its own `tls_cert_sha256` (`StationConfig`
@@ -363,8 +376,8 @@ The editor has the terminal type (a combo box filled from
 drawn grey and reads "IBM 3477 (ROM images needed)", and choosing it names
 the missing files and offers to import them, going back to the previous
 choice when they are still missing), one tab per session of the terminal
-(Session 1 ... Session N; host, port, optional device name and **Use
-TLS**, which also swaps the session's conventional port, 23 and 992; every
+(Session 1 ... Session N; **Protocol**, host, port, optional device name and
+**Use TLS**, which also swaps the session's conventional port, 23 and 992; every
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
 that it can be cleared), the
@@ -372,7 +385,23 @@ CRT type and scan lines, **Printer Settings...** in its own Printing group
 for the selected session when it can be the printer (the listing paper and
 the host fonts, docs/output-tray.md "Fonts"; the LaserJet faces' rows are
 hidden on a unit without a LaserJet and the dialog shrinks), and **TLS
-Settings...** in the TLS group for the sessions that use TLS:
+Settings...** in the TLS group for the sessions that use TLS.
+
+**Protocol** lists the attachment kinds for the terminal's line
+(`profile_attachments()`: TN5250 and TWX1 on a 5250, TN3270 on a 3270),
+the line's default first. Choosing one on any tab sets it for every session,
+since one cable carries one kind. The page shows only the fields the kind
+uses (TWX1: host and port, no device name or TLS), and a note under them
+says what it does. With TWX1 the other tabs stay, their fields disabled,
+and the note says that the session goes over session 1's connection;
+choosing TN5250 again sets the sessions up one by one. A terminal type of
+the other line puts the profile back on that line's default.
+
+Validated by hand on Windows 11 (December 2026, MSVC build): TWX1 chosen in
+the drop-down, its note shown in full on session 1 and the carried-session
+note on session 2.
+
+The TLS Settings choices:
 
 - *Verify normally*: the Windows certificate store and the host name.
 - *Accept all certificates* (insecure).

@@ -716,6 +716,13 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* page = new QWidget(sessions);
     auto* sg = new QGridLayout(page);
     sg->setContentsMargins(0, 0, 0, 0);
+    // How the session reaches its host (app/attachments.hpp): the kinds
+    // the terminal's line has, and only the fields the chosen one uses.
+    auto* protocol = new QComboBox(page);
+    auto* protocol_label = plain_label(QStringLiteral("Pr&otocol:"), page);
+    protocol_label->setBuddy(protocol);
+    auto* protocol_note = plain_label(page);
+    protocol_note->setWordWrap(true);
     auto* host = new QLineEdit(page);
     host->setMinimumWidth(220);
     auto* port = new QLineEdit(page);
@@ -730,13 +737,16 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     host_label->setBuddy(host);
     port_label->setBuddy(port);
     dev_label->setBuddy(dev);
-    sg->addWidget(host_label, 0, 0);
-    sg->addWidget(host, 0, 1);
-    sg->addWidget(port_label, 0, 2);
-    sg->addWidget(port, 0, 3);
-    sg->addWidget(dev_label, 1, 0);
-    sg->addWidget(dev, 1, 1);
-    sg->addWidget(use_tls, 1, 2, 1, 2);
+    sg->addWidget(protocol_label, 0, 0);
+    sg->addWidget(protocol, 0, 1);
+    sg->addWidget(protocol_note, 1, 0, 1, 4);
+    sg->addWidget(host_label, 2, 0);
+    sg->addWidget(host, 2, 1);
+    sg->addWidget(port_label, 2, 2);
+    sg->addWidget(port, 2, 3);
+    sg->addWidget(dev_label, 3, 0);
+    sg->addWidget(dev, 3, 1);
+    sg->addWidget(use_tls, 3, 2, 1, 2);
     sv->addWidget(page);
     layout->addWidget(sessions);
 
@@ -752,27 +762,56 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
 
     size_t session = 0;     // the session the fields show (its tab)
     bool showing = false;   // filling the fields or the tabs, not the user
+    std::vector<const Attachment*> kinds;   // the drop-down's entries
+    // The kinds the terminal's line has into the drop-down.
+    auto fill_protocols = [&] {
+        showing = true;
+        p.fit_attachment();
+        kinds = profile_attachments(p.line());
+        protocol->clear();
+        for (const Attachment* a : kinds) protocol->addItem(qs(a->label));
+        showing = false;
+    };
     // Session `session` into the fields.
     auto show_session = [&] {
         showing = true;
         const ProfileSession& ps = p.session(session);
+        const Attachment* kind = p.attachment();
+        const bool carried = p.session_carried(session);
+        for (size_t k = 0; k < kinds.size(); ++k)
+            if (kinds[k] == kind) protocol->setCurrentIndex(int(k));
+        protocol_note->setText(qs(p.protocol_note(session)));
+        protocol_note->setVisible(!protocol_note->text().isEmpty());
         host->setText(qs(ps.host));
-        port->setText(qs(ps.used() || session == 0 ? std::to_string(ps.port) : std::string()));
+        port->setText(qs(ps.used() || (session == 0 && ps.port) ? std::to_string(ps.port) : std::string()));
         dev->setText(qs(ps.device_name));
         use_tls->setChecked(ps.tls);
-        host->setPlaceholderText(session > 0 ? QStringLiteral("optional") : QString());
+        host->setPlaceholderText(carried ? QString() : session > 0 ? QStringLiteral("optional") : QString());
+        for (QWidget* w : {static_cast<QWidget*>(host), static_cast<QWidget*>(host_label)})
+            w->setEnabled(!carried && kind && kind->uses(kFieldHost));
+        for (QWidget* w : {static_cast<QWidget*>(port), static_cast<QWidget*>(port_label)})
+            w->setEnabled(!carried && kind && kind->uses(kFieldPort));
+        for (QWidget* w : {static_cast<QWidget*>(dev), static_cast<QWidget*>(dev_label)})
+            w->setVisible(kind && kind->uses(kFieldDeviceName));
+        dev->setEnabled(!carried);
+        use_tls->setVisible(kind && kind->uses(kFieldTls));
+        use_tls->setEnabled(!carried);
         showing = false;
     };
     // The fields into session `session`; false (with a message unless
     // quiet) when the port is invalid.
     auto store_session = [&](bool quiet) {
+        if (p.session_carried(session)) return true;   // nothing to enter there
+        const Attachment* kind = p.attachment();
         ProfileSession ss = p.session(session);
         ss.host = trim(us(host->text()));
         ss.device_name = trim(us(dev->text()));
-        ss.tls = use_tls->isChecked();
+        ss.tls = use_tls->isChecked() && kind && kind->uses(kFieldTls);
+        if (kind) ss.protocol = kind->id;
         const std::string pt = trim(us(port->text()));
         uint64_t v = 0;
-        if (pt.empty()) v = ss.tls ? 992 : 23;
+        if (pt.empty() && kind && (ss.tls ? kind->tls_port : kind->port)) v = ss.tls ? kind->tls_port : kind->port;
+        else if (pt.empty() && !ss.used()) v = 0;
         else if (!parse_uint(pt, v) || v == 0 || v > 65535) {
             if (!quiet) error_box(self, format("Session %zu: the port must be a number from 1 to 65535.", session + 1));
             return false;
@@ -783,6 +822,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     };
     // The tabs follow the terminal's sessions.
     auto fill_sessions = [&] {
+        fill_protocols();
         showing = true;
         while (tabs->count() > 0) tabs->removeTab(tabs->count() - 1);
         const size_t n = p.session_slots();
@@ -841,9 +881,26 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     QObject::connect(use_tls, &QCheckBox::toggled, self, [&](bool on) {
         if (showing) return;
         // The session's conventional port changes along with TLS.
+        const Attachment* kind = p.attachment();
         const std::string pt = trim(us(port->text()));
-        if (pt == (on ? "23" : "992")) port->setText(on ? QStringLiteral("992") : QStringLiteral("23"));
+        if (kind && pt == std::to_string(on ? kind->port : kind->tls_port))
+            port->setText(qs(std::to_string(on ? kind->tls_port : kind->port)));
         update_tls();
+    });
+    // A protocol for every session at once: the sessions of one cable share
+    // it, and a kind for the whole cable leaves only session 1.
+    QObject::connect(protocol, qOverload<int>(&QComboBox::currentIndexChanged), self, [&](int sel) {
+        if (showing || sel < 0 || size_t(sel) >= kinds.size()) return;
+        store_session(true);
+        const Attachment* before = p.attachment();
+        p.set_attachment(*kinds[size_t(sel)]);
+        // The conventional port of the kind left behind becomes the new one's.
+        ProfileSession& s1 = p.session(0);
+        if (before && s1.port == before->port) s1.port = kinds[size_t(sel)]->port;
+        if (kinds[size_t(sel)]->scope == AttachmentScope::Cable) session = 0;
+        fill_sessions();
+        update_tls();
+        update_printer();
     });
     QObject::connect(host, &QLineEdit::textEdited, self, [&] { update_tls(); });
     QObject::connect(tls_button, &QPushButton::clicked, self, [&] {

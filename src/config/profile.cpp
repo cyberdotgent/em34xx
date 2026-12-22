@@ -55,6 +55,46 @@ SessionKind Profile::session_kind(size_t i) const {
     return m && i < m->info().sessions.size() ? m->info().sessions[i] : SessionKind::Display;
 }
 
+LineKind Profile::line() const {
+    const Model* m = find_model(model);
+    return m ? m->info().line : LineKind::Twinax;
+}
+
+const Attachment* Profile::session_attachment(size_t i) const {
+    const std::string& id = session(i).protocol;
+    return id.empty() ? &default_attachment(line()) : find_attachment(id);
+}
+
+void Profile::set_attachment(const Attachment& a) {
+    for (size_t i = 0; i < sessions.size(); ++i) {
+        ProfileSession& s = sessions[i];
+        s.protocol = a.id;
+        if (!a.uses(kFieldTls)) s.tls = false;
+        if (a.scope == AttachmentScope::Cable && i > 0) s.host.clear();
+    }
+}
+
+void Profile::fit_attachment() {
+    const Attachment* a = attachment();
+    if (!a || !a->in_profiles || a->line != line()) set_attachment(default_attachment(line()));
+}
+
+bool Profile::session_carried(size_t i) const {
+    const Attachment* a = attachment();
+    return i > 0 && a && a->scope == AttachmentScope::Cable;
+}
+
+std::string Profile::protocol_note(size_t i) const {
+    const Attachment* a = attachment();
+    if (!a) return {};
+    if (session_carried(i))
+        return format("Session %zu goes over session 1's %s connection: the controller at the other end "
+                      "decides what it shows. Choose another protocol on any session to set the sessions up one "
+                      "by one.",
+                      i + 1, a->label);
+    return a->note;
+}
+
 bool Profile::any_tls() const {
     for (const ProfileSession& s : sessions)
         if (s.used() && s.tls) return true;
@@ -72,6 +112,21 @@ std::string Profile::validate() const {
         if (!pointer.empty()) return pointer;
     }
     if (sessions.empty() || !sessions[0].used()) return "session 1 needs a host name";
+    // One protocol for every used session; a kind for the whole cable is
+    // session 1's alone.
+    const Attachment* kind = attachment();
+    if (!kind || !kind->in_profiles) return format("session 1: unknown protocol '%s'", sessions[0].protocol.c_str());
+    if (kind->line != line())
+        return format("session 1: %s is not for %s terminals", kind->label, line_kind_name(line()));
+    for (size_t i = 1; i < sessions.size(); ++i) {
+        if (!sessions[i].used()) continue;
+        const Attachment* other = session_attachment(i);
+        if (kind->scope == AttachmentScope::Cable)
+            return format("%s carries the whole cable over session 1's connection: clear session %zu", kind->label,
+                          i + 1);
+        if (other != kind)
+            return format("session %zu: every session uses the same protocol (%s, as session 1)", i + 1, kind->label);
+    }
     if (sessions.size() > kMaxSessions) return format("at most %zu sessions", kMaxSessions);
     if (m)
         for (size_t i = m->info().sessions.size(); i < sessions.size(); ++i)
@@ -90,6 +145,7 @@ std::string Profile::validate() const {
         }
         if (s.host.find_first_of(" \t\r\n") != std::string::npos) return which + ": the host name contains blanks";
         if (s.port == 0) return which + ": the port must be 1..65535";
+        if (s.tls && !kind->uses(kFieldTls)) return which + format(": %s has no TLS", kind->label);
         if (s.device_name.size() > 10) return which + ": the device name is longer than 10 characters";
         Sha256Digest d;
         if (!s.cert_sha256.empty() && !parse_sha256_fingerprint(s.cert_sha256, d))
@@ -139,7 +195,8 @@ bool Profile::operator==(const Profile& other) const {
     for (size_t i = 0; i < std::max(sessions.size(), o.sessions.size()); ++i) {
         const ProfileSession &a = session(i), &b = o.session(i);
         if (a.host != b.host || a.port != b.port || a.tls != b.tls || a.device_name != b.device_name ||
-            a.cert_sha256 != b.cert_sha256 || a.printer != b.printer)
+            a.cert_sha256 != b.cert_sha256 || a.printer != b.printer ||
+            session_attachment(i) != o.session_attachment(i))
             return false;
     }
     return true;
@@ -234,6 +291,7 @@ bool parse_profile(const std::string& text, const std::string& origin, Profile& 
             }
             ProfileSession& s = p.session(i++);
             s.tls = tls_default;
+            if (auto v = (*t)["protocol"].value<std::string>()) s.protocol = to_lower(trim(*v));
             if (auto v = (*t)["host"].value<std::string>()) s.host = trim(*v);
             if (auto v = (*t)["tls"].value<bool>()) s.tls = *v;
             if (auto v = (*t)["port"].value<int64_t>()) {
@@ -272,6 +330,7 @@ std::string profile_to_toml(const Profile& profile) {
     for (size_t i = 0; i < p.sessions.size(); ++i)
         if (p.sessions[i].used()) count = i + 1;
     toml::array sessions;
+    bool other_protocol = false;   // one an older em34xx would take for the default
     for (size_t i = 0; i < count; ++i) {
         const ProfileSession& s = p.session(i);
         if (i > 0 && !s.used()) {
@@ -279,6 +338,10 @@ std::string profile_to_toml(const Profile& profile) {
             continue;
         }
         toml::table t{{"host", s.host}, {"port", int64_t(s.port)}, {"tls", s.tls}};
+        if (!s.protocol.empty()) {
+            t.insert("protocol", s.protocol);
+            other_protocol = other_protocol || p.session_attachment(i) != &default_attachment(p.line());
+        }
         if (!s.device_name.empty()) t.insert("device_name", s.device_name);
         if (!s.cert_sha256.empty()) t.insert("cert_sha256", s.cert_sha256);
         if (!s.printer.is_default()) {
@@ -291,7 +354,7 @@ std::string profile_to_toml(const Profile& profile) {
         }
         sessions.push_back(std::move(t));
     }
-    toml::table root{{"format", int64_t(Profile::kFormat)},
+    toml::table root{{"format", int64_t(other_protocol ? Profile::kFormat : 3)},
                      {"model", p.variant.empty() ? p.model : p.variant},
                      {"display", display},
                      {"tls", tls},
@@ -318,7 +381,14 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
     if (!error.empty()) return false;
     out = base;
     const ProfileSession& s1 = p.session(0);
-    out.twinax.host = TwinaxHostKind::Tn5250;
+    const Attachment& kind = *p.attachment();   // validate() checked it
+    out.attachment = kind.id;
+    if (kind.scope == AttachmentScope::Cable) {
+        // The controller at the other end drives every station address.
+        out.twinax.remote_host = s1.host;
+        out.twinax.remote_port = s1.port;
+        return true;
+    }
     out.twinax.stations.clear();
     TelnetConfig& tn = out.tn5250;
     tn.host = s1.host;
