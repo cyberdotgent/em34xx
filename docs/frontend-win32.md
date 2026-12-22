@@ -397,9 +397,9 @@ and the note says that the session goes over session 1's connection;
 choosing TN5250 again sets the sessions up one by one. A terminal type of
 the other line puts the profile back on that line's default.
 
-Untested: em34xxw's Protocol drop-down builds in CI but has not been
-tried by hand. The same control was validated by hand in em34xx-qt and
-the Cocoa app (docs/frontend-qt.md, docs/frontend-cocoa.md).
+Validated by hand on Windows 11 (December 2026, MSVC build): TWX1 chosen in
+the drop-down, its note shown in full on session 1 and the carried-session
+note on session 2.
 
 The TLS Settings choices:
 
