@@ -208,7 +208,8 @@ END
 // The fields of one session, a page on the profile editor's session tabs
 // (placed in the tab's display area; coordinates relative to it). The
 // protocol's kinds come from app/attachments.hpp; the fields it does not use
-// are hidden, and the note says what the chosen kind does.
+// are hidden, and the note says what the chosen kind does (moved up over
+// the device row when the kind leaves that row out; win32_dialogs.cpp).
 IDD_PROFILE_SESSION DIALOGEX 0, 0, 268, 72
 STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
