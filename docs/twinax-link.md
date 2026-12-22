@@ -227,6 +227,14 @@ for about 288,000 exchanges [obs, 21 December]. (A screenshot taken while
 its BMP file was still being written shows only the bottom rows, because
 BMP stores those first. That briefly looked like missing text.)
 
+On a later version of the Local Testing Harness, without that change, the same happens. Its machine
+time follows the host clock, and the card runs on a clock of its own with
+a 50 ms tick. The terminal starts over by itself 15.1 s after the last
+patch block, the 2661 takes the patched path (`09 09 02`), and Sign On is
+drawn in full [obs, 21 December]. The polls now
+come about 5 ms apart, and about one a second is answered busy. The 2661
+takes such an answer and polls again; it logged nothing about them.
+
 ### Poll status bit 0 after the patch [obs, 3487 firmware 54g0010]
 
 After the download, the terminal's answers to the `70` probes flip the
