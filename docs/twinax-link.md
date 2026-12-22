@@ -216,6 +216,17 @@ session request with status 01 and writes Sign On (system S1000001,
 DSP02), frame for frame as on 8 December [obs, 21 December]. In the app
 that is Reboot (Power Cycle) once the download is over.
 
+The gap can also come from the controller's side. The 2661's tick in the Local Testing Harness is
+counted in machine steps, so a fast host shortens its poll gaps. A
+change to the Local Testing Harness under test (not merged) holds each tick to at least 50 ms
+of host time for 20 s after a long write (256 frames or more) to a linked
+station. With it, the terminal starts over 17.7 s after the last patch
+block, and the 2661 writes Sign On frame for frame as in the power-cycle
+run. The screen shows the full panel with the cursor at 6/53, and it held
+for about 288,000 exchanges [obs, 21 December]. (A screenshot taken while
+its BMP file was still being written shows only the bottom rows, because
+BMP stores those first. That briefly looked like missing text.)
+
 ### Poll status bit 0 after the patch [obs, 3487 firmware 54g0010]
 
 After the download, the terminal's answers to the `70` probes flip the
