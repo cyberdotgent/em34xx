@@ -22,14 +22,16 @@ still a hypothesis for each model is in `docs/bringup-*.md`;
 
 Windows builds (`em34xxw.exe`, Windows 7 and later) and macOS builds
 (`em34xx.app`, macOS 11 and later, Apple silicon and Intel) are on the
-[releases page](https://github.com/cyberdotgent/em34xx/releases).
+[releases page](https://github.com/cyberdotgent/em34xx/releases). On Linux
+and FreeBSD, build em34xx-qt, the Qt 6 GUI, from source (see
+[Building](#building)).
 
 ## ROMs
 
 ROM images are not included. Dump them from your own terminal. On first
-start, em34xxw or em34xx.app asks for them and checks them by SHA-256; the
-expected files are listed in [roms/ROMS.md](roms/ROMS.md). The emulator
-contains no code or data from the ROMs.
+start, em34xxw, em34xx.app or em34xx-qt asks for them and checks them by
+SHA-256; the expected files are listed in [roms/ROMS.md](roms/ROMS.md). The
+emulator contains no code or data from the ROMs.
 
 ## Using em34xxw
 
@@ -115,6 +117,7 @@ Programs:
 | --- | --- |
 | `em34xxw` | the Windows GUI |
 | `em34xx.app` | the macOS GUI |
+| `em34xx-qt` | the Linux and FreeBSD GUI (Qt 6) |
 | `em34xx` | SDL3 window with a debug monitor and GDB stub |
 | `em34xx-headless` | the same without a window |
 | `tn5250-probe` | stand-alone TN5250 client for testing |
