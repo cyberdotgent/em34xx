@@ -57,7 +57,7 @@ lookup, connecting (and retrying once a second while the controller is
 away) and sending. The emulation thread takes whole messages from a queue
 and leaves its answers in another, so a controller that is down, slow or
 unreachable never holds up the terminal. The one wait it keeps is the
-3 ms for the controller's next message after a command or a write (below,
+up to 20 ms for the controller's next message after a command or a write (below,
 "Busy seen by the next poll"), a wait on that queue.
 
 ## The other end: a simulator or a gateway
@@ -155,7 +155,11 @@ What the real controller needed from the model:
   command and expects "busy" until the terminal is done. Between two TCP
   messages the terminal used to run on for milliseconds of its own time and
   looked idle too soon, so after answering a command or a write the remote
-  host now waits up to 3 ms for the controller's next message.
+  host waits for the controller's next message, up to 20 ms; the wait ends
+  when the message is there. It was 3 ms at first. With IBM's 5362 code in
+  SIM/36 on a loaded PC the poll after an Activate Write came 4.5 to 12.5 ms
+  later, found the terminal not busy, and the controller sent the write
+  again, which the terminal rejects [observed].
 
 ## A 2661 that skips the patch download (21 December run)
 

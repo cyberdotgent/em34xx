@@ -22,7 +22,10 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr auto kFollowupWait = std::chrono::milliseconds(3);
+// How long the terminal stands still for the controller's next message after
+// a command or a write. On a loaded PC that took up to 12.5 ms [observed];
+// the wait ends as soon as the message is there.
+constexpr auto kFollowupWait = std::chrono::milliseconds(20);
 constexpr auto kRetry = std::chrono::seconds(1);
 constexpr int kConnectTimeoutMs = 3000;
 constexpr int kRecvSliceMs = 100;   // how often the I/O thread looks at stop_
