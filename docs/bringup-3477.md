@@ -711,7 +711,9 @@ after one that had left nulls on the screen).
 ### Poll response
 
 Status byte: bit 7 busy, bit 6 line parity error, bit 5 toggles on every
-response (the self-test checks this), bits 4-1 from descriptor `+C`, bit 0
+response in loop-back (the self-test checks this) and stays clear on the
+line [hypothesis; docs/twinax-link.md, "What the real controller needed
+from the model"], bits 4-1 from descriptor `+C`, bit 0
 response level. Busy = the busy latch or any unacknowledged request bit of
 the channel (this makes the self-test's second poll read busy, observed
 requirement). A poll with bit 6 (`40`) resets the line parity error first.
