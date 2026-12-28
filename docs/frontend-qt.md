@@ -182,7 +182,9 @@ terminal types in em34xxw's order, 3270 before 5250 and monochrome before
 colour within each, each naming its protocol, "IBM 3483-V (3270,
 colour)"; a model without its ROM images is grey and says so; one tab per
 session of the selected terminal over one set of fields, and the tabs
-follow the terminal type), TLS Settings (Fetch on a
+follow the terminal type; **Protocol** above the tabs, as
+em34xxw's, docs/frontend-win32.md "The profile editor"), with the session's own TLS
+Settings and Printer Settings buttons under its fields, TLS Settings (Fetch on a
 worker thread; the dialog may close first), Printer Settings (the selected
 session's paper and fonts, docs/output-tray.md "Fonts"), the name prompt, Untrusted
 Certificate (Stop is the default), Certificate Not Valid (Cancel is the
@@ -202,6 +204,10 @@ message says the connection was refused; read, not run: no test waits the
 ten minutes). em34xxw's queue has the same
 structure and still records such a late Trust Permanently in the profile
 (read, not run).
+
+Protocol above the session tabs was validated by hand by the maintainer on
+WSLg (2026-12-28). The TLS Settings and Printer Settings buttons moved onto
+the session tab after that; the GUI test covers them, not yet a hand check.
 
 **File association**: Settings > "Open .em34xx files with em34xx-qt..."
 asks first, then writes, for the user only, the file type

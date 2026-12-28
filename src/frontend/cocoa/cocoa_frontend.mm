@@ -203,12 +203,10 @@ std::string foreign_profile_details(const std::string& path, const Profile& p) {
         const ProfileSession& ps = p.sessions[i];
         if (!ps.used()) continue;
         text += format("\nSession %u: %s:%u - ", unsigned(i + 1), printable(ps.host).c_str(), unsigned(ps.port));
-        const std::string pin = !ps.cert_sha256.empty()                      ? ps.cert_sha256
-                                : p.tls_mode == ProfileTlsMode::Fingerprint ? p.tls_cert_sha256
-                                                                            : std::string();
         if (!ps.tls) text += "TLS off (plain telnet, not encrypted)";
-        else if (p.tls_mode == ProfileTlsMode::AcceptAll) text += "TLS, certificate NOT VERIFIED";
-        else if (!pin.empty()) text += "TLS, only the certificate with SHA-256 " + printable(pin);
+        else if (ps.tls_mode == ProfileTlsMode::AcceptAll) text += "TLS, certificate NOT VERIFIED";
+        else if (ps.tls_mode == ProfileTlsMode::Fingerprint)
+            text += "TLS, only the certificate with SHA-256 " + printable(ps.cert_sha256);
         else text += "TLS, verified";
     }
     text += "\n\nA profile from someone else can connect you to a system that imitates your sign-on screen, and "
@@ -1305,12 +1303,13 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
     return _app->host_link().bridging();
 }
 
-- (std::string)tlsStateText:(const TwinaxSessionStatus*)s {
-    if (_cur.p.tls_mode == ProfileTlsMode::AcceptAll) return "TLS, certificate not verified";
+- (std::string)tlsStateText:(unsigned)i status:(const TwinaxSessionStatus*)s {
+    const ProfileTlsMode mode = _cur.p.session(i).tls_mode;
+    if (mode == ProfileTlsMode::AcceptAll) return "TLS, certificate not verified";
     if (!s || !s->connected) return "TLS";
     if (s->address < Profile::kMaxSessions && _cur.overridden[s->address])
         return "TLS, certificate NOT VALID (accepted for this connection)";
-    switch (_cur.p.tls_mode) {
+    switch (mode) {
     case ProfileTlsMode::System: return _cur.accepted_once ? "TLS, certificate accepted once" : "TLS, verified";
     case ProfileTlsMode::AcceptAll: break;
     case ProfileTlsMode::Fingerprint:
@@ -1332,7 +1331,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         if (x.address == i) s = &x;
     }
     const bool tls = s ? s->tls : ps.tls;
-    ind.lock = !tls ? Lock::Open : _cur.p.tls_mode == ProfileTlsMode::AcceptAll ? Lock::ClosedDim : Lock::Closed;
+    ind.lock = !tls ? Lock::Open : ps.tls_mode == ProfileTlsMode::AcceptAll ? Lock::ClosedDim : Lock::Closed;
     std::string state;
     if (_showingTrust && _trustStation == i) {
         ind.orb = Orb::Orange;
@@ -1354,7 +1353,7 @@ static NSToolbarItemIdentifier const kTbTermKeys = @"termkeys";
         state = s->state.empty() ? "connecting" : s->state;
     }
     const std::string peer = s && !s->peer.empty() ? s->peer : format("%s:%u", ps.host.c_str(), unsigned(ps.port));
-    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? [self tlsStateText:s] : "TLS off (plain telnet)");
+    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? [self tlsStateText:i status:s] : "TLS off (plain telnet)");
     return ind;
 }
 

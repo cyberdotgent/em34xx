@@ -476,13 +476,13 @@ TEST_CASE("twinax engine: the two channels are independent") {
     CHECK(four.eng->channels() == 4);
 }
 
-TEST_CASE("twinax engine: toggle, response level and busy from pending events") {
+TEST_CASE("twinax engine: response level and busy from pending events; bit 5 stays clear on the line") {
     Rig r;
     r.desc(0, 0x0C, 0x00);
     const uint8_t a = r.send(poll(2))[0].data;
     // The previous response's event is still pending: busy.
     const uint8_t b = r.send(poll(2))[0].data;
-    CHECK(((a ^ b) & 0x20) != 0);
+    CHECK(((a | b) & 0x20) == 0);
     CHECK((a & 0x80) == 0);
     CHECK((b & 0x80) != 0);
     r.req = 0;
@@ -490,10 +490,27 @@ TEST_CASE("twinax engine: toggle, response level and busy from pending events") 
     r.eng->write_control(0, 0x10);
     const uint8_t c = r.send(poll(2))[0].data;
     CHECK(((b ^ c) & 0x01) != 0);
-    CHECK(((b ^ c) & 0x20) != 0);
+    CHECK((c & 0x20) == 0);
     r.req = 0;
     const uint8_t d = r.send(poll(2))[0].data;
     CHECK(((c ^ d) & 0x01) == 0);
+}
+
+TEST_CASE("twinax engine: poll status bit 5 alternates in loop-back") {
+    // The firmware's loop-back self-test needs it to; on the line it stays
+    // clear (docs/twinax-link.md).
+    Rig r;
+    r.desc(0, 0x0C, 0x00);
+    r.eng->set_wrap(true);
+    uint8_t seen[4];
+    for (uint8_t& s : seen) {
+        r.req = 0;
+        r.eng->inject(poll(2), false);
+        s = r.eng->loopback_latch();
+    }
+    CHECK(((seen[0] ^ seen[1]) & 0x20) != 0);
+    CHECK(((seen[1] ^ seen[2]) & 0x20) != 0);
+    CHECK(((seen[2] ^ seen[3]) & 0x20) != 0);
 }
 
 TEST_CASE("twinax engine: host line timing follows the CPU clock") {

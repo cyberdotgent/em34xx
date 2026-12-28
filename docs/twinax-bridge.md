@@ -427,9 +427,10 @@ and device name.
 ### How it is wired
 
 `wsc::Tn5250Bridge` (src/host/twinax/wsc/tn5250_bridge.hpp, library
-`em34xx_bridge`) is the `TwinaxHost`. `make_twinax_host()` validates the
-configuration and calls the factory `main()` hands it, so the core library
-does not depend on the TN5250 client. The bridge holds the
+`em34xx_bridge`) is the `TwinaxHost`. The `tn5250` attachment's factory
+(`src/app/attachments.cpp`, docs/architecture.md "Attachments") validates
+the configuration and builds it, so the core library does not depend on the
+TN5250 client. The bridge holds the
 `LinkScheduler`, a `Station` per configured address, and:
 
 - per **display** station, a `DisplayStationPort` that owns a

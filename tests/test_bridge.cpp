@@ -202,7 +202,6 @@ std::string row_text(const FakeStation& f, unsigned row, unsigned col, size_t n)
 
 TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the host") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "EM34XXA", ""},
                    StationConfig{1, StationType::Printer, "EM34XXP", ""}};
     TelnetConfig tn;
@@ -367,7 +366,6 @@ TEST_CASE("tn5250 bridge: sign-on screen to the station, keystrokes back to the 
 
 TEST_CASE("tn5250 bridge: a reset ends the session the terminal was using, and only that") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}};
     TelnetConfig tn;
     tn.host = "ibmi.example";
@@ -415,7 +413,6 @@ TEST_CASE("tn5250 bridge: a reset ends the session the terminal was using, and o
 
 TEST_CASE("tn5250 bridge: a click on a 3486/3487 moves the text cursor, a double click is Enter") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "EM34XXA", ""}};
     TelnetConfig tn;
     tn.host = "ibmi.example";
@@ -509,32 +506,8 @@ TEST_CASE("tn5250 bridge: per-station session settings") {
     CHECK(tw.validate().find("tls_cert_sha256") != std::string::npos);
 }
 
-TEST_CASE("tn5250 bridge: make_twinax_host uses the bridge factory") {
-    TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
-    TelnetConfig tn;
-    tn.host = "ibmi.example";
-    std::string err;
-    bool called = false;
-    auto h = make_twinax_host(tw, tn, err, [&](const TwinaxConfig& t, const TelnetConfig& c, std::string& e) {
-        called = true;
-        BridgeOptions o;
-        o.transport = [](const StationConfig&, std::string& why) -> std::unique_ptr<em34xx::telnet::Transport> {
-            why = "no network in this test";
-            return nullptr;
-        };
-        o.reconnect = false;
-        return make_tn5250_bridge(t, c, o, e);
-    });
-    REQUIRE(h);
-    CHECK(called);
-    CHECK(dynamic_cast<Tn5250Bridge*>(h.get()) != nullptr);
-    CHECK(h->describe().find("station 0 display: cable unplugged") != std::string::npos);
-}
-
 TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the host") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
@@ -587,7 +560,6 @@ TEST_CASE("tn5250 bridge: typing on the 122-key keyboard echoes and reaches the 
 
 TEST_CASE("tn5250 bridge: adaptive paste confirms repeated characters through actual field processing") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
@@ -646,7 +618,6 @@ TEST_CASE("tn5250 bridge: multiline navigation is confirmed without submitting a
     for (bool enhanced : {false, true}) {
         for (bool tab : {false, true}) {
             TwinaxConfig tw;
-            tw.host = TwinaxHostKind::Tn5250;
             TelnetConfig tn;
             tn.host = "ibmi.example";
             auto server = std::make_shared<ServerScript>();
@@ -811,7 +782,6 @@ TEST_CASE("field paste: CRTLIB exact-width values consume tabs and replace defau
 TEST_CASE("tn5250 bridge: block paste preserves source columns on a two-field-per-row screen") {
     for (bool enhanced : {false, true}) {
         TwinaxConfig tw;
-        tw.host = TwinaxHostKind::Tn5250;
         TelnetConfig tn;
         tn.host = "ibmi.example";
         auto server = std::make_shared<ServerScript>();
@@ -895,7 +865,6 @@ TEST_CASE("tn5250 bridge: block paste preserves source columns on a two-field-pe
 
 TEST_CASE("tn5250 bridge: the first paint of a long run arrives whole by Activate Write") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     TelnetConfig tn;
     tn.host = "ibmi.example";
     auto server = std::make_shared<ServerScript>();
@@ -929,7 +898,6 @@ TEST_CASE("tn5250 bridge: the first paint of a long run arrives whole by Activat
 
 TEST_CASE("tn5250 bridge: session status for a status bar") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "", ""}};
     TelnetConfig tn;
     tn.host = "status.example";
@@ -968,7 +936,6 @@ TEST_CASE("tn5250 bridge: an auto station is what its device reports") {
     for (const bool printer : {true, false}) {
         CAPTURE(printer);
         TwinaxConfig tw;
-        tw.host = TwinaxHostKind::Tn5250;
         tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Auto, "", ""}};
         TelnetConfig tn;
         tn.host = "ibmi.example";
@@ -1068,7 +1035,6 @@ size_t print_completes(const Bytes& sent) {
 
 TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledges what is printed") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
     TelnetConfig tn;
     tn.host = "ibmi.example";
@@ -1131,7 +1097,6 @@ TEST_CASE("tn5250 bridge: a printer session prints a spooled file and acknowledg
 
 TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host told") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
     TelnetConfig tn;
     tn.host = "ibmi.example";
@@ -1202,7 +1167,6 @@ TEST_CASE("tn5250 bridge: a printer that rejects the SCS is cleared and the host
 
 TEST_CASE("tn5250 bridge: a printer session the host refuses fails with its code") {
     TwinaxConfig tw;
-    tw.host = TwinaxHostKind::Tn5250;
     tw.stations = {StationConfig{0, StationType::Display, "", ""}, StationConfig{1, StationType::Printer, "EM34XXP", ""}};
     TelnetConfig tn;
     tn.host = "ibmi.example";
@@ -1247,7 +1211,6 @@ struct PrinterBench {
     std::unique_ptr<FakeStation> p;
 
     PrinterBench() {
-        tw.host = TwinaxHostKind::Tn5250;
         tw.stations = {StationConfig{0, StationType::Display, "", ""},
                        StationConfig{1, StationType::Printer, "EM34XXP", ""}};
         TelnetConfig tn;

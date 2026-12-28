@@ -115,12 +115,16 @@
 #define IDC_PE_DEV1             2083
 #define IDC_PE_TLS1             2087
 #define IDC_PE_TLS_SETTINGS     2088
-#define IDC_PE_TLS_SUMMARY      2089
 #define IDC_PE_SUBTYPE          2091
 #define IDC_PE_CRT              2092
 #define IDC_PE_SESSIONS         2093
 #define IDC_PE_PRINTER_SETTINGS 2094
 #define IDC_PE_MOUSE            2095
+#define IDC_PE_PROTOCOL         2096
+#define IDC_PE_HOST_LABEL       2098
+#define IDC_PE_PORT_LABEL       2099
+#define IDC_PE_DEV_LABEL        2084
+#define IDC_PE_DEV_HINT         2085
 
 /* Printer Settings: the paper, then a label and a list per font */
 #define IDC_PRN_PAPER           2300

@@ -310,7 +310,13 @@ and timers keep running meanwhile.
   session that can be the printer), **name prompt**: as em34xxw's, laid out with
   Auto Layout. The sessions are a segmented control (Session 1 ...
   Session N, one per session of the terminal) over one set of fields,
-  where em34xxw has tabs.
+  where em34xxw has tabs. **Protocol** is a pop-up above them
+  and behaves as em34xxw's (docs/frontend-win32.md, "The profile
+  editor"); the segments are hidden for TWX1. **TLS Settings…** and
+  **Printer Settings…** below the fields are the selected session's. This layout is untested by
+  hand. An earlier one, with the pop-up among the session's fields, was
+  validated on a Mac (December 2026): TWX1 chosen in the pop-up and the profile
+  connected to a TWX1 controller (the 2661 card in the Local Testing Harness, docs/twinax-link.md).
 - **Settings** is a window of its own, not a sheet: startup profile,
   default TLS minimum, screen burn-in, ROM Images…, the user
   folder (Show in Finder). Changes apply and are saved at once, with no OK or Cancel, as

@@ -351,6 +351,7 @@ em34xx_library(em34xx_host
   src/host/host_config.cpp
   src/host/session_cycle.cpp
   src/host/twinax/twinax_link.cpp
+  src/host/twinax/twx1.cpp
   src/host/twinax/wsc/device_commands.cpp
   src/host/twinax/wsc/idle_host.cpp
   src/host/twinax/wsc/keyboard_map.cpp
@@ -362,7 +363,7 @@ em34xx_library(em34xx_host
 target_link_libraries(em34xx_host PUBLIC em34xx_emu em34xx_telnet)
 
 # --- TN5250 bridge: the workstation controller with TN5250 sessions --------
-em34xx_library(em34xx_bridge src/host/twinax/wsc/tn5250_bridge.cpp)
+em34xx_library(em34xx_bridge src/host/twinax/wsc/tn5250_bridge.cpp src/host/remote/remote_host.cpp)
 target_link_libraries(em34xx_bridge PUBLIC em34xx_telnet em34xx_host)
 
 # The coax CUT controller with its TN3270 session (src/host/coax).
@@ -456,6 +457,7 @@ em34xx_library(em34xx_runtime
   src/config/settings.cpp
   src/config/user_dirs.cpp
   src/app/application.cpp
+  src/app/attachments.cpp
   src/app/host_link.cpp
   src/app/host_printer.cpp
 )

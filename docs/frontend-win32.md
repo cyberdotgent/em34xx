@@ -195,7 +195,9 @@ TOML, read and written by `config/profile.*`. A profile never contains a
 password.
 
 ```toml
-format = 3
+format = 3                      # 4 when a session names a protocol other
+                                # than the line's default, 5 when sessions
+                                # check certificates differently (below)
 model = "3477-FG"               # terminal type: a model's variant (docs/models.md)
 pointing_device = "mouse"       # optional: a mouse on a 3486/3487's port ("Mouse")
 
@@ -203,13 +205,17 @@ pointing_device = "mouse"       # optional: a mouse on a 3486/3487's port ("Mous
 phosphor = "green"              # CRT type of a monochrome variant
 crt = true                      # scan-line rendering
 
-[tls]                           # for the sessions with tls = true
+[tls]                           # for the sessions with tls = true that
+                                # do not name their own settings
 verify = "fingerprint"          # "system" (verify normally), "none" (accept
                                 # all certificates) or "fingerprint"
 cert_sha256 = "93:71:D2:...:31:95"   # with "fingerprint"
 min_version = "1.2"             # optional; absent = the settings' default
 
 [[session]]                     # session 1: Twinax station 0 (required)
+protocol = "tn5250"             # optional: how it reaches its host, an
+                                # attachment id; absent = the line's
+                                # default, "tn5250" or "tn3270"
 host = "pub400.com"
 port = 992
 tls = true                      # each session with or without TLS
@@ -219,8 +225,12 @@ device_name = "QPADEV0001"      # optional DEVNAME
 host = "other.example"          # on, one per session of the terminal
 port = 992
 tls = true
-cert_sha256 = "AB:CD:..."       # optional: this session's trusted
-                                # certificate when it is another system
+cert_sha256 = "AB:CD:..."       # optional: accept only this certificate
+                                # for this session
+tls_verify = "fingerprint"      # optional: this session's own check, as
+                                # tls.verify; cert_sha256 then goes with it
+tls_min_version = "1.2"         # optional, with tls_verify; "" = the
+                                # settings' default
 ```
 
 Session N is the Nth `[[session]]` and Twinax station N - 1. An unused
@@ -232,15 +242,34 @@ on the 3486/3487, five on the 3489. A used session past them is an error
 can be a display or the printer is one or the other is the terminal's own
 setup; the profile does not say (`auto` stations, docs/twinax-bridge.md).
 
-A profile becomes the bridge configuration through
-`profile_connect_config()`: the TN5250 bridge on the line, one station
-per used session, `[tn5250]` from session 1 and the TLS settings, and for
+The TLS settings (certificate check, pinned certificate, minimum version)
+belong to each session. `[tls]` holds those of the first session with TLS;
+the others name theirs only where they differ. A different certificate alone
+is `cert_sha256`, which every version knows. Any other difference is written
+with `tls_verify` as format 5, which an older em34xx refuses: it would
+connect that session with `[tls]`'s check. In an older file `[tls]` applies
+to every TLS session, as it did. A session without TLS starts from the
+defaults when TLS is turned on.
+
+Every used session has the same `protocol`, one of the kinds
+`profile_attachments()` offers for the terminal's line (docs/architecture.md,
+"Attachments"). A kind that carries the whole cable (`twx1`) is session 1's
+alone: no other session may be used, its `tls` is false, and session 1's
+host and port are the controller's ("TWX1 carries the whole cable over
+session 1's connection: clear session 2"). A profile written before there
+were protocols has none and connects as before.
+
+A profile becomes the connection configuration through
+`profile_connect_config()`. With `twx1`, the attachment and the
+controller's host and port; with the default, the TN5250 bridge on the line, one station
+per used session, `[tn5250]` from session 1 and its TLS settings, and for
 each further session a station with its own `host`/`port` when it differs,
-its own `tls` on or off and its own `tls_cert_sha256` (`StationConfig`
+its own `tls` on or off, `tls_verify`, `tls_cert_sha256` and TLS versions
+(`StationConfig`
 overrides, also accepted in `[[twinax.station]]` of the TOML
 configuration; `tls = false` there also drops `[tn5250]`'s pinned
-certificate and CA file for that station). With session 1 plain and
-another session on TLS, a fingerprint pin goes to that session's station.
+certificate and CA file for that station, and a station's `tls_verify` its
+pinned certificate).
 
 Format 1 (em34xx 0.1) had one `tls.enabled` for both sessions and no
 `[display]`; such files still load (each session takes `tls.enabled`, the
@@ -363,21 +392,35 @@ The editor has the terminal type (a combo box filled from
 drawn grey and reads "IBM 3477 (ROM images needed)", and choosing it names
 the missing files and offers to import them, going back to the previous
 choice when they are still missing), one tab per session of the terminal
-(Session 1 ... Session N; host, port, optional device name and **Use
-TLS**, which also swaps the session's conventional port, 23 and 992; every
+(Session 1 ... Session N; host, port, optional device name and
+**Use TLS**, which also swaps the session's conventional port, 23 and 992; every
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
 that it can be cleared), the
-CRT type and scan lines, **Printer Settings...** in its own Printing group
-for the selected session when it can be the printer (the listing paper and
+CRT type and scan lines. Each session tab has its own **TLS Settings...**,
+enabled while its **Use TLS** is ticked, and **Printer Settings...**,
+enabled when the session can be the printer (the listing paper and
 the host fonts, docs/output-tray.md "Fonts"; the LaserJet faces' rows are
-hidden on a unit without a LaserJet and the dialog shrinks), and **TLS
-Settings...** in the TLS group for the sessions that use TLS:
+hidden on a unit without a LaserJet and the dialog shrinks).
+
+**Protocol** stands above the session tabs, since the whole terminal has one.
+It lists the attachment kinds for the terminal's line
+(`profile_attachments()`: TN5250 and TWX1 on a 5250, TN3270 on a 3270), the
+line's default first. The fields are the ones the kind uses. TWX1 carries
+the whole cable, so it has no session tabs: one host and port, and one set
+of printer settings. A terminal type of the other line puts the profile
+back on that line's default.
+
+Validated by hand by the maintainer on Windows 11 (2026-12-28, MinGW x64
+build): the layout with TN5250 and TWX1, and a TWX1 profile made in the
+editor. Two TLS sessions with different settings were not tried against hosts.
+
+The TLS Settings choices, for the one session:
 
 - *Verify normally*: the Windows certificate store and the host name.
 - *Accept all certificates* (insecure).
 - *Accept only the certificate with this SHA-256 hash*, with **Fetch**:
-  it connects to the first TLS session's host and port on a worker thread
+  it connects to the session's host and port on a worker thread
   (`tls_fetch_certificate()`), shows subject, issuer, validity, the
   fingerprint, whether it verifies, a `NOT VALID:` line per validity error
   (expired, not yet valid, revoked) and the revocation status, and fills in
@@ -401,8 +444,8 @@ from/until, SHA-256), and three answers:
 - **Connect**: this connection only; the profile is unchanged. Reconnects
   of the same connection do not ask again; a new Connect does.
 - **Trust Permanently**: the fingerprint goes into the profile
-  (`profile_trust_certificate()`: fingerprint mode for session 1, or that
-  session's own `cert_sha256` when it is another host). A saved profile
+  (`profile_trust_certificate()`: fingerprint mode for that session and
+  the other TLS sessions on the same host and port). A saved profile
   is saved at once; an untitled one keeps it in memory and is marked `*`.
 
 The prompt never opens over another dialog or message box: while one is up

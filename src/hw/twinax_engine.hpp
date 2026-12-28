@@ -131,7 +131,7 @@ private:
         bool enabled = false;
         bool busy = false;          // set by received data (queued command, Activate Write), dropped by the firmware
         bool lpe = false;           // line parity error latched
-        bool toggle = false;        // flips on every poll response
+        bool toggle = false;        // flips on every poll response; shown in loop-back only
         bool level = false;         // response level
         bool new_byte2 = false;     // firmware posted a new keyboard byte
         bool held = false;          // that byte has not been acknowledged yet

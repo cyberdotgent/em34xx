@@ -58,7 +58,10 @@ struct AppConfig {
     std::string log_spec;
     std::string log_file;
 
-    // Host side
+    // Host side. `attachment`: how the line reaches a host, an id from
+    // attachments() (app/attachments.hpp); the kind's settings are in
+    // `twinax` and `tn5250` (the session endpoint TN3270 uses too).
+    std::string attachment = "none";
     TwinaxConfig twinax;
     TelnetConfig tn5250;
 

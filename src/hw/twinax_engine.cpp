@@ -109,7 +109,12 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     c.carried = false;
     if (c.acked && byte2 != c.acked_byte) c.acked = false;   // changed without a post
     const bool show = wrap_ || !c.acked;
-    const uint8_t status = uint8_t((busy ? 0x80 : 0) | (c.lpe ? 0x40 : 0) | (c.toggle ? 0x20 : 0) |
+    // Bit 5 alternates in loop-back, where the firmware's self-test needs it
+    // to. On the line it stays clear: a 2661 takes a changed status as news,
+    // and with the bit flipping it found the station over and over and never
+    // sent the code patch (docs/twinax-link.md) [hypothesis].
+    const bool toggle = wrap_ && c.toggle;
+    const uint8_t status = uint8_t((busy ? 0x80 : 0) | (c.lpe ? 0x40 : 0) | (toggle ? 0x20 : 0) |
                                    (reg_[6] & 0x1E) | (c.level ? 0x01 : 0));
     c.toggle = !c.toggle;
     ++c.polls;
