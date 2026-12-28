@@ -683,7 +683,8 @@ int main(int argc, char** argv) {
             {"modified: asterisk",
              [] {
                  if (QApplication::activeModalWidget()) return false;
-                 if (status_text() != "Profile: Local test*") fail("not marked modified: " + status_text());
+                 // Shown once the sessions have reconnected, which may take a moment.
+                 if (status_text() != "Profile: Local test*") return false;
                  return trigger("File", "Save");
              }},
             {"saved",
