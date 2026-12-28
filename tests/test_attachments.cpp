@@ -117,7 +117,7 @@ TEST_CASE("profile: a session's protocol round-trips; old profiles take the line
     CHECK(back.attachment() == find_attachment("twx1"));
 
     // A profile from a newer em34xx is refused, as before.
-    CHECK_FALSE(parse_profile("format = 5\nmodel = \"3477\"\n", "newer", back, err));
+    CHECK_FALSE(parse_profile("format = 6\nmodel = \"3477\"\n", "newer", back, err));
 }
 
 TEST_CASE("profile: one protocol for every session; a cable kind is session 1's alone") {

@@ -24,7 +24,8 @@
 // paperwhite, color), which are read as the model's monochrome variant
 // with that phosphor, or its colour variant (select_legacy_display).
 //
-//   [tls]                          for the sessions with tls = true
+//   [tls]                          for the sessions with tls = true that do
+//                                  not name their own (below)
 //   verify = "system"              "system" (verify normally), "none" (accept
 //                                  any certificate) or "fingerprint" (accept
 //                                  exactly the certificate below)
@@ -46,8 +47,12 @@
 //   host = ""                      the terminal's sessions; optional.
 //   port = 23                      empty host = not used; an unused session
 //   tls = false                    before a used one is written with host = ""
-//   cert_sha256 = ""               optional: the trusted certificate of this
-//                                  session's host when it is another system
+//   cert_sha256 = ""               optional: accept exactly this certificate
+//                                  for this session
+//   tls_verify = "system"          optional: this session's own check, as
+//                                  tls.verify; its cert_sha256 then goes with it
+//   tls_min_version = "1.2"        optional, with tls_verify; "" = the
+//                                  application default
 //
 //   [session.printer]              optional, for a session that prints: how
 //   paper = "green"                the output tray shows its printouts.
@@ -63,8 +68,13 @@
 // cable (TWX1) is session 1's alone: the terminal's other sessions go over
 // that connection, and no other session may be used.
 //
-// Format 4 is written when a session names a protocol other than the
-// line's default (an older em34xx would connect it as TN5250); else 3.
+// The TLS settings belong to each session. [tls] has those of the first
+// session with TLS, and the others name theirs only where they differ.
+//
+// Format 5 is written when a session names its own tls_verify (an older
+// em34xx would connect it with [tls]'s); else 4 when a session names a
+// protocol other than the line's default (an older one would connect it as
+// TN5250); else 3.
 //
 // Whether a session that can be a display or the printer is one or the
 // other is the terminal's own setup: the profile does not say, and the
@@ -117,15 +127,20 @@ struct ProfileSession {
     std::string host;              // empty = session not used
     uint16_t port = 23;
     std::string device_name;
-    std::string cert_sha256;       // per-session trusted certificate (another host)
-    bool tls = false;              // TLS for this session (settings in Profile)
+    std::string cert_sha256;       // the certificate for ProfileTlsMode::Fingerprint
+    bool tls = false;              // TLS for this session, with the tls_* settings
     ProfilePrinter printer;
     std::string protocol{};        // attachment id; "" = the line's default
+    ProfileTlsMode tls_mode = ProfileTlsMode::System;
+    std::string tls_min_version{}; // "" = application default; else as parse_tls_version
+    // Whether both connect with the same TLS settings: on or off alike, and
+    // when on, the same check and minimum version.
+    bool same_tls(const ProfileSession& o) const;
     bool used() const { return !host.empty(); }
 };
 
 struct Profile {
-    static constexpr int kFormat = 4;
+    static constexpr int kFormat = 5;
     static constexpr size_t kMaxSessions = 7;   // a cable's station addresses
 
     std::string model = "3477";    // model name, without the variant
@@ -133,9 +148,6 @@ struct Profile {
     std::string phosphor;          // Phosphor::id; "" = the variant's first
     bool crt = true;               // CRT scan-line rendering
     std::string pointing_device;   // "" = none, "mouse" (ModelInfo::pointing_devices)
-    ProfileTlsMode tls_mode = ProfileTlsMode::System;
-    std::string tls_cert_sha256;
-    std::string tls_min_version;   // "" = application default; else as parse_tls_version
     // Session 1 first; never empty. May be shorter or longer than the
     // terminal's sessions (validate() says when a used one is too many).
     std::vector<ProfileSession> sessions = std::vector<ProfileSession>(1);
@@ -202,17 +214,16 @@ bool save_profile(const std::string& path, const Profile& p, std::string& error)
 // running application's settings) with the profile's attachment. For a
 // per-session kind, one station per used session (at address session - 1;
 // display, printer or auto as the terminal's session can be) and the
-// profile's TLS settings; for a cable kind, session 1's host and port as
+// sessions' TLS settings; for a cable kind, session 1's host and port as
 // the controller's (TwinaxConfig::remote_host).
 // default_tls_min: the application default when the profile sets none.
 bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion default_tls_min, AppConfig& out,
                             std::string& error);
 
 // "Trust permanently" for the certificate a session (station address)
-// presented: the profile trusts exactly that certificate from now on. For
-// session 1, or another session on the same host and port, that is the
-// profile's fingerprint mode; for a session on another system it is that
-// session's own cert_sha256.
+// presented: that session trusts exactly that certificate from now on, and so
+// do the other TLS sessions on the same host and port, unless one accepts any
+// certificate.
 void profile_trust_certificate(Profile& p, unsigned station, const Sha256Digest& sha256);
 
 } // namespace em34xx

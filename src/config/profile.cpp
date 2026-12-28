@@ -112,6 +112,13 @@ bool Profile::can_print(size_t i) const {
     return false;
 }
 
+bool ProfileSession::same_tls(const ProfileSession& o) const {
+    if (tls != o.tls) return false;
+    if (!tls) return true;
+    return tls_mode == o.tls_mode && tls_min_version == o.tls_min_version &&
+           (tls_mode != ProfileTlsMode::Fingerprint || cert_sha256 == o.cert_sha256);
+}
+
 bool Profile::any_tls() const {
     for (const ProfileSession& s : sessions)
         if (s.used() && s.tls) return true;
@@ -165,26 +172,22 @@ std::string Profile::validate() const {
         if (s.port == 0) return which + ": the port must be 1..65535";
         if (s.tls && !kind->uses(kFieldTls)) return which + format(": %s has no TLS", kind->label);
         if (s.device_name.size() > 10) return which + ": the device name is longer than 10 characters";
-        Sha256Digest d;
-        if (!s.cert_sha256.empty() && !parse_sha256_fingerprint(s.cert_sha256, d))
-            return which + ": the certificate fingerprint is not a SHA-256 fingerprint";
+        if (s.tls && s.tls_mode == ProfileTlsMode::Fingerprint) {
+            Sha256Digest d;
+            if (trim(s.cert_sha256).empty()) return which + ": the TLS certificate fingerprint is empty";
+            if (!parse_sha256_fingerprint(s.cert_sha256, d))
+                return which + ": the TLS certificate fingerprint is not a SHA-256 fingerprint (32 hex bytes)";
+        }
+        TlsVersion v;
+        if (s.tls && !s.tls_min_version.empty() &&
+            (!parse_tls_version(s.tls_min_version, v) || v == TlsVersion::Any))
+            return which + ": the minimum TLS version must be ssl3, 1.0, 1.1, 1.2 or 1.3";
         const ProfilePrinter& pr = s.printer;
         if (!pr.paper.empty() && pr.paper != "plain" && pr.paper != "green" && pr.paper != "blue")
             return which + ": the paper is not plain, green or blue";
         for (const std::string* f : {&pr.courier, &pr.line_printer, &pr.cg_times, &pr.univers})
             if (f->size() > 100 || f->find_first_of("\r\n\t") != std::string::npos)
                 return which + ": a printer font name is not a font family name";
-    }
-    Sha256Digest d;
-    if (any_tls() && tls_mode == ProfileTlsMode::Fingerprint) {
-        if (trim(tls_cert_sha256).empty()) return "TLS: the certificate fingerprint is empty";
-        if (!parse_sha256_fingerprint(tls_cert_sha256, d))
-            return "TLS: the certificate fingerprint is not a SHA-256 fingerprint (32 hex bytes)";
-    }
-    if (!tls_min_version.empty()) {
-        TlsVersion v;
-        if (!parse_tls_version(tls_min_version, v) || v == TlsVersion::Any)
-            return "TLS: the minimum version must be ssl3, 1.0, 1.1, 1.2 or 1.3";
     }
     return {};
 }
@@ -207,14 +210,12 @@ bool Profile::operator==(const Profile& other) const {
     theirs.normalize();
     const Profile& o = other;
     if (mine.model != theirs.model || mine.variant != theirs.variant || mine.phosphor != theirs.phosphor ||
-        crt != o.crt || pointing_device != o.pointing_device || tls_mode != o.tls_mode ||
-        tls_cert_sha256 != o.tls_cert_sha256 || tls_min_version != o.tls_min_version)
+        crt != o.crt || pointing_device != o.pointing_device)
         return false;
     for (size_t i = 0; i < std::max(sessions.size(), o.sessions.size()); ++i) {
         const ProfileSession &a = session(i), &b = o.session(i);
-        if (a.host != b.host || a.port != b.port || a.tls != b.tls || a.device_name != b.device_name ||
-            a.cert_sha256 != b.cert_sha256 || a.printer != b.printer ||
-            session_attachment(i) != o.session_attachment(i))
+        if (a.host != b.host || a.port != b.port || !a.same_tls(b) || a.device_name != b.device_name ||
+            a.printer != b.printer || session_attachment(i) != o.session_attachment(i))
             return false;
     }
     return true;
@@ -279,16 +280,17 @@ bool parse_profile(const std::string& text, const std::string& origin, Profile& 
     }
     if (auto v = root["pointing_device"].value<std::string>()) p.pointing_device = *v == "none" ? "" : trim(*v);
     bool tls_default = false;   // format 1: one switch for every session
+    ProfileSession shared;      // [tls]: for the sessions that name no settings of their own
     if (const toml::table* t = root["tls"].as_table()) {
         if (auto v = (*t)["enabled"].value<bool>()) tls_default = *v;
         if (auto v = (*t)["verify"].value<std::string>()) {
-            if (!parse_profile_tls_mode(*v, p.tls_mode)) {
+            if (!parse_profile_tls_mode(*v, shared.tls_mode)) {
                 error = origin + ": tls.verify must be \"system\", \"none\" or \"fingerprint\"";
                 return false;
             }
         }
-        if (auto v = (*t)["cert_sha256"].value<std::string>()) p.tls_cert_sha256 = *v;
-        if (auto v = (*t)["min_version"].value<std::string>()) p.tls_min_version = *v;
+        if (auto v = (*t)["cert_sha256"].value<std::string>()) shared.cert_sha256 = *v;
+        if (auto v = (*t)["min_version"].value<std::string>()) shared.tls_min_version = *v;
     }
     if (const toml::node* n = root.get("session")) {
         const toml::array* arr = n->as_array();
@@ -320,7 +322,25 @@ bool parse_profile(const std::string& text, const std::string& origin, Profile& 
                 s.port = uint16_t(*v);
             }
             if (auto v = (*t)["device_name"].value<std::string>()) s.device_name = *v;
-            if (auto v = (*t)["cert_sha256"].value<std::string>()) s.cert_sha256 = *v;
+            // A session without TLS keeps the defaults: another session's
+            // check is not what turning TLS on here should start from.
+            if (s.tls) {
+                s.tls_mode = shared.tls_mode;
+                s.cert_sha256 = shared.cert_sha256;
+                s.tls_min_version = shared.tls_min_version;
+            }
+            const std::string own = (*t)["cert_sha256"].value<std::string>().value_or("");
+            if (auto v = (*t)["tls_verify"].value<std::string>()) {
+                if (!parse_profile_tls_mode(*v, s.tls_mode)) {
+                    error = origin + ": session tls_verify must be \"system\", \"none\" or \"fingerprint\"";
+                    return false;
+                }
+                s.cert_sha256 = own;
+            } else if (!own.empty()) {
+                s.tls_mode = ProfileTlsMode::Fingerprint;
+                s.cert_sha256 = own;
+            }
+            if (auto v = (*t)["tls_min_version"].value<std::string>()) s.tls_min_version = *v;
             if (const toml::table* pr = (*t)["printer"].as_table()) {
                 if (auto v = (*pr)["paper"].value<std::string>()) s.printer.paper = trim(*v);
                 if (auto v = (*pr)["courier"].value<std::string>()) s.printer.courier = trim(*v);
@@ -340,14 +360,21 @@ std::string profile_to_toml(const Profile& profile) {
     p.normalize();   // the file names the variant and the phosphor
     toml::table display{{"crt", p.crt}};
     if (!p.phosphor.empty()) display.insert("phosphor", p.phosphor);
-    toml::table tls{{"verify", profile_tls_mode_name(p.tls_mode)}};
-    if (!p.tls_cert_sha256.empty()) tls.insert("cert_sha256", p.tls_cert_sha256);
-    if (!p.tls_min_version.empty()) tls.insert("min_version", p.tls_min_version);
+    ProfileSession shared;   // [tls]: the first TLS session's settings
+    for (const ProfileSession& s : p.sessions)
+        if (s.used() && s.tls) {
+            shared = s;
+            break;
+        }
+    toml::table tls{{"verify", profile_tls_mode_name(shared.tls_mode)}};
+    if (!shared.cert_sha256.empty()) tls.insert("cert_sha256", shared.cert_sha256);
+    if (!shared.tls_min_version.empty()) tls.insert("min_version", shared.tls_min_version);
     // Session N is the Nth entry: an unused one before a used one stays.
     size_t count = 1;
     for (size_t i = 0; i < p.sessions.size(); ++i)
         if (p.sessions[i].used()) count = i + 1;
     toml::array sessions;
+    bool own_tls = false;          // settings an older em34xx would not see
     bool other_protocol = false;   // one an older em34xx would take for the default
     for (size_t i = 0; i < count; ++i) {
         const ProfileSession& s = p.session(i);
@@ -361,7 +388,15 @@ std::string profile_to_toml(const Profile& profile) {
             other_protocol = other_protocol || p.session_attachment(i) != &default_attachment(p.line());
         }
         if (!s.device_name.empty()) t.insert("device_name", s.device_name);
-        if (!s.cert_sha256.empty()) t.insert("cert_sha256", s.cert_sha256);
+        if (s.tls && !s.same_tls(shared)) {
+            // Another certificate alone is what older versions know too.
+            if (!s.cert_sha256.empty()) t.insert("cert_sha256", s.cert_sha256);
+            if (s.tls_mode != ProfileTlsMode::Fingerprint || s.tls_min_version != shared.tls_min_version) {
+                t.insert("tls_verify", profile_tls_mode_name(s.tls_mode));
+                t.insert("tls_min_version", s.tls_min_version);
+                own_tls = true;
+            }
+        }
         if (!s.printer.is_default()) {
             toml::table pr{{"paper", s.printer.paper.empty() ? std::string("plain") : s.printer.paper}};
             if (!s.printer.courier.empty()) pr.insert("courier", s.printer.courier);
@@ -372,7 +407,7 @@ std::string profile_to_toml(const Profile& profile) {
         }
         sessions.push_back(std::move(t));
     }
-    toml::table root{{"format", int64_t(other_protocol ? Profile::kFormat : 3)},
+    toml::table root{{"format", int64_t(own_tls ? 5 : other_protocol ? 4 : 3)},
                      {"model", p.variant.empty() ? p.model : p.variant},
                      {"display", display},
                      {"tls", tls},
@@ -414,11 +449,20 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
     tn.device_name = to_upper(s1.device_name);   // DEVNAME / LU names are upper case
     // [tn5250] is session 1; session 2 overrides what differs (StationConfig).
     tn.tls = s1.tls;
-    tn.tls_verify = p.tls_mode == ProfileTlsMode::AcceptAll ? TlsVerify::None : TlsVerify::System;
-    const std::string pin = p.tls_mode == ProfileTlsMode::Fingerprint ? p.tls_cert_sha256 : std::string();
-    tn.tls_cert_sha256 = s1.tls ? pin : std::string();
-    tn.tls_min_version = default_tls_min;
-    if (!p.tls_min_version.empty()) parse_tls_version(p.tls_min_version, tn.tls_min_version);
+    auto verify = [](const ProfileSession& s) {
+        return s.tls_mode == ProfileTlsMode::AcceptAll ? TlsVerify::None : TlsVerify::System;
+    };
+    auto pin = [](const ProfileSession& s) {
+        return s.tls_mode == ProfileTlsMode::Fingerprint ? s.cert_sha256 : std::string();
+    };
+    auto min_version = [&](const ProfileSession& s) {
+        TlsVersion v = default_tls_min;
+        if (!s.tls_min_version.empty()) parse_tls_version(s.tls_min_version, v);
+        return v;
+    };
+    tn.tls_verify = s1.tls ? verify(s1) : TlsVerify::System;
+    tn.tls_cert_sha256 = s1.tls ? pin(s1) : std::string();
+    tn.tls_min_version = s1.tls ? min_version(s1) : default_tls_min;
     if (tn.tls_max_version != TlsVersion::Any && tn.tls_max_version < tn.tls_min_version)
         tn.tls_max_version = TlsVersion::Any;
     if (!tn.tls) tn.ca_file.clear();
@@ -433,9 +477,7 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
         }
         return StationType::Display;
     };
-    StationConfig st0{0, station_type(0), "", ""};
-    if (st0.type != StationType::Printer && s1.tls && !s1.cert_sha256.empty()) st0.tls_cert_sha256 = s1.cert_sha256;
-    out.twinax.stations.push_back(st0);
+    out.twinax.stations.push_back(StationConfig{0, station_type(0), "", ""});
     for (size_t i = 1; i < p.sessions.size(); ++i) {
         const ProfileSession& s = p.sessions[i];
         if (!s.used()) continue;
@@ -445,8 +487,12 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
             if (s.port != s1.port) st.port = s.port;
             st.tls = s.tls ? 1 : 0;
             if (s.tls) {
-                if (!s.cert_sha256.empty()) st.tls_cert_sha256 = s.cert_sha256;
-                else if (!s1.tls) st.tls_cert_sha256 = pin;   // [tn5250] is plain: the profile's pin goes here
+                st.tls_verify = tls_verify_name(verify(s));
+                st.tls_cert_sha256 = pin(s);
+                const TlsVersion min = min_version(s);
+                if (min != tn.tls_min_version) st.tls_min_version = tls_version_name(min);
+                if (tn.tls_max_version != TlsVersion::Any && tn.tls_max_version < min)
+                    st.tls_max_version = tls_version_name(TlsVersion::Any);
             }
         }
         out.twinax.stations.push_back(st);
@@ -457,18 +503,16 @@ bool profile_connect_config(const Profile& p, const AppConfig& base, TlsVersion 
 }
 
 void profile_trust_certificate(Profile& p, unsigned station, const Sha256Digest& sha256) {
-    const std::string fp = format_sha256_fingerprint(sha256);
-    const ProfileSession& s1 = p.session(0);
-    if (station < p.sessions.size() && station > 0) {
-        ProfileSession& s = p.sessions[station];
-        if (s.host != s1.host || s.port != s1.port) {
-            s.cert_sha256 = fp;
-            return;
-        }
+    const size_t asked = station < p.sessions.size() ? station : 0;
+    const ProfileSession from = p.session(asked);
+    for (size_t i = 0; i < p.sessions.size(); ++i) {
+        ProfileSession& s = p.sessions[i];
+        const bool same_server = s.used() && s.tls && s.host == from.host && s.port == from.port &&
+                                 s.tls_mode != ProfileTlsMode::AcceptAll;
+        if (i != asked && !same_server) continue;
+        s.tls_mode = ProfileTlsMode::Fingerprint;
+        s.cert_sha256 = format_sha256_fingerprint(sha256);
     }
-    p.tls_mode = ProfileTlsMode::Fingerprint;
-    p.tls_cert_sha256 = fp;
-    p.sessions[0].cert_sha256.clear();
 }
 
 } // namespace em34xx

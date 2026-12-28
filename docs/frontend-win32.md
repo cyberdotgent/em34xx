@@ -196,7 +196,8 @@ password.
 
 ```toml
 format = 3                      # 4 when a session names a protocol other
-                                # than the line's default (below)
+                                # than the line's default, 5 when sessions
+                                # check certificates differently (below)
 model = "3477-FG"               # terminal type: a model's variant (docs/models.md)
 pointing_device = "mouse"       # optional: a mouse on a 3486/3487's port ("Mouse")
 
@@ -204,7 +205,8 @@ pointing_device = "mouse"       # optional: a mouse on a 3486/3487's port ("Mous
 phosphor = "green"              # CRT type of a monochrome variant
 crt = true                      # scan-line rendering
 
-[tls]                           # for the sessions with tls = true
+[tls]                           # for the sessions with tls = true that
+                                # do not name their own settings
 verify = "fingerprint"          # "system" (verify normally), "none" (accept
                                 # all certificates) or "fingerprint"
 cert_sha256 = "93:71:D2:...:31:95"   # with "fingerprint"
@@ -223,8 +225,12 @@ device_name = "QPADEV0001"      # optional DEVNAME
 host = "other.example"          # on, one per session of the terminal
 port = 992
 tls = true
-cert_sha256 = "AB:CD:..."       # optional: this session's trusted
-                                # certificate when it is another system
+cert_sha256 = "AB:CD:..."       # optional: accept only this certificate
+                                # for this session
+tls_verify = "fingerprint"      # optional: this session's own check, as
+                                # tls.verify; cert_sha256 then goes with it
+tls_min_version = "1.2"         # optional, with tls_verify; "" = the
+                                # settings' default
 ```
 
 Session N is the Nth `[[session]]` and Twinax station N - 1. An unused
@@ -235,6 +241,15 @@ on the 3486/3487, five on the 3489. A used session past them is an error
 ("the IBM 3483 has one session: clear session 2"). Whether a session that
 can be a display or the printer is one or the other is the terminal's own
 setup; the profile does not say (`auto` stations, docs/twinax-bridge.md).
+
+The TLS settings (certificate check, pinned certificate, minimum version)
+belong to each session. `[tls]` holds those of the first session with TLS;
+the others name theirs only where they differ. A different certificate alone
+is `cert_sha256`, which every version knows. Any other difference is written
+with `tls_verify` as format 5, which an older em34xx refuses: it would
+connect that session with `[tls]`'s check. In an older file `[tls]` applies
+to every TLS session, as it did. A session without TLS starts from the
+defaults when TLS is turned on.
 
 Every used session has the same `protocol`, one of the kinds
 `profile_attachments()` offers for the terminal's line (docs/architecture.md,
@@ -247,13 +262,14 @@ were protocols has none and connects as before.
 A profile becomes the connection configuration through
 `profile_connect_config()`. With `twx1`, the attachment and the
 controller's host and port; with the default, the TN5250 bridge on the line, one station
-per used session, `[tn5250]` from session 1 and the TLS settings, and for
+per used session, `[tn5250]` from session 1 and its TLS settings, and for
 each further session a station with its own `host`/`port` when it differs,
-its own `tls` on or off and its own `tls_cert_sha256` (`StationConfig`
+its own `tls` on or off, `tls_verify`, `tls_cert_sha256` and TLS versions
+(`StationConfig`
 overrides, also accepted in `[[twinax.station]]` of the TOML
 configuration; `tls = false` there also drops `[tn5250]`'s pinned
-certificate and CA file for that station). With session 1 plain and
-another session on TLS, a fingerprint pin goes to that session's station.
+certificate and CA file for that station, and a station's `tls_verify` its
+pinned certificate).
 
 Format 1 (em34xx 0.1) had one `tls.enabled` for both sessions and no
 `[display]`; such files still load (each session takes `tls.enabled`, the
@@ -381,11 +397,11 @@ choice when they are still missing), one tab per session of the terminal
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
 that it can be cleared), the
-CRT type and scan lines, **Printer Settings...** in its own Printing group
-for the selected session when it can be the printer (the listing paper and
+CRT type and scan lines. Each session tab has its own **TLS Settings...**,
+enabled while its **Use TLS** is ticked, and **Printer Settings...**,
+enabled when the session can be the printer (the listing paper and
 the host fonts, docs/output-tray.md "Fonts"; the LaserJet faces' rows are
-hidden on a unit without a LaserJet and the dialog shrinks), and **TLS
-Settings...** in the TLS group for the sessions that use TLS.
+hidden on a unit without a LaserJet and the dialog shrinks).
 
 **Protocol** stands above the session tabs, since the whole terminal has one.
 It lists the attachment kinds for the terminal's line
@@ -398,12 +414,12 @@ back on that line's default.
 An earlier layout, with Protocol on each session tab, was validated by hand
 on Windows 11 (December 2026, MSVC build). This one is untested by hand.
 
-The TLS Settings choices:
+The TLS Settings choices, for the one session:
 
 - *Verify normally*: the Windows certificate store and the host name.
 - *Accept all certificates* (insecure).
 - *Accept only the certificate with this SHA-256 hash*, with **Fetch**:
-  it connects to the first TLS session's host and port on a worker thread
+  it connects to the session's host and port on a worker thread
   (`tls_fetch_certificate()`), shows subject, issuer, validity, the
   fingerprint, whether it verifies, a `NOT VALID:` line per validity error
   (expired, not yet valid, revoked) and the revocation status, and fills in
@@ -427,8 +443,8 @@ from/until, SHA-256), and three answers:
 - **Connect**: this connection only; the profile is unchanged. Reconnects
   of the same connection do not ask again; a new Connect does.
 - **Trust Permanently**: the fingerprint goes into the profile
-  (`profile_trust_certificate()`: fingerprint mode for session 1, or that
-  session's own `cert_sha256` when it is another host). A saved profile
+  (`profile_trust_certificate()`: fingerprint mode for that session and
+  the other TLS sessions on the same host and port). A saved profile
   is saved at once; an untitled one keeps it in memory and is marked `*`.
 
 The prompt never opens over another dialog or message box: while one is up

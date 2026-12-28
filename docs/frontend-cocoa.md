@@ -312,7 +312,8 @@ and timers keep running meanwhile.
   Session N, one per session of the terminal) over one set of fields,
   where em34xxw has tabs. **Protocol** is a pop-up above them
   and behaves as em34xxw's (docs/frontend-win32.md, "The profile
-  editor"); the segments are hidden for TWX1. This layout is untested by
+  editor"); the segments are hidden for TWX1. **TLS Settings…** and
+  **Printer Settings…** below the fields are the selected session's. This layout is untested by
   hand. An earlier one, with the pop-up among the session's fields, was
   validated on a Mac (December 2026): TWX1 chosen in the pop-up and the profile
   connected to a TWX1 controller (the 2661 card in the Local Testing Harness, docs/twinax-link.md).

@@ -371,14 +371,6 @@ struct FetchJob {
     std::string error;
 };
 
-// The session whose certificate Fetch reads: the first that uses TLS
-// (session 1 when none does yet).
-size_t tls_fetch_session(const Profile& p) {
-    for (size_t i = 0; i < p.sessions.size(); ++i)
-        if (p.sessions[i].used() && p.sessions[i].tls) return i;
-    return 0;
-}
-
 } // namespace
 
 bool printer_settings_dialog(QWidget* owner, ProfilePrinter& p, const std::string& title, bool laserjet) {
@@ -428,8 +420,8 @@ bool printer_settings_dialog(QWidget* owner, ProfilePrinter& p, const std::strin
     return true;
 }
 
-bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
-    DialogPtr dlg(make_dialog(owner, "TLS Settings"));
+bool tls_settings_dialog(QWidget* owner, ProfileSession& p, const std::string& title, const AppSettings& s) {
+    DialogPtr dlg(make_dialog(owner, title));
     auto* layout = new QVBoxLayout(dlg.get());
     auto* group = new QGroupBox(QStringLiteral("Server certificate"), dlg.get());
     auto* gl = new QGridLayout(group);
@@ -438,17 +430,14 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
                                     group);
     auto* any = new QRadioButton(QStringLiteral("&Accept all certificates (insecure)"), group);
     auto* hash = new QRadioButton(QStringLiteral("Accept only the certificate with this &SHA-256 hash:"), group);
-    auto* hash_edit = new QLineEdit(qs(p.tls_cert_sha256), group);
+    auto* hash_edit = new QLineEdit(qs(p.cert_sha256), group);
     hash_edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     hash_edit->setMinimumWidth(hash_edit->fontMetrics().horizontalAdvance(QLatin1Char('0')) * 97);
     auto* fetch = new QPushButton(QStringLiteral("&Fetch"), group);
-    const size_t fs = tls_fetch_session(p);
-    const ProfileSession& src = p.session(fs);
-    auto* fetch_host = plain_label(qs(src.used() ? format("from %s:%u (session %zu)", src.host.c_str(),
-                                                        unsigned(src.port), fs + 1)
-                                                 : std::string("enter the session 1 host first")),
-                                  group);
-    fetch->setEnabled(src.used());
+    auto* fetch_host = plain_label(qs(p.used() ? format("from %s:%u", p.host.c_str(), unsigned(p.port))
+                                               : std::string("enter the host first")),
+                                   group);
+    fetch->setEnabled(p.used());
     gl->addWidget(system, 0, 0, 1, 3);
     gl->addWidget(any, 1, 0, 1, 3);
     gl->addWidget(hash, 2, 0, 1, 3);
@@ -488,8 +477,8 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
         job = std::make_shared<FetchJob>();
         job->target = self;
         TelnetConfig cfg;
-        cfg.host = src.host;
-        cfg.port = src.port;
+        cfg.host = p.host;
+        cfg.port = p.port;
         cfg.tls = true;
         cfg.tls_min_version = s.tls_min_version;
         if (minver->currentIndex() > 0) cfg.tls_min_version = kTlsVersions[minver->currentIndex() - 1];
@@ -529,17 +518,17 @@ bool tls_settings_dialog(QWidget* owner, Profile& p, const AppSettings& s) {
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dlg.get());
     layout->addWidget(buttons);
-    Profile result = p;
+    ProfileSession result = p;
     QObject::connect(buttons, &QDialogButtonBox::accepted, self, [&] {
-        Profile q = p;
+        ProfileSession q = p;
         q.tls_mode = any->isChecked()    ? ProfileTlsMode::AcceptAll
                      : hash->isChecked() ? ProfileTlsMode::Fingerprint
                                          : ProfileTlsMode::System;
-        q.tls_cert_sha256 = trim(us(hash_edit->text()));
+        q.cert_sha256 = trim(us(hash_edit->text()));
         Sha256Digest digest;
-        if (!q.tls_cert_sha256.empty() && parse_sha256_fingerprint(q.tls_cert_sha256, digest))
-            q.tls_cert_sha256 = format_sha256_fingerprint(digest);   // canonical form
-        if (q.tls_mode == ProfileTlsMode::Fingerprint && !parse_sha256_fingerprint(q.tls_cert_sha256, digest)) {
+        if (!q.cert_sha256.empty() && parse_sha256_fingerprint(q.cert_sha256, digest))
+            q.cert_sha256 = format_sha256_fingerprint(digest);   // canonical form
+        if (q.tls_mode == ProfileTlsMode::Fingerprint && !parse_sha256_fingerprint(q.cert_sha256, digest)) {
             error_box(self, "Not a SHA-256 fingerprint.");
             return;
         }
@@ -570,18 +559,6 @@ struct TerminalChoice {
     const ModelVariant* variant;
     bool ready;   // the model has its ROM images
 };
-
-std::string tls_summary(const Profile& p, const AppSettings& s) {
-    std::string m;
-    switch (p.tls_mode) {
-    case ProfileTlsMode::System: m = "verify normally"; break;
-    case ProfileTlsMode::AcceptAll: m = "accept all certificates (insecure)"; break;
-    case ProfileTlsMode::Fingerprint: m = "accept the certificate " + p.tls_cert_sha256.substr(0, 23) + "..."; break;
-    }
-    TlsVersion v = s.tls_min_version;
-    if (!p.tls_min_version.empty()) parse_tls_version(p.tls_min_version, v);
-    return m + ", minimum " + tls_version_label(v);
-}
 
 } // namespace
 
@@ -749,19 +726,16 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     sg->addWidget(dev_label, 1, 0);
     sg->addWidget(dev, 1, 1);
     sg->addWidget(use_tls, 1, 2, 1, 2);
+    auto* tls_button = new QPushButton(QStringLiteral("TLS &Settings..."), page);
+    auto* printer_button = new QPushButton(QStringLiteral("P&rinter Settings..."), page);
+    auto* settings_row = new QHBoxLayout;
+    settings_row->addStretch(1);
+    settings_row->addWidget(tls_button);
+    settings_row->addWidget(printer_button);
+    sg->addLayout(settings_row, 2, 0, 1, 4);
     sv->addWidget(page);
     sv->addStretch(1);   // what the hidden fields leave stays below
     layout->addWidget(sessions);
-
-    auto* tls_row = new QHBoxLayout;
-    auto* tls_summary_label = plain_label(self);
-    tls_summary_label->setWordWrap(true);
-    auto* tls_button = new QPushButton(QStringLiteral("TLS &Settings..."), self);
-    auto* printer_button = new QPushButton(QStringLiteral("P&rinter Settings..."), self);
-    tls_row->addWidget(tls_summary_label, 1);
-    tls_row->addWidget(tls_button);
-    tls_row->addWidget(printer_button);
-    layout->addLayout(tls_row);
 
     size_t session = 0;     // the session the fields show (its tab)
     bool showing = false;   // filling the fields or the tabs, not the user
@@ -795,6 +769,10 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         for (QWidget* w : {static_cast<QWidget*>(dev), static_cast<QWidget*>(dev_label)})
             w->setVisible(kind && kind->uses(kFieldDeviceName));
         use_tls->setVisible(kind && kind->uses(kFieldTls));
+        tls_button->setVisible(kind && kind->uses(kFieldTls));
+        tls_button->setEnabled(ps.tls);
+        // For a session that can be the printer (twinax units).
+        printer_button->setEnabled(p.can_print(session));
         showing = false;
     };
     // The fields into session `session`; false (with a message unless
@@ -843,27 +821,11 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         p.crt = crt->isChecked();
         return store_session(quiet);
     };
-    auto update_tls = [&] {
-        store_session(true);
-        std::string which;
-        for (size_t i = 0; i < p.sessions.size(); ++i)
-            if (p.sessions[i].used() && p.sessions[i].tls)
-                which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
-        tls_button->setEnabled(!which.empty());
-        tls_summary_label->setText(
-            qs(which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(p, s) + "."));
-    };
-    // Printer Settings is for a session that can be the printer (twinax units).
-    auto update_printer = [&] { printer_button->setEnabled(p.can_print(session)); };
     follow_model = [&] {
         read(true);
         fill_sessions();
-        update_tls();
-        update_printer();
     };
     fill_sessions();
-    update_tls();
-    update_printer();
     QObject::connect(tabs, &QTabBar::currentChanged, self, [&](int sel) {
         if (showing || sel < 0 || size_t(sel) == session) return;
         // Keep the tab while its port is not a number.
@@ -875,8 +837,6 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         }
         session = size_t(sel);
         show_session();
-        update_tls();
-        update_printer();
     });
     QObject::connect(use_tls, &QCheckBox::toggled, self, [&](bool on) {
         if (showing) return;
@@ -885,21 +845,18 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         const std::string pt = trim(us(port->text()));
         if (kind && pt == std::to_string(on ? kind->port : kind->tls_port))
             port->setText(qs(std::to_string(on ? kind->tls_port : kind->port)));
-        update_tls();
+        tls_button->setEnabled(on);
     });
     QObject::connect(protocol, qOverload<int>(&QComboBox::currentIndexChanged), self, [&](int sel) {
         if (showing || sel < 0 || size_t(sel) >= kinds.size()) return;
         store_session(true);
         p.set_attachment(*kinds[size_t(sel)]);
         fill_sessions();
-        update_tls();
-        update_printer();
     });
-    QObject::connect(host, &QLineEdit::textEdited, self, [&] { update_tls(); });
     QObject::connect(tls_button, &QPushButton::clicked, self, [&] {
         guarded(self, [&] {
-            read(true);
-            if (tls_settings_dialog(self, p, s)) update_tls();
+            if (!read(false)) return;
+            tls_settings_dialog(self, p.session(session), format("TLS Settings: Session %zu", session + 1), s);
         });
     });
     QObject::connect(printer_button, &QPushButton::clicked, self, [&] {

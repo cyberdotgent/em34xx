@@ -648,12 +648,10 @@ std::string foreign_profile_question(const std::string& path, const Profile& p) 
         const ProfileSession& ps = p.sessions[i];
         if (!ps.used()) continue;
         text += format("Session %u: %s:%u - ", unsigned(i + 1), printable(ps.host).c_str(), unsigned(ps.port));
-        const std::string pin = !ps.cert_sha256.empty()                      ? ps.cert_sha256
-                                : p.tls_mode == ProfileTlsMode::Fingerprint ? p.tls_cert_sha256
-                                                                            : std::string();
         if (!ps.tls) text += "TLS off (plain telnet, not encrypted)";
-        else if (p.tls_mode == ProfileTlsMode::AcceptAll) text += "TLS, certificate NOT VERIFIED";
-        else if (!pin.empty()) text += "TLS, only the certificate with SHA-256 " + printable(pin);
+        else if (ps.tls_mode == ProfileTlsMode::AcceptAll) text += "TLS, certificate NOT VERIFIED";
+        else if (ps.tls_mode == ProfileTlsMode::Fingerprint)
+            text += "TLS, only the certificate with SHA-256 " + printable(ps.cert_sha256);
         else text += "TLS, verified";
         text += "\n";
     }
@@ -745,7 +743,7 @@ private:
     std::string profile_display_name() const;
     unsigned session_count() const;
     SessionIndicator session_indicator(unsigned session, const std::vector<TwinaxSessionStatus>& all) const;
-    std::string tls_state_text(const TwinaxSessionStatus* s) const;
+    std::string tls_state_text(unsigned i, const TwinaxSessionStatus* s) const;
 
     bool apply_terminal_settings(const Profile& p);
     const Model* profile_model(const Profile& p, const std::string& what);
@@ -1244,12 +1242,13 @@ void MainWindow::update_title() {
     setWindowTitle(qs(t));
 }
 
-std::string MainWindow::tls_state_text(const TwinaxSessionStatus* s) const {
-    if (cur_.p.tls_mode == ProfileTlsMode::AcceptAll) return "TLS, certificate not verified";
+std::string MainWindow::tls_state_text(unsigned i, const TwinaxSessionStatus* s) const {
+    const ProfileTlsMode mode = cur_.p.session(i).tls_mode;
+    if (mode == ProfileTlsMode::AcceptAll) return "TLS, certificate not verified";
     if (!s || !s->connected) return "TLS";
     if (s->address < Profile::kMaxSessions && cur_.overridden[s->address])
         return "TLS, certificate NOT VALID (accepted for this connection)";
-    switch (cur_.p.tls_mode) {
+    switch (mode) {
     case ProfileTlsMode::System: return cur_.accepted_once ? "TLS, certificate accepted once" : "TLS, verified";
     case ProfileTlsMode::AcceptAll: break;
     case ProfileTlsMode::Fingerprint:
@@ -1272,7 +1271,7 @@ SessionIndicator MainWindow::session_indicator(unsigned i, const std::vector<Twi
     }
     const bool tls = s ? s->tls : ps.tls;
     // Encrypted but with any certificate accepted: not the plain closed lock.
-    ind.lock = !tls ? "lock-open" : cur_.p.tls_mode == ProfileTlsMode::AcceptAll ? "lock-closed-dim" : "lock-closed";
+    ind.lock = !tls ? "lock-open" : ps.tls_mode == ProfileTlsMode::AcceptAll ? "lock-closed-dim" : "lock-closed";
     std::string state;
     if (showing_trust_ && trust_station_ == i) {
         ind.orb = "orb-orange";
@@ -1294,7 +1293,7 @@ SessionIndicator MainWindow::session_indicator(unsigned i, const std::vector<Twi
         state = s->state.empty() ? "connecting" : s->state;
     }
     const std::string peer = s && !s->peer.empty() ? s->peer : format("%s:%u", ps.host.c_str(), unsigned(ps.port));
-    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? tls_state_text(s) : "TLS off (plain telnet)");
+    ind.tip = label + (s && s->printer ? " (printer)" : "") + ": " + peer + "\n" + state + "\n" + (tls ? tls_state_text(i, s) : "TLS off (plain telnet)");
     return ind;
 }
 

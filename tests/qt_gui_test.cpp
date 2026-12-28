@@ -532,6 +532,27 @@ int main(int argc, char** argv) {
                  e[1]->setText(QStringLiteral("9"));   // discard: nothing listens, the session retries
                  // Use TLS on session 1 swaps 23 and 992 only; 9 stays.
                  shot(d, "profile-editor");
+                 // TLS Settings follows Use TLS, session by session, host or not.
+                 QCheckBox* tls = nullptr;
+                 QPushButton* tls_settings = nullptr;
+                 for (QCheckBox* b : d->findChildren<QCheckBox*>())
+                     if (b->text().contains(QStringLiteral("TLS"))) tls = b;
+                 for (QPushButton* b : d->findChildren<QPushButton*>())
+                     if (b->text().contains(QStringLiteral("TLS "))) tls_settings = b;
+                 if (!tls || !tls_settings) {
+                     fail("the profile editor has no TLS controls");
+                     return true;
+                 }
+                 if (tls_settings->isEnabled()) fail("TLS Settings is enabled without TLS");
+                 e[0]->clear();
+                 tls->setChecked(true);
+                 if (!tls_settings->isEnabled()) fail("Use TLS does not enable TLS Settings");
+                 e[0]->setText(QStringLiteral("127.0.0.1"));
+                 tabs->setCurrentIndex(1);
+                 if (tls_settings->isEnabled()) fail("session 1's TLS enables session 2's TLS Settings");
+                 tabs->setCurrentIndex(0);
+                 if (!tls_settings->isEnabled()) fail("session 1 lost its TLS Settings");
+                 tls->setChecked(false);
                  // TWX1 carries the whole cable: one host and port, no tabs.
                  QComboBox* protocol = nullptr;
                  for (QComboBox* c : d->findChildren<QComboBox*>())
@@ -551,6 +572,7 @@ int main(int argc, char** argv) {
                      fail("TWX1 shows " + e[0]->text().toStdString() + ":" + e[1]->text().toStdString());
                  if (e[2]->isVisible()) fail("TWX1 shows a device name");
                  if (!printer || !printer->isEnabled()) fail("TWX1 has no printer settings");
+                 if (tls_settings->isVisible()) fail("TWX1 shows TLS Settings");
                  return true;
              }},
             {"TWX1 in the profile editor",

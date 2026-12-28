@@ -115,7 +115,6 @@
 #define IDC_PE_DEV1             2083
 #define IDC_PE_TLS1             2087
 #define IDC_PE_TLS_SETTINGS     2088
-#define IDC_PE_TLS_SUMMARY      2089
 #define IDC_PE_SUBTYPE          2091
 #define IDC_PE_CRT              2092
 #define IDC_PE_SESSIONS         2093
