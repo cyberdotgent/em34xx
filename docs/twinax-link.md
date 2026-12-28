@@ -336,6 +336,27 @@ that it answers 00 at the same level until the next byte is posted
 [hypothesis]. Loop-back is not
 affected.
 
+## With Solstice's released code (28 December 2026)
+
+A 3487 and a 3477 on a V3R2 system in Solstice (its `main` of 28 December, after
+v0.6.1), as display 3.0.0 beside the console, all on one WSL2 machine [obs]:
+
+- Both get Sign On in full, sign on, and take 52 of 52 characters typed
+  0.12 s apart. The 3487 takes the patch download and starts over by itself.
+- The controller waits for each answer, and the system waits with it. em34xx
+  takes about one message per pacing slice (`kSliceInstructions`, 2000
+  instructions, about 3.7 ms at 100% speed), so it answers about 270 messages
+  a second. The 3487 then gets Sign On about 190 s after it connects, and
+  a system started with the terminal connected had not finished its IPL
+  after 10 minutes (about 3 minutes without it). Connect after the IPL.
+- A trial build with slices of 250 instructions (not in `main`) answers about
+  1000 a second: Sign On about 30 s after the 3487 connects, and the IPL with
+  the terminal connected done in 208 s. The 3477 was run on this build only.
+- The answers do not depend on it: at 400% speed the same traffic, frame for
+  frame, up to Sign On takes about 16 s.
+- A terminal idle for 10 minutes has dimmed its screen, and the first key only
+  wakes it (docs/bringup-3477.md): not a lost key.
+
 ## Still open on the cable
 
 - The stall after the patch download. What is established [observed]:
