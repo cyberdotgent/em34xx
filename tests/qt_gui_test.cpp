@@ -551,8 +551,17 @@ int main(int argc, char** argv) {
                      fail("TWX1 shows " + e[0]->text().toStdString() + ":" + e[1]->text().toStdString());
                  if (e[2]->isVisible()) fail("TWX1 shows a device name");
                  if (!printer || !printer->isEnabled()) fail("TWX1 has no printer settings");
-                 shot(d, "profile-editor-twx1");
-                 protocol->setCurrentText(QStringLiteral("TN5250"));
+                 return true;
+             }},
+            {"TWX1 in the profile editor",
+             [] {
+                 QWidget* d = window_titled("New Profile: Local test");
+                 if (!d) return false;
+                 shot(d, "profile-editor-twx1");   // a step later: laid out without the tabs
+                 const QList<QLineEdit*> e = d->findChildren<QLineEdit*>();
+                 auto* tabs = d->findChild<QTabBar*>();
+                 for (QComboBox* c : d->findChildren<QComboBox*>())
+                     if (c->findText(QStringLiteral("TWX1")) >= 0) c->setCurrentText(QStringLiteral("TN5250"));
                  if (!tabs->isVisible() || tabs->count() != 2 || tabs->currentIndex() != 0)
                      fail("TN5250 does not bring the session tabs back");
                  if (e[1]->text() != QStringLiteral("23")) fail("TN5250's port is " + e[1]->text().toStdString());
