@@ -716,7 +716,7 @@ bool em34xx::cocoa::tls_settings_dialog(NSWindow* parent, Profile& p, const AppS
 @implementation EMPrinterController {
   @public
     ProfilePrinter _p;
-    size_t _session;
+    std::string _title;
     bool _laserjet;
     NSPanel* _panel;
     NSPopUpButton* _paper;
@@ -738,7 +738,7 @@ bool em34xx::cocoa::tls_settings_dialog(NSWindow* parent, Profile& p, const AppS
 }
 
 - (void)build {
-    _panel = make_panel(ns(format("Printer Settings: Session %zu", _session + 1)), NSMakeSize(420, 200));
+    _panel = make_panel(ns(_title), NSMakeSize(420, 200));
     std::vector<std::string> papers;
     for (PaperStyle s : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar})
         papers.push_back(paper_style_label(s));
@@ -791,10 +791,11 @@ bool em34xx::cocoa::tls_settings_dialog(NSWindow* parent, Profile& p, const AppS
 
 @end
 
-bool em34xx::cocoa::printer_settings_dialog(NSWindow* parent, ProfilePrinter& p, size_t session, bool laserjet) {
+bool em34xx::cocoa::printer_settings_dialog(NSWindow* parent, ProfilePrinter& p, const std::string& title,
+                                            bool laserjet) {
     EMPrinterController* c = [EMPrinterController new];
     c->_p = p;
-    c->_session = session;
+    c->_title = title;
     c->_laserjet = laserjet;
     [c build];
     if (run_sheet(c->_panel, parent) != NSModalResponseOK) return false;
@@ -843,8 +844,9 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     // fields show the selected one.
     NSSegmentedControl* _sessions;
     size_t _session;
-    // How the sessions reach their host (app/attachments.hpp): the kinds
-    // the terminal's line has; the fields follow the chosen one.
+    // How the terminal reaches its host (app/attachments.hpp): one protocol
+    // for the whole terminal, of the kinds its line has. The session
+    // segments are hidden for one that carries the whole cable.
     NSPopUpButton* _protocol;
     std::vector<const Attachment*> _kinds;
     NSGridView* _fields;
@@ -874,13 +876,12 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _hostLabel = label(@"Host:");
     _portLabel = label(@"Port:");
     _fields = form(@[
-        @[ label(@"Protocol:"), _protocol ],
         @[ _hostLabel, hstack(@[ _host, _portLabel, _port ]) ],
         @[ label(@"Device name:"), hstack(@[ _dev, _tls ], 16) ],
     ]);
-    NSStackView* box = vstack(@[ _sessions, _fields ], 10);
+    NSStackView* box = vstack(@[ hstack(@[ label(@"Protocol:"), _protocol ]), _sessions, _fields ], 10);
     box.alignment = NSLayoutAttributeLeading;
-    return group(@"Sessions", box);
+    return group(@"Connection", box);
 }
 
 // The kinds the terminal's line has into the Protocol list.
@@ -888,37 +889,34 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _p.fit_attachment();
     _kinds = profile_attachments(_p.line());
     [_protocol removeAllItems];
-    for (const Attachment* a : _kinds) [_protocol addItemWithTitle:ns(a->label)];
+    for (const Attachment* a : _kinds) {
+        [_protocol addItemWithTitle:ns(a->label)];
+        if (a == _p.attachment()) [_protocol selectItemAtIndex:_protocol.numberOfItems - 1];
+    }
 }
 
 // Show session _session in the fields.
 - (void)showSession {
     const ProfileSession& ps = _p.session(_session);
     const Attachment* kind = _p.attachment();
-    const bool carried = _p.session_carried(_session);
-    for (size_t k = 0; k < _kinds.size(); ++k)
-        if (_kinds[k] == kind) [_protocol selectItemAtIndex:NSInteger(k)];
-    _host.placeholderString = carried ? @"" : _session == 0 ? @"host name or address" : @"optional";
+    _host.placeholderString = _session == 0 ? @"host name or address" : @"optional";
     _host.stringValue = ns(ps.host);
     _port.stringValue = ps.used() || (_session == 0 && ps.port) ? ns(std::to_string(ps.port)) : @"";
     _dev.stringValue = ns(ps.device_name);
     _tls.state = ps.tls ? NSControlStateValueOn : NSControlStateValueOff;
-    _host.enabled = !carried && kind && kind->uses(kFieldHost);
-    _port.enabled = !carried && kind && kind->uses(kFieldPort);
+    _host.enabled = kind && kind->uses(kFieldHost);
+    _port.enabled = kind && kind->uses(kFieldPort);
     _hostLabel.textColor = _host.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
     _portLabel.textColor = _port.enabled ? NSColor.labelColor : NSColor.disabledControlTextColor;
     // The device name row is for kinds that name a device; TLS likewise.
-    [_fields rowAtIndex:2].hidden = !(kind && kind->uses(kFieldDeviceName)) && !(kind && kind->uses(kFieldTls));
+    [_fields rowAtIndex:1].hidden = !(kind && kind->uses(kFieldDeviceName)) && !(kind && kind->uses(kFieldTls));
     _dev.hidden = !(kind && kind->uses(kFieldDeviceName));
     _tls.hidden = !(kind && kind->uses(kFieldTls));
-    _dev.enabled = !carried;
-    _tls.enabled = !carried;
 }
 
 // Read the fields into session _session; false (with a message unless
 // quiet) when the port is invalid.
 - (bool)storeSession:(bool)quiet {
-    if (_p.session_carried(_session)) return true;   // nothing to enter there
     const Attachment* kind = _p.attachment();
     ProfileSession s = _p.session(_session);
     s.host = trim(str(_host.stringValue));
@@ -931,7 +929,9 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     else if (port.empty() && !s.used()) v = 0;
     else if (!parse_uint(port, v) || v == 0 || v > 65535) {
         if (!quiet)
-            error_alert(_panel, format("The port of session %zu is not valid.", _session + 1),
+            error_alert(_panel,
+                        _p.whole_cable() ? std::string("The port is not valid.")
+                                         : format("The port of session %zu is not valid.", _session + 1),
                         "A port is a number from 1 to 65535.");
         return false;
     }
@@ -948,8 +948,9 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _sessions.segmentCount = NSInteger(n);
     for (size_t i = 0; i < n; ++i) [_sessions setLabel:ns(format("Session %zu", i + 1)) forSegment:NSInteger(i)];
     [_sessions sizeToFit];
-    if (_session >= n) _session = 0;
+    if (_session >= n || _p.whole_cable()) _session = 0;
     _sessions.selectedSegment = NSInteger(_session);
+    _sessions.hidden = _p.whole_cable();
     [self showSession];
 }
 
@@ -1080,7 +1081,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
 
 // Printer Settings is for a session that can be the printer (twinax units).
 - (void)updatePrinter {
-    _printerButton.enabled = _p.session_kind(_session) != SessionKind::Display;
+    _printerButton.enabled = _p.can_print(_session);
 }
 
 - (void)printerSettings:(id)sender {
@@ -1089,7 +1090,10 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         [self read:true];
         const Model* m = find_model(_p.model);
         const bool laserjet = m && m->info().laserjet_printer;
-        printer_settings_dialog(_panel, _p.session(_session).printer, _session, laserjet);
+        printer_settings_dialog(_panel, _p.session(_session).printer,
+                                _p.whole_cable() ? "Printer Settings"
+                                                 : format("Printer Settings: Session %zu", _session + 1),
+                                laserjet);
     });
 }
 
@@ -1179,17 +1183,13 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     [self updateTls];
 }
 
-// A protocol for every session at once: the sessions of one cable share
-// it, and a kind for the whole cable leaves only session 1.
 - (void)protocolChosen:(id)sender {
     (void)sender;
     guarded([&] {
         const NSInteger sel = _protocol.indexOfSelectedItem;
         if (sel < 0 || size_t(sel) >= _kinds.size()) return;
-        const Attachment& chosen = *_kinds[size_t(sel)];
         [self storeSession:true];
-        _p.set_attachment(chosen);
-        if (chosen.scope == AttachmentScope::Cable) _session = 0;
+        _p.set_attachment(*_kinds[size_t(sel)]);
         [self fillSessions];
         [self updateTls];
         [self updatePrinter];

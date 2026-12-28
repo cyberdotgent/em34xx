@@ -197,3 +197,27 @@ TEST_CASE("profile: the conventional port follows the protocol") {
         CHECK(p.session(0).port == 9720);
     }
 }
+
+TEST_CASE("profile: the whole cable has one set of printer settings, saved with it") {
+    std::string err;
+    Profile p;   // a 3477: session 2 can be the printer
+    p.session(0).host = "host.example";
+    CHECK_FALSE(p.can_print(0));
+    CHECK(p.can_print(1));
+    p.session(1).printer.paper = "green";
+    p.set_attachment(*find_attachment("twx1"));
+    CHECK(p.whole_cable());
+    CHECK(p.can_print(0));
+    Profile back;
+    REQUIRE(parse_profile(profile_to_toml(p), "saved", back, err));
+    CHECK(back.printer_for("").paper == "green");
+
+    back.set_attachment(*find_attachment("tn5250"));
+    CHECK_FALSE(back.whole_cable());
+    CHECK(back.session(0).printer.is_default());
+    CHECK(back.session(1).printer.paper == "green");
+
+    Profile none;
+    none.set_attachment(*find_attachment("twx1"));
+    CHECK(none.validate() == "TWX1 needs a host name");
+}

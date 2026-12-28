@@ -376,7 +376,7 @@ The editor has the terminal type (a combo box filled from
 drawn grey and reads "IBM 3477 (ROM images needed)", and choosing it names
 the missing files and offers to import them, going back to the previous
 choice when they are still missing), one tab per session of the terminal
-(Session 1 ... Session N; **Protocol**, host, port, optional device name and
+(Session 1 ... Session N; host, port, optional device name and
 **Use TLS**, which also swaps the session's conventional port, 23 and 992; every
 session but the first may stay empty; choosing another terminal type
 changes the tabs, and a used session past the terminal's keeps its tab so
@@ -387,17 +387,16 @@ the host fonts, docs/output-tray.md "Fonts"; the LaserJet faces' rows are
 hidden on a unit without a LaserJet and the dialog shrinks), and **TLS
 Settings...** in the TLS group for the sessions that use TLS.
 
-**Protocol** lists the attachment kinds for the terminal's line
-(`profile_attachments()`: TN5250 and TWX1 on a 5250, TN3270 on a 3270),
-the line's default first. Choosing one on any tab sets it for every session,
-since one cable carries one kind. The page shows only the fields the kind
-uses (TWX1: host and port, no device name or TLS). With TWX1 the other tabs
-stay, their fields disabled: those sessions go over session 1's connection.
-Choosing TN5250 again sets the sessions up one by one. A terminal type of
-the other line puts the profile back on that line's default.
+**Protocol** stands above the session tabs, since the whole terminal has one.
+It lists the attachment kinds for the terminal's line
+(`profile_attachments()`: TN5250 and TWX1 on a 5250, TN3270 on a 3270), the
+line's default first. The fields are the ones the kind uses. TWX1 carries
+the whole cable, so it has no session tabs: one host and port, and one set
+of printer settings. A terminal type of the other line puts the profile
+back on that line's default.
 
-Validated by hand on Windows 11 (December 2026, MSVC build): TWX1 chosen in
-the drop-down. The dialog's layout changed after that.
+An earlier layout, with Protocol on each session tab, was validated by hand
+on Windows 11 (December 2026, MSVC build). This one is untested by hand.
 
 The TLS Settings choices:
 

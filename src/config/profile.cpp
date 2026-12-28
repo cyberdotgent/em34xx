@@ -74,6 +74,18 @@ void Profile::set_attachment(const Attachment& a) {
         if (s1.port == before->port || s1.port == before->tls_port)
             s1.port = s1.tls && a.uses(kFieldTls) ? a.tls_port : a.port;
     }
+    // The cable's printer settings are kept with its one connection, a
+    // session's with the session that can print.
+    if (before && before->scope != a.scope) {
+        ProfilePrinter kept;
+        if (a.scope == AttachmentScope::Cable) kept = printer_for("");
+        else std::swap(kept, session(0).printer);
+        size_t to = 0;
+        if (a.scope == AttachmentScope::Session)
+            for (size_t i = session_slots(); i-- > 0;)
+                if (session_kind(i) != SessionKind::Display) to = i;
+        session(to).printer = kept;
+    }
     for (size_t i = 0; i < sessions.size(); ++i) {
         ProfileSession& s = sessions[i];
         s.protocol = a.id;
@@ -85,11 +97,19 @@ void Profile::set_attachment(const Attachment& a) {
 void Profile::fit_attachment() {
     const Attachment* a = attachment();
     if (!a || !a->in_profiles || a->line != line()) set_attachment(default_attachment(line()));
+    else if (whole_cable()) set_attachment(*a);   // no other session is used
 }
 
-bool Profile::session_carried(size_t i) const {
+bool Profile::whole_cable() const {
     const Attachment* a = attachment();
-    return i > 0 && a && a->scope == AttachmentScope::Cable;
+    return a && a->scope == AttachmentScope::Cable;
+}
+
+bool Profile::can_print(size_t i) const {
+    if (!whole_cable()) return session_kind(i) != SessionKind::Display;
+    for (size_t k = 0; k < session_slots(); ++k)
+        if (session_kind(k) != SessionKind::Display) return true;
+    return false;
 }
 
 bool Profile::any_tls() const {
@@ -108,7 +128,8 @@ std::string Profile::validate() const {
         const std::string pointer = pointing_device_error(m->info(), pointing_device);
         if (!pointer.empty()) return pointer;
     }
-    if (sessions.empty() || !sessions[0].used()) return "session 1 needs a host name";
+    if (sessions.empty() || !sessions[0].used())
+        return whole_cable() ? std::string(attachment()->label) + " needs a host name" : "session 1 needs a host name";
     // One protocol for every used session; a kind for the whole cable is
     // session 1's alone.
     const Attachment* kind = attachment();
@@ -134,7 +155,7 @@ std::string Profile::validate() const {
             }
     for (size_t i = 0; i < sessions.size(); ++i) {
         const ProfileSession& s = sessions[i];
-        const std::string which = format("session %zu", i + 1);
+        const std::string which = whole_cable() ? std::string(kind->label) : format("session %zu", i + 1);
         if (coax && s.device_name.size() > 8) return which + ": an LU name has at most 8 characters";
         if (!s.used()) {
             if (i == 0) return "session 1 needs a host name";

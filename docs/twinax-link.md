@@ -10,7 +10,7 @@ real cable (below).
 
 Selecting it:
 
-- in a profile, **Protocol: TWX1** on session 1, with the controller's host
+- in a profile, **Protocol: TWX1**, with the controller's host
   and port (5251 unless given, the port in Solstice's documentation); TWX1 carries the whole cable, so the terminal's other sessions
   go over that connection and are not set up in the profile
   (docs/architecture.md, "Attachments");

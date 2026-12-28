@@ -167,14 +167,18 @@ struct Profile {
     // Set every session's protocol to `a`, the way the editor does: all
     // sessions share one; a kind for the whole cable leaves only session 1
     // used (the others are cleared), and TLS goes off where a kind has none.
-    // Session 1's port follows when it is the old kind's conventional one.
+    // Session 1's port follows when it is the old kind's conventional one,
+    // and the printer settings move to where the new kind keeps them.
     void set_attachment(const Attachment& a);
     // After the terminal type changed: a protocol the line has no use for
     // becomes the line's default.
     void fit_attachment();
-    // Whether session `i` goes over session 1's connection (a cable kind):
-    // an editor shows its fields but lets nothing be entered.
-    bool session_carried(size_t i) const;
+    // Whether one connection carries the whole cable (session 1's host and
+    // port): an editor then shows no sessions to set up one by one.
+    bool whole_cable() const;
+    // Whether printer settings apply to session `i`: it can be the printer,
+    // or for the whole cable, any of the terminal's sessions can.
+    bool can_print(size_t i) const;
 
     // Fill in `variant` and `phosphor` with what "" stands for (and drop a
     // phosphor the variant does not have), so that two profiles for the same

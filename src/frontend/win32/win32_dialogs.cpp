@@ -554,7 +554,7 @@ namespace {
 
 struct PrinterDlg {
     ProfilePrinter p;
-    size_t session;
+    std::string title;
     bool laserjet;
 };
 
@@ -586,7 +586,7 @@ INT_PTR CALLBACK printer_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_INITDIALOG: {
         PrinterDlg* d = init_dialog_data<PrinterDlg>(dlg, lp);
-        SetWindowTextW(dlg, widen(format("Printer Settings: Session %zu", d->session + 1)).c_str());
+        SetWindowTextW(dlg, widen(d->title).c_str());
         for (PaperStyle st : {PaperStyle::Plain, PaperStyle::GreenBar, PaperStyle::BlueBar})
             combo_add(dlg, IDC_PRN_PAPER, paper_style_label(st));
         PaperStyle chosen = PaperStyle::Plain;
@@ -670,8 +670,8 @@ INT_PTR CALLBACK printer_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
 
 } // namespace
 
-bool printer_settings_dialog(HWND owner, ProfilePrinter& p, size_t session, bool laserjet) {
-    PrinterDlg d{p, session, laserjet};
+bool printer_settings_dialog(HWND owner, ProfilePrinter& p, const std::string& title, bool laserjet) {
+    PrinterDlg d{p, title, laserjet};
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_PRINTER), owner, guarded_dialog<printer_proc>,
                         reinterpret_cast<LPARAM>(&d)) != IDOK)
         return false;
@@ -823,14 +823,24 @@ void profile_make_page(HWND dlg, ProfileDlg& d) {
 }
 
 // Lay the page on the tab control's display area (below the tab row, which
-// depends on the tabs there are).
+// depends on the tabs there are). A protocol for the whole cable has no
+// tabs: the page then takes their place on the dialog's own background.
 void profile_place_page(HWND dlg, const ProfileDlg& d) {
     if (!d.page) return;
     const HWND tabs = GetDlgItem(dlg, IDC_PE_SESSIONS);
     RECT r;
     GetWindowRect(tabs, &r);
     MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&r), 2);
-    TabCtrl_AdjustRect(tabs, FALSE, &r);
+    const bool cable = d.p.whole_cable();
+    if (cable) {
+        RECT indent{4, 0, 0, 0};
+        MapDialogRect(dlg, &indent);
+        r.left += indent.left;
+    } else {
+        TabCtrl_AdjustRect(tabs, FALSE, &r);
+    }
+    ShowWindow(tabs, cable ? SW_HIDE : SW_SHOW);
+    EnableThemeDialogTexture(d.page, cable || dialog_is_dark(dlg) ? ETDT_DISABLE : ETDT_ENABLETAB);
     // Directly above the tabs in Z order: under them, Windows paints the
     // tab control over the page's labels and check box (observed on
     // Windows 11; Wine draws it either way). The page is then just before
@@ -838,25 +848,25 @@ void profile_place_page(HWND dlg, const ProfileDlg& d) {
     const HWND above = GetWindow(tabs, GW_HWNDPREV);
     SetWindowPos(d.page, above ? above : HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                  SWP_SHOWWINDOW);
+    RedrawWindow(d.page, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 // The kinds the terminal's line has into the Protocol list.
-void profile_fill_protocols(ProfileDlg& d) {
+void profile_fill_protocols(HWND dlg, ProfileDlg& d) {
     d.p.fit_attachment();
     d.kinds = profile_attachments(d.p.line());
-    SendDlgItemMessageW(d.page, IDC_PE_PROTOCOL, CB_RESETCONTENT, 0, 0);
-    for (const Attachment* a : d.kinds) combo_add(d.page, IDC_PE_PROTOCOL, a->label);
+    SendDlgItemMessageW(dlg, IDC_PE_PROTOCOL, CB_RESETCONTENT, 0, 0);
+    for (size_t k = 0; k < d.kinds.size(); ++k) {
+        combo_add(dlg, IDC_PE_PROTOCOL, d.kinds[k]->label);
+        if (d.kinds[k] == d.p.attachment()) combo_set_sel(dlg, IDC_PE_PROTOCOL, int(k));
+    }
 }
 
-// Show session d.session in the fields: the ones its protocol uses, enabled
-// unless the session goes over session 1's connection.
+// Show session d.session in the fields: the ones the protocol uses.
 void profile_show_session(HWND, const ProfileDlg& d) {
     const HWND dlg = d.page;
     const ProfileSession& ps = d.p.session(d.session);
     const Attachment* kind = d.p.attachment();
-    const bool carried = d.p.session_carried(d.session);
-    for (size_t k = 0; k < d.kinds.size(); ++k)
-        if (d.kinds[k] == kind) combo_set_sel(dlg, IDC_PE_PROTOCOL, int(k));
     set_text(dlg, IDC_PE_HOST1, ps.host);
     set_text(dlg, IDC_PE_PORT1, ps.used() || (d.session == 0 && ps.port) ? std::to_string(ps.port) : std::string());
     set_text(dlg, IDC_PE_DEV1, ps.device_name);
@@ -865,7 +875,7 @@ void profile_show_session(HWND, const ProfileDlg& d) {
         const bool uses = kind && kind->uses(f);
         for (int id : ids) {
             ShowWindow(GetDlgItem(dlg, id), uses ? SW_SHOW : SW_HIDE);
-            EnableWindow(GetDlgItem(dlg, id), uses && !carried);
+            EnableWindow(GetDlgItem(dlg, id), uses);
         }
     };
     field({IDC_PE_HOST_LABEL, IDC_PE_HOST1}, kFieldHost);
@@ -877,7 +887,6 @@ void profile_show_session(HWND, const ProfileDlg& d) {
 // Read the fields into session d.session; false (with a message unless
 // quiet) when the port is invalid.
 bool profile_store_session(HWND owner, ProfileDlg& d, bool quiet) {
-    if (d.p.session_carried(d.session)) return true;   // nothing to enter there
     const HWND dlg = d.page;
     const Attachment* kind = d.p.attachment();
     ProfileSession s = d.p.session(d.session);
@@ -890,7 +899,9 @@ bool profile_store_session(HWND owner, ProfileDlg& d, bool quiet) {
     if (port.empty() && kind && (s.tls ? kind->tls_port : kind->port)) v = s.tls ? kind->tls_port : kind->port;
     else if (port.empty() && !s.used()) v = 0;
     else if (!parse_uint(port, v) || v == 0 || v > 65535) {
-        if (!quiet) error_box(owner, format("Session %zu: the port must be a number from 1 to 65535.", d.session + 1));
+        if (!quiet) error_box(owner,
+                      (d.p.whole_cable() ? std::string("The port") : format("Session %zu: the port", d.session + 1)) +
+                          " must be a number from 1 to 65535.");
         return false;
     }
     s.port = uint16_t(v);
@@ -901,7 +912,7 @@ bool profile_store_session(HWND owner, ProfileDlg& d, bool quiet) {
 // The session tabs: one per session of the selected terminal, and one for
 // each used session past them (so that it can be cleared).
 void profile_fill_sessions(HWND dlg, ProfileDlg& d) {
-    profile_fill_protocols(d);
+    profile_fill_protocols(dlg, d);
     const HWND tabs = GetDlgItem(dlg, IDC_PE_SESSIONS);
     TabCtrl_DeleteAllItems(tabs);
     const size_t n = d.p.session_slots();
@@ -914,7 +925,7 @@ void profile_fill_sessions(HWND dlg, ProfileDlg& d) {
         SendMessageW(tabs, TCM_INSERTITEMW, WPARAM(i), reinterpret_cast<LPARAM>(&item));
     }
     profile_place_page(dlg, d);
-    if (d.session >= n) d.session = 0;
+    if (d.session >= n || d.p.whole_cable()) d.session = 0;
     TabCtrl_SetCurSel(tabs, int(d.session));
     profile_show_session(dlg, d);
 }
@@ -951,7 +962,7 @@ void profile_update_tls(HWND dlg, ProfileDlg& d) {
             which += which.empty() ? format("session %zu", i + 1) : format(", %zu", i + 1);
     EnableWindow(GetDlgItem(dlg, IDC_PE_TLS_SETTINGS), !which.empty());
     // Printer Settings is for a session that can be the printer (twinax units).
-    EnableWindow(GetDlgItem(dlg, IDC_PE_PRINTER_SETTINGS), d.p.session_kind(d.session) != SessionKind::Display);
+    EnableWindow(GetDlgItem(dlg, IDC_PE_PRINTER_SETTINGS), d.p.can_print(d.session));
     set_text(dlg, IDC_PE_TLS_SUMMARY,
              which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(d.p, *d.s) + ".");
 }
@@ -1059,16 +1070,11 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
         }
         case IDC_PE_PROTOCOL: {
-            // A protocol for every session at once: the sessions of one
-            // cable share it, and a kind for the whole cable leaves only
-            // session 1.
             if (HIWORD(wp) != CBN_SELCHANGE) break;
-            const int sel = combo_sel(d->page, IDC_PE_PROTOCOL);
+            const int sel = combo_sel(dlg, IDC_PE_PROTOCOL);
             if (sel < 0 || size_t(sel) >= d->kinds.size()) return TRUE;
-            const Attachment& chosen = *d->kinds[size_t(sel)];
             profile_store_session(dlg, *d, true);
-            d->p.set_attachment(chosen);
-            if (chosen.scope == AttachmentScope::Cable) d->session = 0;
+            d->p.set_attachment(*d->kinds[size_t(sel)]);
             profile_fill_sessions(dlg, *d);
             profile_update_tls(dlg, *d);
             return TRUE;
@@ -1080,7 +1086,9 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
         case IDC_PE_PRINTER_SETTINGS: {
             profile_read(dlg, *d, true);
             const Model* m = find_model(d->p.model);
-            printer_settings_dialog(dlg, d->p.session(d->session).printer, d->session,
+            printer_settings_dialog(dlg, d->p.session(d->session).printer,
+                                    d->p.whole_cable() ? "Printer Settings"
+                                                       : format("Printer Settings: Session %zu", d->session + 1),
                                     m && m->info().laserjet_printer);
             return TRUE;
         }

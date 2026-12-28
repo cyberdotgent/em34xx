@@ -199,8 +199,9 @@ each with its own host. A cable kind carries the whole line over one
 connection: every station address goes to the controller at the other end,
 which decides what each session shows. One cable cannot be both, so a
 profile has one protocol for all its used sessions, and with a cable kind
-only session 1 is used (`Profile::validate()`; the editors set every
-session's protocol at once and show the other sessions' fields disabled).
+only session 1 is used (`Profile::validate()`; the editors have one
+Protocol above the sessions, and show no session tabs for a cable kind).
+The cable's printer settings are session 1's in the profile.
 
 ### Adding an attachment
 

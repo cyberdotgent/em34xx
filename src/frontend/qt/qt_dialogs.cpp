@@ -381,8 +381,8 @@ size_t tls_fetch_session(const Profile& p) {
 
 } // namespace
 
-bool printer_settings_dialog(QWidget* owner, ProfilePrinter& p, size_t session, bool laserjet) {
-    DialogPtr dlg(make_dialog(owner, format("Printer Settings: Session %zu", session + 1)));
+bool printer_settings_dialog(QWidget* owner, ProfilePrinter& p, const std::string& title, bool laserjet) {
+    DialogPtr dlg(make_dialog(owner, title));
     QDialog* self = dlg.get();
     auto* layout = new QVBoxLayout(self);
     auto* form = new QFormLayout;
@@ -705,10 +705,21 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     QObject::connect(tube, qOverload<int>(&QComboBox::currentIndexChanged), self,
                      [&](int) { p.phosphor = selected_tube(); });
 
-    // The sessions: a tab per session of the terminal (and one per used
-    // session past them, so that it can be cleared) over one set of fields.
-    auto* sessions = new QGroupBox(QStringLiteral("Sessions"), self);
+    // How the terminal reaches its host (app/attachments.hpp): one protocol
+    // for the whole terminal, of the kinds its line has. Under it a tab per
+    // session of the terminal (and one per used session past them, so that
+    // it can be cleared) over one set of fields; no tabs for a protocol
+    // that carries the whole cable over one connection.
+    auto* sessions = new QGroupBox(QStringLiteral("Connection"), self);
     auto* sv = new QVBoxLayout(sessions);
+    auto* protocol = new QComboBox(sessions);
+    auto* protocol_label = plain_label(QStringLiteral("Pr&otocol:"), sessions);
+    protocol_label->setBuddy(protocol);
+    auto* protocol_row = new QHBoxLayout;
+    protocol_row->addWidget(protocol_label);
+    protocol_row->addWidget(protocol);
+    protocol_row->addStretch(1);
+    sv->addLayout(protocol_row);
     auto* tabs = new QTabBar(sessions);
     tabs->setExpanding(false);
     tabs->setDrawBase(true);
@@ -716,11 +727,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* page = new QWidget(sessions);
     auto* sg = new QGridLayout(page);
     sg->setContentsMargins(0, 0, 0, 0);
-    // How the session reaches its host (app/attachments.hpp): the kinds
-    // the terminal's line has, and only the fields the chosen one uses.
-    auto* protocol = new QComboBox(page);
-    auto* protocol_label = plain_label(QStringLiteral("Pr&otocol:"), page);
-    protocol_label->setBuddy(protocol);
+    // Only the fields the protocol uses are shown.
     auto* host = new QLineEdit(page);
     host->setMinimumWidth(220);
     auto* port = new QLineEdit(page);
@@ -735,16 +742,15 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     host_label->setBuddy(host);
     port_label->setBuddy(port);
     dev_label->setBuddy(dev);
-    sg->addWidget(protocol_label, 0, 0);
-    sg->addWidget(protocol, 0, 1);
-    sg->addWidget(host_label, 1, 0);
-    sg->addWidget(host, 1, 1);
-    sg->addWidget(port_label, 1, 2);
-    sg->addWidget(port, 1, 3);
-    sg->addWidget(dev_label, 2, 0);
-    sg->addWidget(dev, 2, 1);
-    sg->addWidget(use_tls, 2, 2, 1, 2);
+    sg->addWidget(host_label, 0, 0);
+    sg->addWidget(host, 0, 1);
+    sg->addWidget(port_label, 0, 2);
+    sg->addWidget(port, 0, 3);
+    sg->addWidget(dev_label, 1, 0);
+    sg->addWidget(dev, 1, 1);
+    sg->addWidget(use_tls, 1, 2, 1, 2);
     sv->addWidget(page);
+    sv->addStretch(1);   // what the hidden fields leave stays below
     layout->addWidget(sessions);
 
     auto* tls_row = new QHBoxLayout;
@@ -766,7 +772,10 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         p.fit_attachment();
         kinds = profile_attachments(p.line());
         protocol->clear();
-        for (const Attachment* a : kinds) protocol->addItem(qs(a->label));
+        for (const Attachment* a : kinds) {
+            protocol->addItem(qs(a->label));
+            if (a == p.attachment()) protocol->setCurrentIndex(protocol->count() - 1);
+        }
         showing = false;
     };
     // Session `session` into the fields.
@@ -774,29 +783,23 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         showing = true;
         const ProfileSession& ps = p.session(session);
         const Attachment* kind = p.attachment();
-        const bool carried = p.session_carried(session);
-        for (size_t k = 0; k < kinds.size(); ++k)
-            if (kinds[k] == kind) protocol->setCurrentIndex(int(k));
         host->setText(qs(ps.host));
         port->setText(qs(ps.used() || (session == 0 && ps.port) ? std::to_string(ps.port) : std::string()));
         dev->setText(qs(ps.device_name));
         use_tls->setChecked(ps.tls);
-        host->setPlaceholderText(carried ? QString() : session > 0 ? QStringLiteral("optional") : QString());
+        host->setPlaceholderText(session > 0 ? QStringLiteral("optional") : QString());
         for (QWidget* w : {static_cast<QWidget*>(host), static_cast<QWidget*>(host_label)})
-            w->setEnabled(!carried && kind && kind->uses(kFieldHost));
+            w->setEnabled(kind && kind->uses(kFieldHost));
         for (QWidget* w : {static_cast<QWidget*>(port), static_cast<QWidget*>(port_label)})
-            w->setEnabled(!carried && kind && kind->uses(kFieldPort));
+            w->setEnabled(kind && kind->uses(kFieldPort));
         for (QWidget* w : {static_cast<QWidget*>(dev), static_cast<QWidget*>(dev_label)})
             w->setVisible(kind && kind->uses(kFieldDeviceName));
-        dev->setEnabled(!carried);
         use_tls->setVisible(kind && kind->uses(kFieldTls));
-        use_tls->setEnabled(!carried);
         showing = false;
     };
     // The fields into session `session`; false (with a message unless
     // quiet) when the port is invalid.
     auto store_session = [&](bool quiet) {
-        if (p.session_carried(session)) return true;   // nothing to enter there
         const Attachment* kind = p.attachment();
         ProfileSession ss = p.session(session);
         ss.host = trim(us(host->text()));
@@ -808,7 +811,8 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         if (pt.empty() && kind && (ss.tls ? kind->tls_port : kind->port)) v = ss.tls ? kind->tls_port : kind->port;
         else if (pt.empty() && !ss.used()) v = 0;
         else if (!parse_uint(pt, v) || v == 0 || v > 65535) {
-            if (!quiet) error_box(self, format("Session %zu: the port must be a number from 1 to 65535.", session + 1));
+            if (!quiet) error_box(self, (p.whole_cable() ? std::string("The port") : format("Session %zu: the port", session + 1)) +
+                                         " must be a number from 1 to 65535.");
             return false;
         }
         ss.port = uint16_t(v);
@@ -822,8 +826,9 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         while (tabs->count() > 0) tabs->removeTab(tabs->count() - 1);
         const size_t n = p.session_slots();
         for (size_t i = 0; i < n; ++i) tabs->addTab(qs(format("Session %zu", i + 1)));
-        if (session >= n) session = 0;
+        if (session >= n || p.whole_cable()) session = 0;
         tabs->setCurrentIndex(int(session));
+        tabs->setVisible(!p.whole_cable());
         showing = false;
         show_session();
     };
@@ -849,7 +854,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             qs(which.empty() ? std::string() : "TLS for " + which + ": " + tls_summary(p, s) + "."));
     };
     // Printer Settings is for a session that can be the printer (twinax units).
-    auto update_printer = [&] { printer_button->setEnabled(p.session_kind(session) != SessionKind::Display); };
+    auto update_printer = [&] { printer_button->setEnabled(p.can_print(session)); };
     follow_model = [&] {
         read(true);
         fill_sessions();
@@ -882,13 +887,10 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
             port->setText(qs(std::to_string(on ? kind->tls_port : kind->port)));
         update_tls();
     });
-    // A protocol for every session at once: the sessions of one cable share
-    // it, and a kind for the whole cable leaves only session 1.
     QObject::connect(protocol, qOverload<int>(&QComboBox::currentIndexChanged), self, [&](int sel) {
         if (showing || sel < 0 || size_t(sel) >= kinds.size()) return;
         store_session(true);
         p.set_attachment(*kinds[size_t(sel)]);
-        if (kinds[size_t(sel)]->scope == AttachmentScope::Cable) session = 0;
         fill_sessions();
         update_tls();
         update_printer();
@@ -904,7 +906,10 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         guarded(self, [&] {
             read(true);
             const Model* m = find_model(p.model);
-            printer_settings_dialog(self, p.session(session).printer, session, m && m->info().laserjet_printer);
+            printer_settings_dialog(self, p.session(session).printer,
+                                    p.whole_cable() ? "Printer Settings"
+                                                    : format("Printer Settings: Session %zu", session + 1),
+                                    m && m->info().laserjet_printer);
         });
     });
 

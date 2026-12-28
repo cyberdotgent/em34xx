@@ -532,6 +532,31 @@ int main(int argc, char** argv) {
                  e[1]->setText(QStringLiteral("9"));   // discard: nothing listens, the session retries
                  // Use TLS on session 1 swaps 23 and 992 only; 9 stays.
                  shot(d, "profile-editor");
+                 // TWX1 carries the whole cable: one host and port, no tabs.
+                 QComboBox* protocol = nullptr;
+                 for (QComboBox* c : d->findChildren<QComboBox*>())
+                     if (c->findText(QStringLiteral("TWX1")) >= 0) protocol = c;
+                 if (!protocol || protocol->currentText() != QStringLiteral("TN5250")) {
+                     fail("the 3477 does not start on TN5250 with TWX1 on offer");
+                     return true;
+                 }
+                 QPushButton* printer = nullptr;
+                 for (QPushButton* b : d->findChildren<QPushButton*>())
+                     if (b->text().contains(QStringLiteral("rinter Settings"))) printer = b;
+                 e[1]->setText(QStringLiteral("23"));
+                 tabs->setCurrentIndex(1);
+                 protocol->setCurrentText(QStringLiteral("TWX1"));
+                 if (tabs->isVisible()) fail("TWX1 shows session tabs");
+                 if (e[0]->text() != QStringLiteral("127.0.0.1") || e[1]->text() != QStringLiteral("5251"))
+                     fail("TWX1 shows " + e[0]->text().toStdString() + ":" + e[1]->text().toStdString());
+                 if (e[2]->isVisible()) fail("TWX1 shows a device name");
+                 if (!printer || !printer->isEnabled()) fail("TWX1 has no printer settings");
+                 shot(d, "profile-editor-twx1");
+                 protocol->setCurrentText(QStringLiteral("TN5250"));
+                 if (!tabs->isVisible() || tabs->count() != 2 || tabs->currentIndex() != 0)
+                     fail("TN5250 does not bring the session tabs back");
+                 if (e[1]->text() != QStringLiteral("23")) fail("TN5250's port is " + e[1]->text().toStdString());
+                 e[1]->setText(QStringLiteral("9"));
                  return click(d, "Save");
              }},
             {"profile listed, edit TLS settings",
