@@ -101,6 +101,9 @@ public:
         reply(msg);
     }
     void no_response() override { reply({}); }
+    // The link device forgets a message a reset interrupts and reports no
+    // outcome for it. The controller still gets its R: no station answered.
+    void terminal_reset() override { reply({}); }
 
     std::string describe() const override {
         std::lock_guard<std::mutex> g(mu_);

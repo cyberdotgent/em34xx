@@ -290,6 +290,37 @@ TEST_CASE("remote twinax host speaks TWX1") {
     CHECK(down);
 }
 
+TEST_CASE("remote twinax host: a reset in the middle of a message answers it") {
+    TestController c;
+    std::string err;
+    auto host = make_remote_twinax_host("127.0.0.1", c.port, err);
+    REQUIRE(host);
+    c.ctl = c.listener.accept(2000);
+    REQUIRE(c.ctl.valid());
+    uint8_t rec[5];
+    c.recv_exact(rec, 5);
+    const uint8_t out[] = {'T', 'W', 'X', '1', '\n', 'M', 0, 1, 0, 0x10};
+    REQUIRE(c.ctl.send_all(out, sizeof out));
+    TwinaxMessage msg;
+    REQUIRE(wait_message(*host, msg));
+
+    // The link device reports no outcome for a message a reset interrupts.
+    host->terminal_reset();
+    const uint8_t empty[] = {'R', 0, 0};
+    c.recv_exact(rec, 3);
+    CHECK(std::memcmp(rec, empty, 3) == 0);
+
+    // A reset with nothing outstanding sends nothing, and the link goes on:
+    // the next R is the next message's.
+    host->terminal_reset();
+    REQUIRE(c.ctl.send_all(out + 5, sizeof out - 5));
+    REQUIRE(wait_message(*host, msg));
+    host->from_station({TwinaxFrame{0x55, 7}});
+    c.recv_exact(rec, 5);
+    const uint8_t answer[] = {'R', 0, 1, 7, 0x55};
+    CHECK(std::memcmp(rec, answer, 5) == 0);
+}
+
 TEST_CASE("remote twinax host: an absent controller never holds up the terminal") {
     // A port nothing listens on, and a name that may take long to resolve:
     // the emulation thread's calls return at once either way.

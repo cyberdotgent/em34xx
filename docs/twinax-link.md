@@ -21,8 +21,7 @@ Selecting it:
 
 Status: `src/host/remote/` (the terminal's end) and
 `src/host/twinax/twx1.hpp` (the records, without sockets). Tested against a
-stand-in controller in the tests, and, on the earlier prototype branch,
-against the 2661 workstation controller card in the Local Testing Harness, running IBM's
+stand-in controller in the tests and against the 2661 workstation controller card in the Local Testing Harness, running IBM's
 controller code (see "With a real controller's code" below). No released
 controller speaks TWX1 yet.
 
@@ -42,7 +41,8 @@ while the controller is away. Each side first sends the five bytes
   message has more than one frame.
 - Every `M` gets exactly one `R`. An `R` with no frames means that no
   station answered within the turnaround time, or that the message takes no
-  answer (an Activate Write's data, a queued command).
+  answer (an Activate Write's data, a queued command). A message the
+  terminal was reset or switched off in the middle of gets an empty `R` too.
 - The terminal answers when its own emulated line has carried the message
   and the response, so the controller must wait for the `R`; the wait is
   short in real time but not zero.
