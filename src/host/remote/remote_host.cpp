@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace em34xx {
@@ -22,10 +23,14 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// How long the terminal stands still for the controller's next message after
-// a command or a write. On a loaded PC that took up to 12.5 ms [observed];
-// the wait ends as soon as the message is there.
-constexpr auto kFollowupWait = std::chrono::milliseconds(20);
+// How long the terminal stands still for the controller's next message; the
+// wait ends as soon as the message is there. After an Activate Write the next
+// one follows at once on a cable, but on a loaded PC it took up to 12.5 ms
+// [observed]. After other commands the controller may leave the terminal time
+// to execute them, which a long wait would take away.
+constexpr auto kNoWait = std::chrono::milliseconds(0);
+constexpr auto kFollowupWait = std::chrono::milliseconds(3);
+constexpr auto kWriteFollowupWait = std::chrono::milliseconds(20);
 constexpr auto kRetry = std::chrono::seconds(1);
 constexpr int kConnectTimeoutMs = 3000;
 constexpr int kRecvSliceMs = 100;   // how often the I/O thread looks at stop_
@@ -77,9 +82,9 @@ public:
         // the cable it follows within the turnaround time. Wait for it once,
         // briefly, so that the terminal does not run on for milliseconds of
         // its own time in between and look idle too soon.
-        if (followup_) {
-            followup_ = false;
-            cv_.wait_for(lk, kFollowupWait, [this] { return has_message_ || stop_; });
+        if (followup_ > kNoWait) {
+            const auto wait = std::exchange(followup_, kNoWait);
+            cv_.wait_for(lk, wait, [this] { return has_message_ || stop_; });
         }
         if (!has_message_) return false;
         out = message_;
@@ -144,8 +149,9 @@ private:
             twx1::encode('R', msg, outbox_);
             // The first poll after an Activate Write counts too: the next queue
             // load may follow it at once (docs/twinax-link.md).
-            followup_ = !poll || after_write_;
-            after_write_ = !last_.empty() && (last_[0].data & 0x1F) == 0x01;
+            const bool write = !last_.empty() && (last_[0].data & 0x1F) == 0x01;
+            followup_ = write || (poll && after_write_) ? kWriteFollowupWait : poll ? kNoWait : kFollowupWait;
+            after_write_ = write;
         }
         cv_.notify_all();
     }
@@ -277,7 +283,7 @@ private:
     TwinaxMessage message_;
     std::vector<uint8_t> outbox_;  // the R records to send
     uint64_t generation_ = 0;      // counts dropped links: an answer for an older one is not sent
-    bool followup_ = false;        // an answer went out; the next message may follow at once
+    std::chrono::milliseconds followup_ = kNoWait;   // an answer went out; the next message may follow at once
     std::string error_;
 
     // Emulation thread only.

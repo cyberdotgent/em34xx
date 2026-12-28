@@ -316,6 +316,11 @@ TEST_CASE("remote twinax host: the terminal waits for the message after a write,
     double shortest = 1000;   // the best of a few: a loaded PC may delay any one
     for (int i = 0; i < 5; ++i) shortest = std::min(shortest, poll());
     CHECK(shortest < 10);
+    // A queue load: briefly, since the terminal needs the time to execute it.
+    shortest = 1000;
+    for (int i = 0; i < 5; ++i) shortest = std::min(shortest, stall({'M', 0, 1, 0, 0x62}));
+    CHECK(shortest >= 2);
+    CHECK(shortest < 15);
 }
 
 TEST_CASE("remote twinax host: a reset in the middle of a message answers it") {

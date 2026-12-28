@@ -57,8 +57,9 @@ lookup, connecting (and retrying once a second while the controller is
 away) and sending. The emulation thread takes whole messages from a queue
 and leaves its answers in another, so a controller that is down, slow or
 unreachable never holds up the terminal. The one wait it keeps is a
-wait on that queue: up to 20 ms for the controller's next message after a
-command or a write, and after the first poll that follows an Activate Write
+wait on that queue: for the controller's next message, up to 3 ms after a
+command, and up to 20 ms after an Activate Write and the first poll that
+follows it
 (below, "Busy seen by the next poll" and the item after it).
 
 ## The other end: a simulator or a gateway
@@ -156,11 +157,15 @@ What the real controller needed from the model:
   command and expects "busy" until the terminal is done. Between two TCP
   messages the terminal used to run on for milliseconds of its own time and
   looked idle too soon, so after answering a command or a write the remote
-  host waits for the controller's next message, up to 20 ms; the wait ends
-  when the message is there. It was 3 ms at first. With IBM's 5362 code in
+  host waits for the controller's next message, up to 3 ms after a command
+  and 20 ms after an Activate Write; the wait ends when the message is there.
+  It was 3 ms for both at first. With IBM's 5362 code in
   SIM/36 on a loaded PC the poll after an Activate Write came 4.5 to 12.5 ms
   later, found the terminal not busy, and the controller sent the write
-  again, which the terminal rejects [observed].
+  again, which the terminal rejects [observed]. 20 ms after every command is
+  wrong: the 5362 polls some 25 ms after its first Set Mode and queue load,
+  the terminal had stood still for most of that, sometimes answered with
+  power-on status and busy (`8E`), and was given up for 3 s [observed].
 - **A queue load right after an Activate Write.** The controller may send it
   without waiting for "not busy" (PAI 2.7), and the 5362 does, normally some
   170 us after the data. The firmware then finds it when it ends the write
