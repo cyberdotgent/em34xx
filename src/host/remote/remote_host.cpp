@@ -142,7 +142,10 @@ private:
             std::lock_guard<std::mutex> g(mu_);
             if (reply_generation_ != generation_) return;   // that link is gone
             twx1::encode('R', msg, outbox_);
-            followup_ = !poll;
+            // The first poll after an Activate Write counts too: the next queue
+            // load may follow it at once (docs/twinax-link.md).
+            followup_ = !poll || after_write_;
+            after_write_ = !last_.empty() && (last_[0].data & 0x1F) == 0x01;
         }
         cv_.notify_all();
     }
@@ -281,6 +284,7 @@ private:
     bool awaiting_reply_ = false;
     uint64_t reply_generation_ = 0;
     TwinaxMessage last_;
+    bool after_write_ = false;   // the last message was an Activate Write
     uint64_t messages_ = 0, responses_ = 0;   // (read by describe(), under the machine lock)
     uint64_t now_ns_ = 0, last_message_ns_ = 0;
 };

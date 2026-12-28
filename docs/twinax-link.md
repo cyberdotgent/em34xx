@@ -56,9 +56,10 @@ The terminal's end does all its network work on a thread of its own: name
 lookup, connecting (and retrying once a second while the controller is
 away) and sending. The emulation thread takes whole messages from a queue
 and leaves its answers in another, so a controller that is down, slow or
-unreachable never holds up the terminal. The one wait it keeps is the
-up to 20 ms for the controller's next message after a command or a write (below,
-"Busy seen by the next poll"), a wait on that queue.
+unreachable never holds up the terminal. The one wait it keeps is a
+wait on that queue: up to 20 ms for the controller's next message after a
+command or a write, and after the first poll that follows an Activate Write
+(below, "Busy seen by the next poll" and the item after it).
 
 ## The other end: a simulator or a gateway
 
@@ -168,12 +169,20 @@ What the real controller needed from the model:
   firmware has served "activate done" but before it drops busy. The
   firmware's queue reset then throws it away: the next Activate Write is
   rejected and its text is missing [observed, 3487 and 3477].
-  **Temporary**: for this kind of host only, the engine holds such a message
-  back until busy is dropped and the queue program is back in place, 20 ms
-  of terminal time at most (`TwinaxEngine::hold_late_command()`). It goes by
-  the request bits, the busy latch and the channel program, not by firmware
-  addresses. `EM34XX_TWX_NO_HOLD=1` switches it off. What the real line
-  hardware does with a command in that window is not known.
+  So the lateness is this link's, not the controller's: on a cable the load
+  comes on time. The 5362 sends exactly one poll between the write and the
+  load [observed, 123 of 124 writes], so the remote host also waits, up to
+  20 ms, after the first poll that follows an Activate Write, and the
+  terminal's clock stands still meanwhile. With a test controller that sent
+  the load up to 3 ms late, 15 of 6000 loads were lost without this wait and
+  none of 6000 with it [observed].
+  **Temporary**, for a load that comes later than that: with this kind of
+  host the engine holds such a message back until busy is dropped and the
+  queue program is back in place, 20 ms of terminal time at most
+  (`TwinaxEngine::hold_late_command()`). It goes by the request bits, the
+  busy latch and the channel program, not by firmware addresses.
+  `EM34XX_TWX_NO_HOLD=1` switches it off. What the real line hardware does
+  with a command in that window is not known.
 
 ## A 2661 that skips the patch download (21 December run)
 

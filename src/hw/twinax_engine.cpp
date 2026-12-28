@@ -280,7 +280,8 @@ void TwinaxEngine::inject(const TwinaxMessage& msg, bool bad_parity) {
 // between serving 04 and dropping busy, the firmware resets its command
 // queue and acknowledges "command queued" with it, so a load that comes then
 // is lost [observed]. A controller on a byte stream gets there when its
-// process is held up while the terminal's clock runs on.
+// process is held up while the terminal's clock runs on. The remote host
+// waits for the load (docs/twinax-link.md); this catches one still later.
 //
 // Such a load waits until the firmware is through: busy dropped, and the
 // queue program, whose first byte it replaces by "end" (84) meanwhile, put
