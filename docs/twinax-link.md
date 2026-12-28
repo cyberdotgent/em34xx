@@ -160,6 +160,20 @@ What the real controller needed from the model:
   SIM/36 on a loaded PC the poll after an Activate Write came 4.5 to 12.5 ms
   later, found the terminal not busy, and the controller sent the write
   again, which the terminal rejects [observed].
+- **A queue load right after an Activate Write.** The controller may send it
+  without waiting for "not busy" (PAI 2.7), and the 5362 does, normally some
+  170 us after the data. The firmware then finds it when it ends the write
+  and executes it [observed]. If the controller's process is held up for a
+  moment while the terminal's clock runs on, the load comes later, after the
+  firmware has served "activate done" but before it drops busy. The
+  firmware's queue reset then throws it away: the next Activate Write is
+  rejected and its text is missing [observed, 3487 and 3477].
+  **Temporary**: for this kind of host only, the engine holds such a message
+  back until busy is dropped and the queue program is back in place, 20 ms
+  of terminal time at most (`TwinaxEngine::hold_late_command()`). It goes by
+  the request bits, the busy latch and the channel program, not by firmware
+  addresses. `EM34XX_TWX_NO_HOLD=1` switches it off. What the real line
+  hardware does with a command in that window is not known.
 
 ## A 2661 that skips the patch download (21 December run)
 

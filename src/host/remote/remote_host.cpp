@@ -99,6 +99,10 @@ public:
         return true;
     }
 
+    // EM34XX_TWX_NO_HOLD=1 hands every message to the terminal as it comes
+    // (TwinaxEngine::hold_late_command()).
+    bool untimed() const override { return !no_hold_; }
+
     void from_station(const TwinaxMessage& msg) override {
         ++responses_;
         reply(msg);
@@ -257,6 +261,7 @@ private:
 
     const std::string host_;
     const uint16_t port_;
+    const bool no_hold_ = std::getenv("EM34XX_TWX_NO_HOLD") != nullptr;
     std::FILE* capture_ = nullptr;
     std::thread io_;
 

@@ -457,6 +457,72 @@ TEST_CASE("twinax engine: back-to-back Activate Writes, each followed by polls")
     CHECK(r.bus.peek8(0x3000) == 0x40);
 }
 
+TEST_CASE("twinax engine: a late command waits while the firmware ends an Activate Write") {
+    struct Host : ScriptTwinaxHost {
+        bool untimed_line = true;
+        bool untimed() const override { return untimed_line; }
+    };
+    Rig r;
+    Host host;
+    r.eng->set_host([&host]() -> TwinaxHost* { return &host; });
+    r.desc(0, 0x0C, 0x00);
+    r.desc16(0, 6, 0x1F10);
+    r.desc(0, 5, 0x10);
+    const auto run_ms = [&](unsigned ms) {
+        for (uint64_t t = 0; t < ms * (kClock / 1000); t += 80) r.eng->tick(80);
+    };
+    const auto queued = [&]() { return (r.req & 0x02) != 0; };
+    arm_write(r, 0x2000, 4);
+    host.queue(activate_write(2, 4));
+    run_ms(2);
+    REQUIRE((r.req & 0x04) != 0);
+
+    SUBCASE("at once, \"activate done\" still to be served: taken") {
+        host.queue({{0x12, 2}});
+        run_ms(2);
+        CHECK(queued());
+    }
+    SUBCASE("later: after busy is dropped and the queue program is back") {
+        r.req = 0;
+        host.queue({{0x12, 2}});
+        run_ms(5);
+        CHECK_FALSE(queued());
+        r.bus.poke8(0x80, 0x84);   // the firmware's queue reset
+        r.eng->write_control(0, 0x80);
+        run_ms(5);
+        CHECK_FALSE(queued());
+        r.bus.poke8(0x80, 0x55);
+        run_ms(1);
+        CHECK(queued());
+        CHECK(r.bus.peek8(0x1F10) == 0x12);
+    }
+    SUBCASE("not for ever") {
+        r.req = 0;
+        host.queue({{0x12, 2}});
+        run_ms(25);
+        CHECK(queued());
+    }
+    SUBCASE("polls and the other station do not wait") {
+        r.req = 0;
+        host.queue(poll(2));
+        run_ms(2);
+        CHECK(host.take_received().size() == 1);
+        r.desc16(1, 6, 0x3910);
+        r.desc(1, 5, 0x10);
+        host.queue({{0x12, 5}});
+        run_ms(2);
+        CHECK((r.req & 0x0200) != 0);
+    }
+    SUBCASE("a host with the cable's timing: no wait") {
+        host.untimed_line = false;
+        r.req = 0;
+        host.queue({{0x12, 2}});
+        run_ms(2);
+        CHECK(queued());
+    }
+    r.eng->set_host(nullptr);
+}
+
 TEST_CASE("twinax engine: other commands are queued for the firmware") {
     Rig r;
     r.desc16(0, 6, 0x1F10);
