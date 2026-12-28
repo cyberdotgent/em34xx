@@ -167,6 +167,7 @@ struct Profile {
     // Set every session's protocol to `a`, the way the editor does: all
     // sessions share one; a kind for the whole cable leaves only session 1
     // used (the others are cleared), and TLS goes off where a kind has none.
+    // Session 1's port follows when it is the old kind's conventional one.
     void set_attachment(const Attachment& a);
     // After the terminal type changed: a protocol the line has no use for
     // becomes the line's default.

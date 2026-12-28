@@ -66,6 +66,14 @@ const Attachment* Profile::session_attachment(size_t i) const {
 }
 
 void Profile::set_attachment(const Attachment& a) {
+    const Attachment* before = attachment();
+    if (before && before != &a) {
+        // The conventional port of the kind left behind, with TLS or
+        // without, becomes the new one's.
+        ProfileSession& s1 = session(0);
+        if (s1.port == before->port || s1.port == before->tls_port)
+            s1.port = s1.tls && a.uses(kFieldTls) ? a.tls_port : a.port;
+    }
     for (size_t i = 0; i < sessions.size(); ++i) {
         ProfileSession& s = sessions[i];
         s.protocol = a.id;

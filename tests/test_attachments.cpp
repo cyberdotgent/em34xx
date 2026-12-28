@@ -176,3 +176,24 @@ TEST_CASE("profile: the connect configuration follows the protocol") {
     REQUIRE(profile_connect_config(coax, base, TlsVersion::Tls1_2, c, err));
     CHECK(c.attachment == "tn3270");
 }
+
+TEST_CASE("profile: the conventional port follows the protocol") {
+    const Attachment& tn5250 = *find_attachment("tn5250");
+    const Attachment& twx1 = *find_attachment("twx1");
+    for (const bool tls : {false, true}) {
+        Profile p;
+        p.session(0).host = "host.example";
+        p.session(0).tls = tls;
+        p.session(0).port = tls ? 992 : 23;
+        p.set_attachment(tn5250);   // the same kind: nothing changes
+        CHECK(p.session(0).port == (tls ? 992 : 23));
+        p.set_attachment(twx1);     // no conventional port: the user gives one
+        CHECK(p.session(0).port == 0);
+        CHECK_FALSE(p.session(0).tls);
+        p.set_attachment(tn5250);
+        CHECK(p.session(0).port == 23);
+        p.session(0).port = 9720;   // the user's own port stays
+        p.set_attachment(twx1);
+        CHECK(p.session(0).port == 9720);
+    }
+}

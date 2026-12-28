@@ -1077,11 +1077,7 @@ INT_PTR CALLBACK profile_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
             if (sel < 0 || size_t(sel) >= d->kinds.size()) return TRUE;
             const Attachment& chosen = *d->kinds[size_t(sel)];
             profile_store_session(dlg, *d, true);
-            const Attachment* before = d->p.attachment();
             d->p.set_attachment(chosen);
-            // The conventional port of the kind left behind becomes the new one's.
-            ProfileSession& s1 = d->p.session(0);
-            if (before && s1.port == before->port) s1.port = chosen.port;
             if (chosen.scope == AttachmentScope::Cable) d->session = 0;
             profile_fill_sessions(dlg, *d);
             profile_update_tls(dlg, *d);

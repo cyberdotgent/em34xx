@@ -1194,11 +1194,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         if (sel < 0 || size_t(sel) >= _kinds.size()) return;
         const Attachment& chosen = *_kinds[size_t(sel)];
         [self storeSession:true];
-        const Attachment* before = _p.attachment();
         _p.set_attachment(chosen);
-        // The conventional port of the kind left behind becomes the new one's.
-        ProfileSession& s1 = _p.session(0);
-        if (before && s1.port == before->port) s1.port = chosen.port;
         if (chosen.scope == AttachmentScope::Cable) _session = 0;
         [self fillSessions];
         [self updateTls];

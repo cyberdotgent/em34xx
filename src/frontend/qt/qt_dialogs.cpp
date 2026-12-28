@@ -892,11 +892,7 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     QObject::connect(protocol, qOverload<int>(&QComboBox::currentIndexChanged), self, [&](int sel) {
         if (showing || sel < 0 || size_t(sel) >= kinds.size()) return;
         store_session(true);
-        const Attachment* before = p.attachment();
         p.set_attachment(*kinds[size_t(sel)]);
-        // The conventional port of the kind left behind becomes the new one's.
-        ProfileSession& s1 = p.session(0);
-        if (before && s1.port == before->port) s1.port = kinds[size_t(sel)]->port;
         if (kinds[size_t(sel)]->scope == AttachmentScope::Cable) session = 0;
         fill_sessions();
         update_tls();
