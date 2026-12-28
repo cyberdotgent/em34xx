@@ -139,6 +139,7 @@ private:
         uint8_t carried_byte = 0;   // the byte that response carried
         bool acked = false;         // the controller acknowledged it: byte 2 reads 00 while it is unchanged
         uint8_t acked_byte = 0;     // the byte acknowledged
+        uint8_t last_byte2 = 0;     // byte 2 of the last response
         uint64_t polls = 0, queued = 0, activates = 0;
     };
 

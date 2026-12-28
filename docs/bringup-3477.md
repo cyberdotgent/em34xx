@@ -653,7 +653,7 @@ Any data transfer sets the channel's busy latch.
 
 | Address | Function |
 | --- | --- |
-| `20000/1` W | Bit 7: drop busy. Bit 4: a new poll byte 2 was posted (the next poll flips the response level). |
+| `20000/1` W | Bit 7: drop busy. Bit 4: a new poll byte 2 was posted (the next poll with ACK flips the response level). |
 | `20000/1` R | Bit 7: busy latch. Bit 3: program running (never seen set here). |
 | `20008` | Station addresses: channel 0 bits 2-0, channel 1 bits 5-3. |
 | `20009` | Bit 1/2: channel 0/1 enable. Bit 7: engine run (0 = held; held, nothing is taken from the line). Bits 3-6 are written per channel but have no modelled effect. |
@@ -722,6 +722,17 @@ bits 2-3 clear the response is one frame with address 7 (power-on, before
 Set Mode, documented); otherwise two frames: status with the station
 address, then byte 2 (register 7 for channel 0, 8 for channel 1) with
 address 7.
+
+A new response level, and the byte 2 that comes with it, goes out on a poll
+with ACK (bit 5) only. A poll without ACK gets the former response again, the
+old level with the old byte 2, and does not raise the event that tells the
+firmware its byte was taken; busy and the error bits stay current
+[documented: PAI 2.4.3.1.6; the missing event is a hypothesis]. IBM's 5362
+controller code looks at the level on its polls with ACK. When every poll
+could flip it, two flips between those looked to it like none, and after 13
+such polls without a change it dropped the station [observed]. Loop-back
+flips the level on any poll. The rule holds for a printer session's level
+too; its byte 2 is always current.
 
 Byte 2, once the firmware posts it (control bit 4), goes out until the
 controller acknowledges a response that carried it: ACK (bit 5) in a poll

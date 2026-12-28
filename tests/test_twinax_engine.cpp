@@ -118,10 +118,10 @@ TEST_CASE("twinax engine: poll is answered from the descriptor") {
     const TwinaxMessage after = r.send(poll(2));
     CHECK(after[1].data == 0x00);
     CHECK(((after[0].data ^ resp[0].data) & 0x01) == 0);
-    // A poll without ACK leaves the next byte in place.
+    // Once a poll with ACK took the next byte, polls without leave it in place.
     r.req = 0;
     r.eng->write_control(0, 0x10);
-    CHECK(r.send(poll(2, 0x10))[1].data == 0x45);
+    CHECK(r.send(poll(2, 0x30))[1].data == 0x45);
     r.req = 0;
     CHECK(r.send(poll(2, 0x10))[1].data == 0x45);
 
@@ -195,6 +195,49 @@ TEST_CASE("twinax engine: byte 2 goes out until a response carrying it is acknow
             CHECK(r.eng->loopback_latch() == 0x45);
         }
     }
+}
+
+TEST_CASE("twinax engine: a new response level goes out on a poll with ACK only") {
+    Rig r;
+    r.desc(0, 0x0A, 0x06);
+    r.desc(0, 0x0C, 0x00);
+    const auto ask = [&](uint8_t cmd) {
+        r.req = 0;
+        const TwinaxMessage resp = r.send(poll(2, cmd));
+        REQUIRE(resp.size() == 2);
+        return std::make_pair(resp[0].data & 0x01, int(resp[1].data));
+    };
+    const auto idle = ask(0x30);
+    r.desc(0, 0x0D, 0x45);
+    r.eng->write_control(0, 0x10);
+    // Without ACK: the former response, and no event that would tell the
+    // firmware that its byte is out. Busy is not part of the level.
+    CHECK(ask(0x10) == idle);
+    CHECK((r.req & 0x01) == 0);
+    r.req = 0x02;
+    CHECK((r.send(poll(2, 0x10))[0].data & 0x80) != 0);
+    CHECK(ask(0x10) == idle);
+    const auto key = ask(0x30);
+    CHECK((r.req & 0x01) != 0);
+    CHECK(key.first != idle.first);
+    CHECK(key.second == 0x45);
+    CHECK(ask(0x10) == key);
+
+    // The next byte, posted before the last one was acknowledged: that one
+    // stays in place until the poll with ACK, which takes the new one.
+    r.desc(0, 0x0D, 0x46);
+    r.eng->write_control(0, 0x10);
+    CHECK(ask(0x10) == key);
+    const auto next = ask(0x30);
+    CHECK(next.first != key.first);
+    CHECK(next.second == 0x46);
+
+    // Acknowledged, then a new post: still 00 at the old level without ACK.
+    CHECK(ask(0x30) == std::make_pair(next.first, 0));
+    r.desc(0, 0x0D, 0x47);
+    r.eng->write_control(0, 0x10);
+    CHECK(ask(0x10) == std::make_pair(next.first, 0));
+    CHECK(ask(0x30) == std::make_pair(next.first ^ 1, 0x47));
 }
 
 TEST_CASE("twinax engine: a printer session (register 5 bit 0) on the second channel reads byte 2 as held") {

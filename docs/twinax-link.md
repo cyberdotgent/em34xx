@@ -254,7 +254,8 @@ replaying the controller's side of the download, then probing with `70`:
   and no other work, the dispatcher clears bit 7 and re-arms the counter
   to 9 (E000:0A02). So the post repeats until the controller sends the
   station a command; before the patch the station never entered this loop.
-- The engine flips the level on every post, as it does for the `00` that
+- The engine flips the level for every post (at the next poll with ACK, which
+  a `70` probe is), as it does for the `00` that
   clears a keystroke about 100 ms after it. So bit 0 is the firmware's own
   doing under the engine's existing rule, not a stray bit like bit 5 was.
   Whether real line hardware flips the level for a post of `00` is not

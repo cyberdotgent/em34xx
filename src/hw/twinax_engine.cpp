@@ -65,7 +65,12 @@ void TwinaxEngine::reset() {
 TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     Channel& c = ch_[ch];
     if (cmd & 0x40) c.lpe = false;   // poll modifier: reset line parity error
-    if (c.new_byte2) {
+    // A new response level goes out on a poll with ACK (bit 5) only. Without
+    // it the former response is sent again: the old level and the old byte 2
+    // [doc PAI 2.4.3.1.6]. A 5362 looks at the level on its polls with ACK:
+    // two flips between those looked to it like none, and it dropped the
+    // station [observed]. Loop-back flips on any poll, as the self-test's.
+    if (c.new_byte2 && (wrap_ || (cmd & 0x20))) {
         c.level = !c.level;
         c.new_byte2 = false;
         c.held = true;
@@ -107,8 +112,10 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
         c.acked_byte = c.carried_byte;
     }
     c.carried = false;
-    if (c.acked && byte2 != c.acked_byte) c.acked = false;   // changed without a post
-    const bool show = wrap_ || !c.acked;
+    const bool former = c.new_byte2 && !printer;   // still waiting for a poll with ACK
+    if (!former && c.acked && byte2 != c.acked_byte) c.acked = false;   // changed without a post
+    const uint8_t sent2 = former ? (c.acked ? uint8_t(0) : c.last_byte2) : wrap_ || !c.acked ? byte2 : uint8_t(0);
+    c.last_byte2 = sent2;
     // Bit 5 alternates in loop-back, where the firmware's self-test needs it
     // to. On the line it stays clear: a 2661 takes a changed status as news,
     // and with the bit flipping it found the station over and over and never
@@ -126,15 +133,17 @@ TwinaxMessage TwinaxEngine::poll_response(unsigned ch, uint8_t cmd) {
     const uint8_t two_frames = ch_.size() > 2 ? 0x4C : 0x0C;
     if (reg_[5] & two_frames) {
         resp.push_back(TwinaxFrame{status, c.address});
-        resp.push_back(TwinaxFrame{show ? byte2 : uint8_t(0), 7});
+        resp.push_back(TwinaxFrame{sent2, 7});
         if (c.held && !wrap_ && !printer) {
             c.carried = true;
-            c.carried_byte = byte2;
+            c.carried_byte = sent2;
         }
     } else {
         resp.push_back(TwinaxFrame{status, 7});
     }
-    raise(ch, kEvent);
+    // The event tells the firmware that byte 2 was taken, and it loads the
+    // next one: not while the byte it posted still waits.
+    if (!former) raise(ch, kEvent);
     return resp;
 }
 
