@@ -205,6 +205,10 @@ ten minutes). em34xxw's queue has the same
 structure and still records such a late Trust Permanently in the profile
 (read, not run).
 
+Protocol above the session tabs was validated by hand by the maintainer on
+WSLg (2026-12-28). The TLS Settings and Printer Settings buttons moved onto
+the session tab after that; the GUI test covers them, not yet a hand check.
+
 **File association**: Settings > "Open .em34xx files with em34xx-qt..."
 asks first, then writes, for the user only, the file type
 (`$XDG_DATA_HOME/mime/packages/em34xx.xml`, `application/x-em34xx-profile`,

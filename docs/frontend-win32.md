@@ -411,8 +411,9 @@ the whole cable, so it has no session tabs: one host and port, and one set
 of printer settings. A terminal type of the other line puts the profile
 back on that line's default.
 
-An earlier layout, with Protocol on each session tab, was validated by hand
-on Windows 11 (December 2026, MSVC build). This one is untested by hand.
+Validated by hand by the maintainer on Windows 11 (2026-12-28, MinGW x64
+build): the layout with TN5250 and TWX1, and a TWX1 profile made in the
+editor. Two TLS sessions with different settings were not tried against hosts.
 
 The TLS Settings choices, for the one session:
 
