@@ -12,7 +12,7 @@ terminals and runs the terminal's own firmware:
 
 The 3270 models are new in v0.4 and still in bring-up: they boot, save
 their setup, connect, and take keyboard input, but have no printer session
-yet (planned for v0.5.2; v0.5 prints from the 5250 terminals). What is known and what is
+yet (tentatively planned for v0.6; v0.5 prints from the 5250 terminals). What is known and what is
 still a hypothesis for each model is in `docs/bringup-*.md`;
 [docs/models.md](docs/models.md) lists the models and variants.
 
@@ -149,11 +149,16 @@ controller [docs/bringup-3483.md](docs/bringup-3483.md) and
   reported to the 5250 host, TN3270 screen sizes negotiated from the
   terminal, the terminal's piezo on the host's audio output, a Unicomp
   PC/5250 keymap, and builds with Visual Studio.
-- **v0.5.2, 3270 printing.** Printer sessions (TN3270E) on the 3270
-  terminals, into the same built-in printer.
+- **v0.5.2, TWX1.** A 5250 terminal connected to a simulated or bridged
+  twinax controller over TCP
+  ([docs/twinax-link.md](docs/twinax-link.md)), and TLS settings per
+  session.
 - **v0.6, graphics.** Graphics on the 5250 terminals, together with test
   programs on IBM i that produce known graphics, so that the emulator's
   output can be checked against them.
+- **v0.6, 3270 printing (tentative).** Printer sessions (TN3270E) on the
+  3270 terminals, into the same built-in printer. It may be dropped: there
+  is no easy way to test it yet.
 
 ## Contributing
 
