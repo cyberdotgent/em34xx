@@ -56,9 +56,11 @@ The terminal's end does all its network work on a thread of its own: name
 lookup, connecting (and retrying once a second while the controller is
 away) and sending. The emulation thread takes whole messages from a queue
 and leaves its answers in another, so a controller that is down, slow or
-unreachable never holds up the terminal. The one wait it keeps is the
-3 ms for the controller's next message after a command or a write (below,
-"Busy seen by the next poll"), a wait on that queue.
+unreachable never holds up the terminal. The one wait it keeps is a
+wait on that queue: for the controller's next message, up to 3 ms after a
+command, and up to 20 ms after an Activate Write and the first poll that
+follows it
+(below, "Busy seen by the next poll" and the item after it).
 
 ## The other end: a simulator or a gateway
 
@@ -155,7 +157,37 @@ What the real controller needed from the model:
   command and expects "busy" until the terminal is done. Between two TCP
   messages the terminal used to run on for milliseconds of its own time and
   looked idle too soon, so after answering a command or a write the remote
-  host now waits up to 3 ms for the controller's next message.
+  host waits for the controller's next message, up to 3 ms after a command
+  and 20 ms after an Activate Write; the wait ends when the message is there.
+  It was 3 ms for both at first. With IBM's 5362 code in
+  SIM/36 on a loaded PC the poll after an Activate Write came 4.5 to 12.5 ms
+  later, found the terminal not busy, and the controller sent the write
+  again, which the terminal rejects [observed]. 20 ms after every command is
+  wrong: the 5362 polls some 25 ms after its first Set Mode and queue load,
+  the terminal had stood still for most of that, sometimes answered with
+  power-on status and busy (`8E`), and was given up for 3 s [observed].
+- **A queue load right after an Activate Write.** The controller may send it
+  without waiting for "not busy" (PAI 2.7), and the 5362 does, normally some
+  170 us after the data. The firmware then finds it when it ends the write
+  and executes it [observed]. If the controller's process is held up for a
+  moment while the terminal's clock runs on, the load comes later, after the
+  firmware has served "activate done" but before it drops busy. The
+  firmware's queue reset then throws it away: the next Activate Write is
+  rejected and its text is missing [observed, 3487 and 3477].
+  So the lateness is this link's, not the controller's: on a cable the load
+  comes on time. The 5362 sends exactly one poll between the write and the
+  load [observed, 123 of 124 writes], so the remote host also waits, up to
+  20 ms, after the first poll that follows an Activate Write, and the
+  terminal's clock stands still meanwhile. With a test controller that sent
+  the load up to 3 ms late, 15 of 6000 loads were lost without this wait and
+  none of 6000 with it [observed].
+  **Temporary**, for a load that comes later than that: with this kind of
+  host the engine holds such a message back until busy is dropped and the
+  queue program is back in place, 20 ms of terminal time at most
+  (`TwinaxEngine::hold_late_command()`). It goes by the request bits, the
+  busy latch and the channel program, not by firmware addresses.
+  `EM34XX_TWX_NO_HOLD=1` switches it off. What the real line hardware does
+  with a command in that window is not known.
 
 ## A 2661 that skips the patch download (21 December run)
 
@@ -250,7 +282,8 @@ replaying the controller's side of the download, then probing with `70`:
   and no other work, the dispatcher clears bit 7 and re-arms the counter
   to 9 (E000:0A02). So the post repeats until the controller sends the
   station a command; before the patch the station never entered this loop.
-- The engine flips the level on every post, as it does for the `00` that
+- The engine flips the level for every post (at the next poll with ACK, which
+  a `70` probe is), as it does for the `00` that
   clears a keystroke about 100 ms after it. So bit 0 is the firmware's own
   doing under the engine's existing rule, not a stray bit like bit 5 was.
   Whether real line hardware flips the level for a post of `00` is not

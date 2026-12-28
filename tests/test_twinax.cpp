@@ -290,6 +290,43 @@ TEST_CASE("remote twinax host speaks TWX1") {
     CHECK(down);
 }
 
+TEST_CASE("remote twinax host: the terminal waits for the message after a write, and after the poll that follows it") {
+    TestController c;
+    std::string err;
+    auto host = make_remote_twinax_host("127.0.0.1", c.port, err);
+    REQUIRE(host);
+    c.ctl = c.listener.accept(2000);
+    REQUIRE(c.ctl.valid());
+    REQUIRE(c.ctl.send_all("TWX1\n", 5));
+    // One message, answered; then how long the terminal stands still with
+    // nothing coming, in milliseconds.
+    const auto stall = [&](std::initializer_list<uint8_t> record) {
+        const std::vector<uint8_t> out(record);
+        REQUIRE(c.ctl.send_all(out.data(), out.size()));
+        TwinaxMessage msg;
+        REQUIRE(wait_message(*host, msg));
+        host->no_response();
+        const auto t = std::chrono::steady_clock::now();
+        CHECK_FALSE(host->to_station(msg));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+    };
+    const auto poll = [&] { return stall({'M', 0, 1, 0, 0x10}); };
+    // The long wait is 20 ms and never ends early with nothing coming; a
+    // busy PC can stretch any wait, so the shorter ones are the best of many.
+    const auto shortest = [](const auto& once) {
+        double best = 1000;
+        for (int i = 0; i < 30 && best >= 19; ++i) best = std::min(best, once());
+        return best;
+    };
+    CHECK(stall({'M', 0, 2, 0, 0x01, 7, 0x40}) >= 19);   // Activate Write
+    CHECK(poll() >= 19);
+    CHECK(shortest(poll) < 19);
+    // A queue load: briefly, since the terminal needs the time to execute it.
+    const double load = shortest([&] { return stall({'M', 0, 1, 0, 0x62}); });
+    CHECK(load >= 2);
+    CHECK(load < 19);
+}
+
 TEST_CASE("remote twinax host: a reset in the middle of a message answers it") {
     TestController c;
     std::string err;

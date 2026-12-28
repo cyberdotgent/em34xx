@@ -139,6 +139,8 @@ private:
         uint8_t carried_byte = 0;   // the byte that response carried
         bool acked = false;         // the controller acknowledged it: byte 2 reads 00 while it is unchanged
         uint8_t acked_byte = 0;     // the byte acknowledged
+        uint8_t last_byte2 = 0;     // byte 2 of the last response
+        bool write_open = false;    // Activate Write data came in; no queue load since, and busy not dropped yet
         uint64_t polls = 0, queued = 0, activates = 0;
     };
 
@@ -154,6 +156,7 @@ private:
     uint32_t desc(unsigned ch, unsigned off) const { return layout_.descriptors + 16 * ch + off; }
     void raise(unsigned ch, uint8_t bits);
     uint8_t pending(unsigned ch) const;
+    bool hold_late_command() const;
     TwinaxHost* host() const { return host_ ? host_() : nullptr; }
 
     Bus& bus_;
@@ -180,6 +183,7 @@ private:
     uint64_t line_until_ = 0;
     uint64_t next_host_check_ = 0;
     TwinaxMessage in_flight_;         // message being received
+    bool untimed_ = false;            // its host's messages carry no cable timing
     TwinaxMessage response_;          // response being sent
     uint64_t host_messages_ = 0, host_responses_ = 0;
     bool warned_opcode_ = false;

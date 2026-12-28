@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace em34xx {
@@ -22,7 +23,14 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+// How long the terminal stands still for the controller's next message; the
+// wait ends as soon as the message is there. After an Activate Write the next
+// one follows at once on a cable, but on a loaded PC it took up to 12.5 ms
+// [observed]. After other commands the controller may leave the terminal time
+// to execute them, which a long wait would take away.
+constexpr auto kNoWait = std::chrono::milliseconds(0);
 constexpr auto kFollowupWait = std::chrono::milliseconds(3);
+constexpr auto kWriteFollowupWait = std::chrono::milliseconds(20);
 constexpr auto kRetry = std::chrono::seconds(1);
 constexpr int kConnectTimeoutMs = 3000;
 constexpr int kRecvSliceMs = 100;   // how often the I/O thread looks at stop_
@@ -74,9 +82,9 @@ public:
         // the cable it follows within the turnaround time. Wait for it once,
         // briefly, so that the terminal does not run on for milliseconds of
         // its own time in between and look idle too soon.
-        if (followup_) {
-            followup_ = false;
-            cv_.wait_for(lk, kFollowupWait, [this] { return has_message_ || stop_; });
+        if (followup_ > kNoWait) {
+            const auto wait = std::exchange(followup_, kNoWait);
+            cv_.wait_for(lk, wait, [this] { return has_message_ || stop_; });
         }
         if (!has_message_) return false;
         out = message_;
@@ -95,6 +103,10 @@ public:
         last_ = out;
         return true;
     }
+
+    // EM34XX_TWX_NO_HOLD=1 hands every message to the terminal as it comes
+    // (TwinaxEngine::hold_late_command()).
+    bool untimed() const override { return !no_hold_; }
 
     void from_station(const TwinaxMessage& msg) override {
         ++responses_;
@@ -135,7 +147,11 @@ private:
             std::lock_guard<std::mutex> g(mu_);
             if (reply_generation_ != generation_) return;   // that link is gone
             twx1::encode('R', msg, outbox_);
-            followup_ = !poll;
+            // The first poll after an Activate Write counts too: the next queue
+            // load may follow it at once (docs/twinax-link.md).
+            const bool write = !last_.empty() && (last_[0].data & 0x1F) == 0x01;
+            followup_ = write || (poll && after_write_) ? kWriteFollowupWait : poll ? kNoWait : kFollowupWait;
+            after_write_ = write;
         }
         cv_.notify_all();
     }
@@ -254,6 +270,7 @@ private:
 
     const std::string host_;
     const uint16_t port_;
+    const bool no_hold_ = std::getenv("EM34XX_TWX_NO_HOLD") != nullptr;
     std::FILE* capture_ = nullptr;
     std::thread io_;
 
@@ -266,13 +283,14 @@ private:
     TwinaxMessage message_;
     std::vector<uint8_t> outbox_;  // the R records to send
     uint64_t generation_ = 0;      // counts dropped links: an answer for an older one is not sent
-    bool followup_ = false;        // an answer went out; the next message may follow at once
+    std::chrono::milliseconds followup_ = kNoWait;   // an answer went out; the next message may follow at once
     std::string error_;
 
     // Emulation thread only.
     bool awaiting_reply_ = false;
     uint64_t reply_generation_ = 0;
     TwinaxMessage last_;
+    bool after_write_ = false;   // the last message was an Activate Write
     uint64_t messages_ = 0, responses_ = 0;   // (read by describe(), under the machine lock)
     uint64_t now_ns_ = 0, last_message_ns_ = 0;
 };
