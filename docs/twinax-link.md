@@ -22,8 +22,9 @@ Selecting it:
 Status: `src/host/remote/` (the terminal's end) and
 `src/host/twinax/twx1.hpp` (the records, without sockets). Tested against a
 stand-in controller in the tests and against the 2661 workstation controller card in the Local Testing Harness, running IBM's
-controller code (see "With a real controller's code" below). No released
-controller speaks TWX1 yet.
+controller code (see "With a real controller's code" below). Solstice
+speaks TWX1 since v0.6.1 (24 December 2026): `link = "twinax"` on a
+`[twinax_station]` [doc].
 
 ## Protocol
 
