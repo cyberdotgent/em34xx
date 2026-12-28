@@ -254,6 +254,7 @@ endfunction()
 
 em34xx_library(em34xx_emu
   src/util/log.cpp
+  src/util/pace_sleep.cpp
   src/util/sha256.cpp
   src/util/fingerprint.cpp
   src/util/strings.cpp

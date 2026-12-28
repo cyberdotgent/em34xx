@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "config/config.hpp"
 #include "util/file_io.hpp"
+#include "util/pace_sleep.hpp"
 #include "util/sha256.hpp"
 #include "util/strings.hpp"
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -103,4 +105,17 @@ TEST_CASE("atomic file replacement") {
     CHECK_FALSE(replace_file(path + ".absent", path, err));
     CHECK(contents() == "two!");
     std::remove(path.c_str());
+}
+
+TEST_CASE("pacing sleeps really sleep, however short") {
+    // MinGW's sleep_for returns at once for less than 1 ms: a pacing loop spins.
+    using clock = std::chrono::steady_clock;
+    PaceSleeper sleeper;
+    CHECK(sleeper.shortest() >= std::chrono::microseconds(250));
+    CHECK(sleeper.shortest() <= std::chrono::milliseconds(1));
+    const auto start = clock::now();
+    for (int i = 0; i < 40; ++i) sleeper.sleep(std::chrono::microseconds(250));
+    CHECK(clock::now() - start >= std::chrono::milliseconds(8));   // 10 ms, less timer rounding
+    sleeper.sleep(std::chrono::nanoseconds(0));
+    sleeper.sleep(std::chrono::nanoseconds(-5));
 }

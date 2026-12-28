@@ -3,6 +3,7 @@
 
 #include "machine/model_info.hpp"
 #include "util/log.hpp"
+#include "util/pace_sleep.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -12,8 +13,12 @@ namespace em34xx {
 namespace {
 // Instructions per execution slice. Display changes are published and the
 // pacing is checked between slices, so this bounds input-to-screen latency
-// (2000 instructions are about 7 ms of 3477 time: ~26 cycles each, observed).
-constexpr uint64_t kSliceInstructions = 2000;
+// (250 instructions are just under 1 ms of 3477 time: ~26 cycles each,
+// observed). It also bounds how soon a TWX1 controller gets its answer: the
+// line takes about one message per slice, and a controller may hold its whole
+// system up while it waits (docs/twinax-link.md, "With Solstice's released
+// code").
+constexpr uint64_t kSliceInstructions = 250;
 }
 
 Emulator::Emulator(std::unique_ptr<Machine> machine) : machine_(std::move(machine)) {
@@ -194,6 +199,7 @@ void Emulator::thread_main() {
         uint64_t report_cycles = cycles_start;
         double slept_ms = 0, oversleep_ms = 0;
         unsigned sleeps = 0, resyncs = 0;
+        PaceSleeper sleeper;
         for (;;) {
             const uint64_t slice = std::min(budget, kSliceInstructions);
             uint64_t cycles_now;
@@ -256,9 +262,10 @@ void Emulator::thread_main() {
                 const auto target = wall_start + std::chrono::duration_cast<clock::duration>(
                                                      std::chrono::duration<double>(target_s));
                 const auto now = clock::now();
-                if (target - now > std::chrono::milliseconds(1)) {
-                    // Less than 1 ms ahead: keep running (sleep granularity
-                    // is about that coarse, especially under WSL).
+                if (target - now > sleeper.shortest()) {
+                    // Only just ahead (PaceSleeper::shortest()): keep running. A sleep that
+                    // takes longer than asked is made up for by the next
+                    // slices, which then run without one.
                     // Sleep until the target, in short steps so that a stop
                     // request or a speed change is still seen promptly. One
                     // capped sleep per slice is not enough: when a slice is
@@ -269,7 +276,7 @@ void Emulator::thread_main() {
                     while (t < target && !user_stop_.load(std::memory_order_relaxed) &&
                            speed_percent_.load(std::memory_order_relaxed) == pct) {
                         const auto want = std::min<clock::duration>(target - t, std::chrono::milliseconds(20));
-                        std::this_thread::sleep_for(want);
+                        sleeper.sleep(want);
                         const auto woke = clock::now();
                         ++sleeps;
                         slept_ms += std::chrono::duration<double, std::milli>(woke - t).count();
