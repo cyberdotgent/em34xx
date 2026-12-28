@@ -721,8 +721,6 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     auto* protocol = new QComboBox(page);
     auto* protocol_label = plain_label(QStringLiteral("Pr&otocol:"), page);
     protocol_label->setBuddy(protocol);
-    auto* protocol_note = plain_label(page);
-    protocol_note->setWordWrap(true);
     auto* host = new QLineEdit(page);
     host->setMinimumWidth(220);
     auto* port = new QLineEdit(page);
@@ -739,14 +737,13 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
     dev_label->setBuddy(dev);
     sg->addWidget(protocol_label, 0, 0);
     sg->addWidget(protocol, 0, 1);
-    sg->addWidget(protocol_note, 1, 0, 1, 4);
-    sg->addWidget(host_label, 2, 0);
-    sg->addWidget(host, 2, 1);
-    sg->addWidget(port_label, 2, 2);
-    sg->addWidget(port, 2, 3);
-    sg->addWidget(dev_label, 3, 0);
-    sg->addWidget(dev, 3, 1);
-    sg->addWidget(use_tls, 3, 2, 1, 2);
+    sg->addWidget(host_label, 1, 0);
+    sg->addWidget(host, 1, 1);
+    sg->addWidget(port_label, 1, 2);
+    sg->addWidget(port, 1, 3);
+    sg->addWidget(dev_label, 2, 0);
+    sg->addWidget(dev, 2, 1);
+    sg->addWidget(use_tls, 2, 2, 1, 2);
     sv->addWidget(page);
     layout->addWidget(sessions);
 
@@ -780,8 +777,6 @@ bool profile_editor_dialog(QWidget* owner, Profile& p_in, ProfileEditMode mode, 
         const bool carried = p.session_carried(session);
         for (size_t k = 0; k < kinds.size(); ++k)
             if (kinds[k] == kind) protocol->setCurrentIndex(int(k));
-        protocol_note->setText(qs(p.protocol_note(session)));
-        protocol_note->setVisible(!protocol_note->text().isEmpty());
         host->setText(qs(ps.host));
         port->setText(qs(ps.used() || (session == 0 && ps.port) ? std::to_string(ps.port) : std::string()));
         dev->setText(qs(ps.device_name));

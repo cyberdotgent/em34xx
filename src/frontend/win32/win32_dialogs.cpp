@@ -857,7 +857,6 @@ void profile_show_session(HWND, const ProfileDlg& d) {
     const bool carried = d.p.session_carried(d.session);
     for (size_t k = 0; k < d.kinds.size(); ++k)
         if (d.kinds[k] == kind) combo_set_sel(dlg, IDC_PE_PROTOCOL, int(k));
-    set_text(dlg, IDC_PE_PROTOCOL_NOTE, d.p.protocol_note(d.session));
     set_text(dlg, IDC_PE_HOST1, ps.host);
     set_text(dlg, IDC_PE_PORT1, ps.used() || (d.session == 0 && ps.port) ? std::to_string(ps.port) : std::string());
     set_text(dlg, IDC_PE_DEV1, ps.device_name);
@@ -873,15 +872,6 @@ void profile_show_session(HWND, const ProfileDlg& d) {
     field({IDC_PE_PORT_LABEL, IDC_PE_PORT1}, kFieldPort);
     field({IDC_PE_DEV_LABEL, IDC_PE_DEV1, IDC_PE_DEV_HINT}, kFieldDeviceName);
     field({IDC_PE_TLS1}, kFieldTls);
-    // The note takes the device row when the kind leaves that row out: two
-    // lines below it, four in its place (the notes of a kind that carries
-    // the whole cable run to three or four at this width).
-    const HWND note = GetDlgItem(dlg, IDC_PE_PROTOCOL_NOTE);
-    const bool row = kind && (kind->uses(kFieldDeviceName) || kind->uses(kFieldTls));
-    RECT r{4, row ? 52 : 36, 4 + 260, 70};
-    MapDialogRect(dlg, &r);
-    SetWindowPos(note, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    ShowWindow(note, d.p.protocol_note(d.session).empty() ? SW_HIDE : SW_SHOW);
 }
 
 // Read the fields into session d.session; false (with a message unless

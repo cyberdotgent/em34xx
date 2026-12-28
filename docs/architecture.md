@@ -175,8 +175,8 @@ names a kind:
 
 An entry holds the id (the name on the command line, in the configuration
 file and in profiles), the label the Protocol drop-downs show, the line, the
-scope, the settings it uses (`AttachmentField`), the conventional ports, a
-note for the editors, whether profiles offer it, and the factory that
+scope, the settings it uses (`AttachmentField`), the conventional ports,
+whether profiles offer it, and the factory that
 builds its `LineHost` from an `AppConfig`, the terminal's `ModelInfo` and an
 `AttachmentContext` (the unit's variant, the front end's TLS trust broker,
 the printer's end-of-job callback).
@@ -200,8 +200,7 @@ connection: every station address goes to the controller at the other end,
 which decides what each session shows. One cable cannot be both, so a
 profile has one protocol for all its used sessions, and with a cable kind
 only session 1 is used (`Profile::validate()`; the editors set every
-session's protocol at once and show the other sessions' fields disabled,
-with a note saying they go over session 1's connection).
+session's protocol at once and show the other sessions' fields disabled).
 
 ### Adding an attachment
 
@@ -215,7 +214,7 @@ with a note saying they go over session 1's connection).
    do). Return `true` from `bridges_sessions()` when the user should be able
    to Disconnect it and the terminal should come back to it after a reset.
 2. **The entry.** Add one line to `attachments()` with its id, label,
-   line, scope, fields, ports, note and factory. The factory checks what
+   line, scope, fields, ports and factory. The factory checks what
    the kind needs (`error` says what is missing) and builds the host.
 3. **Its settings.** A kind uses the fields of a profile session it
    declares (`kFieldHost`, `kFieldPort`, `kFieldTls`, `kFieldDeviceName`);

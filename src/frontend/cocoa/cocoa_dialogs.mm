@@ -847,7 +847,6 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     // the terminal's line has; the fields follow the chosen one.
     NSPopUpButton* _protocol;
     std::vector<const Attachment*> _kinds;
-    NSTextField* _protocolNote;
     NSGridView* _fields;
     NSTextField* _hostLabel;
     NSTextField* _portLabel;
@@ -872,8 +871,6 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     _dev.delegate = self;
     _tls = check_box(@"Use TLS", self, @selector(tlsToggled:));
     _protocol = popup({}, self, @selector(protocolChosen:));
-    _protocolNote = wrapping_label(@"", 440);
-    _protocolNote.selectable = NO;
     _hostLabel = label(@"Host:");
     _portLabel = label(@"Port:");
     _fields = form(@[
@@ -881,7 +878,7 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
         @[ _hostLabel, hstack(@[ _host, _portLabel, _port ]) ],
         @[ label(@"Device name:"), hstack(@[ _dev, _tls ], 16) ],
     ]);
-    NSStackView* box = vstack(@[ _sessions, _fields, _protocolNote ], 10);
+    NSStackView* box = vstack(@[ _sessions, _fields ], 10);
     box.alignment = NSLayoutAttributeLeading;
     return group(@"Sessions", box);
 }
@@ -901,9 +898,6 @@ std::string tls_summary(const Profile& p, const AppSettings& s) {
     const bool carried = _p.session_carried(_session);
     for (size_t k = 0; k < _kinds.size(); ++k)
         if (_kinds[k] == kind) [_protocol selectItemAtIndex:NSInteger(k)];
-    const std::string note = _p.protocol_note(_session);
-    _protocolNote.stringValue = ns(note);
-    _protocolNote.hidden = note.empty();
     _host.placeholderString = carried ? @"" : _session == 0 ? @"host name or address" : @"optional";
     _host.stringValue = ns(ps.host);
     _port.stringValue = ps.used() || (_session == 0 && ps.port) ? ns(std::to_string(ps.port)) : @"";

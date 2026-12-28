@@ -175,8 +175,6 @@ struct Profile {
     // Whether session `i` goes over session 1's connection (a cable kind):
     // an editor shows its fields but lets nothing be entered.
     bool session_carried(size_t i) const;
-    // What an editor says under the Protocol drop-down for session `i`.
-    std::string protocol_note(size_t i) const;
 
     // Fill in `variant` and `phosphor` with what "" stands for (and drop a
     // phosphor the variant does not have), so that two profiles for the same

@@ -122,7 +122,6 @@
 #define IDC_PE_PRINTER_SETTINGS 2094
 #define IDC_PE_MOUSE            2095
 #define IDC_PE_PROTOCOL         2096
-#define IDC_PE_PROTOCOL_NOTE    2097
 #define IDC_PE_HOST_LABEL       2098
 #define IDC_PE_PORT_LABEL       2099
 #define IDC_PE_DEV_LABEL        2084

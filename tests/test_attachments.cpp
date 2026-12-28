@@ -187,8 +187,8 @@ TEST_CASE("profile: the conventional port follows the protocol") {
         p.session(0).port = tls ? 992 : 23;
         p.set_attachment(tn5250);   // the same kind: nothing changes
         CHECK(p.session(0).port == (tls ? 992 : 23));
-        p.set_attachment(twx1);     // no conventional port: the user gives one
-        CHECK(p.session(0).port == 0);
+        p.set_attachment(twx1);
+        CHECK(p.session(0).port == 5251);
         CHECK_FALSE(p.session(0).tls);
         p.set_attachment(tn5250);
         CHECK(p.session(0).port == 23);

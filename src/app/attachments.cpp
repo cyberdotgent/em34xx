@@ -99,18 +99,13 @@ std::unique_ptr<LineHost> make_tn3270(const AppConfig& cfg, const ModelInfo&, co
 // A line's default kind comes first among its kinds for profiles.
 const std::vector<Attachment>& attachments() {
     static const std::vector<Attachment> list = {
-        {"tn5250", "TN5250", LineKind::Twinax, AttachmentScope::Session, kSessionFields, 23, 992, true, "",
-         make_tn5250},
-        {"twx1", "TWX1", LineKind::Twinax, AttachmentScope::Cable, kFieldHost | kFieldPort, 0, 0, true,
-         "TWX1 carries the whole cable to a controller elsewhere: every session of the terminal "
-         "goes over this one connection, and the controller decides what each one shows.",
-         make_twx1},
-        {"tn3270", "TN3270", LineKind::Coax, AttachmentScope::Session, kSessionFields, 23, 992, true, "",
-         make_tn3270},
+        {"tn5250", "TN5250", LineKind::Twinax, AttachmentScope::Session, kSessionFields, 23, 992, true, make_tn5250},
+        {"twx1", "TWX1", LineKind::Twinax, AttachmentScope::Cable, kFieldHost | kFieldPort, 5251, 0, true, make_twx1},
+        {"tn3270", "TN3270", LineKind::Coax, AttachmentScope::Session, kSessionFields, 23, 992, true, make_tn3270},
         // Developer kinds: command line and configuration file only.
-        {"none", "None", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, "", make_none},
-        {"script", "Script", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, "", make_script},
-        {"wsc", "Local controller", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, "", make_wsc},
+        {"none", "None", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, make_none},
+        {"script", "Script", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, make_script},
+        {"wsc", "Local controller", LineKind::Twinax, AttachmentScope::Cable, 0, 0, 0, false, make_wsc},
     };
     return list;
 }

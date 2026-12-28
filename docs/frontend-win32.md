@@ -391,15 +391,13 @@ Settings...** in the TLS group for the sessions that use TLS.
 (`profile_attachments()`: TN5250 and TWX1 on a 5250, TN3270 on a 3270),
 the line's default first. Choosing one on any tab sets it for every session,
 since one cable carries one kind. The page shows only the fields the kind
-uses (TWX1: host and port, no device name or TLS), and a note under them
-says what it does. With TWX1 the other tabs stay, their fields disabled,
-and the note says that the session goes over session 1's connection;
-choosing TN5250 again sets the sessions up one by one. A terminal type of
+uses (TWX1: host and port, no device name or TLS). With TWX1 the other tabs
+stay, their fields disabled: those sessions go over session 1's connection.
+Choosing TN5250 again sets the sessions up one by one. A terminal type of
 the other line puts the profile back on that line's default.
 
 Validated by hand on Windows 11 (December 2026, MSVC build): TWX1 chosen in
-the drop-down, its note shown in full on session 1 and the carried-session
-note on session 2.
+the drop-down. The dialog's layout changed after that.
 
 The TLS Settings choices:
 

@@ -323,7 +323,7 @@ Host link:
                             where the controller of a cable-level
                             attachment listens ([IPV6]:PORT for an IPv6
                             address), e.g. --attachment twx1
-                            --twinax-remote ctl.example:9720
+                            --twinax-remote ctl.example:5251
                             (docs/twinax-link.md)
       --station ADDR[:TYPE[:DEVNAME]]
                             a station address the terminal answers on, 0..6;

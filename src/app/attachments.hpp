@@ -55,7 +55,6 @@ struct Attachment {
     uint16_t port;           // conventional port; 0 = none, the user gives one
     uint16_t tls_port;       // the same with TLS
     bool in_profiles;        // offered in profiles; else command line and configuration only
-    const char* note;        // shown under the drop-down when this kind is chosen; may be ""
     // Build the controller for `cfg`, checking what this kind needs of it.
     std::function<std::unique_ptr<LineHost>(const AppConfig& cfg, const ModelInfo& info,
                                             const AttachmentContext& ctx, std::string& error)>
