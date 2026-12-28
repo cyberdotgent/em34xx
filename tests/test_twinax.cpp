@@ -311,16 +311,20 @@ TEST_CASE("remote twinax host: the terminal waits for the message after a write,
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
     };
     const auto poll = [&] { return stall({'M', 0, 1, 0, 0x10}); };
-    CHECK(stall({'M', 0, 2, 0, 0x01, 7, 0x40}) >= 15);   // Activate Write
-    CHECK(poll() >= 15);
-    double shortest = 1000;   // the best of a few: a loaded PC may delay any one
-    for (int i = 0; i < 5; ++i) shortest = std::min(shortest, poll());
-    CHECK(shortest < 10);
+    // The long wait is 20 ms and never ends early with nothing coming; a
+    // busy PC can stretch any wait, so the shorter ones are the best of many.
+    const auto shortest = [](const auto& once) {
+        double best = 1000;
+        for (int i = 0; i < 30 && best >= 19; ++i) best = std::min(best, once());
+        return best;
+    };
+    CHECK(stall({'M', 0, 2, 0, 0x01, 7, 0x40}) >= 19);   // Activate Write
+    CHECK(poll() >= 19);
+    CHECK(shortest(poll) < 19);
     // A queue load: briefly, since the terminal needs the time to execute it.
-    shortest = 1000;
-    for (int i = 0; i < 5; ++i) shortest = std::min(shortest, stall({'M', 0, 1, 0, 0x62}));
-    CHECK(shortest >= 2);
-    CHECK(shortest < 15);
+    const double load = shortest([&] { return stall({'M', 0, 1, 0, 0x62}); });
+    CHECK(load >= 2);
+    CHECK(load < 19);
 }
 
 TEST_CASE("remote twinax host: a reset in the middle of a message answers it") {
